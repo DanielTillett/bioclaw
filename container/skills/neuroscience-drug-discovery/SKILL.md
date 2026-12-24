@@ -82,19 +82,18 @@ CNS drug development has the highest failure rate of any therapeutic area (~90% 
 | `get_target_info` | Target details: function, expression, tractability, pathways | `id` (Ensembl ID) |
 | `get_associations` | Target-disease evidence scores (genetic, expression, literature) | `targetId`, `diseaseId`, `minScore`, `size` |
 
-### `mcp__alphafold__alphafold_data` (CNS Target Protein Structures)
+### AlphaFold tools (CNS Target Protein Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_prediction` | AlphaFold predicted structure for CNS target protein | `uniprot_id` |
-| `search_structures` | Search predicted structures by protein name or gene | `query`, `limit` |
+| `get_structure` | AlphaFold predicted structure for CNS target protein | `uniprotId` |
 
-### `mcp__pdb__pdb_data` (Receptor Co-Crystal & Cryo-EM Structures)
+### PDB tools (Receptor Co-Crystal & Cryo-EM Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_structures` | Search PDB for CNS receptor structures (GPCR, ion channel, transporter) | `query`, `limit` |
-| `get_structure` | Full structure details (resolution, ligand, binding site) | `pdb_id` |
+| `get_structure_info` | Full structure details (resolution, ligand, binding site) | `pdb_id` |
 
 ### `mcp__kegg__kegg_data` (Neurotransmitter Pathways & Neurodegeneration)
 
@@ -265,8 +264,8 @@ Multi-evidence framework: human genetics (strongest), brain expression, pharmaco
    mcp__opentargets__ot_data(method: "get_target_info", id: "ENSG...")
    → Verify brain expression (cortex, hippocampus, substantia nigra, striatum, cerebellum)
 
-3. mcp__pdb__pdb_data(method: "search_structures", query: "TARGET_NAME")
-   mcp__alphafold__alphafold_data(method: "get_prediction", uniprot_id: "UNIPROTID")
+3. mcp__pdb__search_structures(query: "TARGET_NAME")
+   mcp__alphafold__get_structure(uniprotId: "UNIPROTID")
    → Structural data for binding site analysis, druggability
 
 4. mcp__chembl__chembl_data(method: "search_target", query: "TARGET_NAME") → ChEMBL target ID

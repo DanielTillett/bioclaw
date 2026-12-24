@@ -53,7 +53,7 @@ Unified interface for retrieving biological sequences from Ensembl (DNA, RNA, CD
 | `batch_gene_lookup` | Look up multiple genes simultaneously (max 200) | `gene_ids` |
 | `batch_sequence_fetch` | Fetch sequences for multiple regions (max 50) | `regions`, `format` |
 
-### `mcp__uniprot__uniprot_data` (Protein Sequences and Annotations)
+### UniProt tools (Protein Sequences and Annotations)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -64,7 +64,7 @@ Unified interface for retrieving biological sequences from Ensembl (DNA, RNA, CD
 | `get_protein_features` | Domains, active sites, binding sites, PTMs | `accession` |
 | `compare_proteins` | Side-by-side comparison of 2-10 proteins | `accessions` |
 | `get_protein_homologs` | Find homologous proteins across species | `accession` |
-| `get_protein_orthologs` | Identify orthologs by gene name | `gene`, `organism` |
+| `get_protein_orthologs` | Identify orthologs by gene name | `accession`, `organism` |
 | `batch_protein_lookup` | Process up to 100 accessions | `accessions` |
 | `get_external_references` | Links to PDB, EMBL, RefSeq, Ensembl, GO | `accession` |
 | `analyze_sequence_composition` | Amino acid composition, hydrophobicity | `accession` |
@@ -142,10 +142,10 @@ mcp__ensembl__get_cds_sequence(transcript_id: "ENST00000269305")
 -> Returns: Spliced coding sequence (exons only, start to stop codon)
 
 Step 4: Get protein sequence from UniProt (preferred source)
-mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "TP53", organism: "homo_sapiens")
+mcp__uniprot__search_by_gene(gene: "TP53", organism: "Homo sapiens")
 -> Returns: UniProt accession P04637
 
-mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "P04637", format: "fasta")
+mcp__uniprot__get_protein_sequence(accession: "P04637", format: "fasta")
 -> Returns: Canonical protein sequence in FASTA format
 
 Step 5 (alternative): Translate CDS via Ensembl if no UniProt entry
@@ -159,24 +159,24 @@ Retrieve a protein sequence together with functional annotations, domains, and c
 
 ```
 Step 1: Find the protein
-mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "EGFR", organism: "homo_sapiens")
+mcp__uniprot__search_by_gene(gene: "EGFR", organism: "Homo sapiens")
 -> Returns: P00533 (EGFR_HUMAN)
 
 Step 2: Get the full sequence
-mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "P00533", format: "fasta")
+mcp__uniprot__get_protein_sequence(accession: "P00533", format: "fasta")
 -> Returns: 1210 amino acid sequence in FASTA format
 
 Step 3: Get functional features overlaid on sequence
-mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "P00533")
+mcp__uniprot__get_protein_features(accession: "P00533")
 -> Returns: Signal peptide (1-24), Furin-like domain (165-480), Tyrosine kinase domain (712-979),
    active sites, binding sites, PTM sites, disulfide bonds
 
 Step 4: Analyze sequence composition
-mcp__uniprot__uniprot_data(method: "analyze_sequence_composition", accession: "P00533")
+mcp__uniprot__analyze_sequence_composition(accession: "P00533")
 -> Returns: Amino acid frequencies, molecular weight, isoelectric point, hydrophobicity profile
 
 Step 5: Get cross-references for structural context
-mcp__uniprot__uniprot_data(method: "get_external_references", accession: "P00533")
+mcp__uniprot__get_external_references(accession: "P00533")
 -> Returns: PDB entries, Ensembl gene ID, RefSeq IDs, Pfam domains
 ```
 
@@ -200,11 +200,11 @@ mcp__ensembl__batch_sequence_fetch(regions: ["ENSG00000012048", "ENSG00000139618
 
 ```
 Step 1: Look up multiple proteins
-mcp__uniprot__uniprot_data(method: "batch_protein_lookup", accessions: ["P38398", "P51587", "P04637", "P00533", "P01116"])
+mcp__uniprot__batch_protein_lookup(accessions: ["P38398", "P51587", "P04637", "P00533", "P01116"])
 -> Returns: Full protein info for BRCA1, BRCA2, TP53, EGFR, KRAS
 
 Step 2: Compare subset of proteins
-mcp__uniprot__uniprot_data(method: "compare_proteins", accessions: ["P38398", "P51587"])
+mcp__uniprot__compare_proteins(accessions: ["P38398", "P51587"])
 -> Returns: Side-by-side comparison of BRCA1 and BRCA2 (length, domains, features)
 ```
 
@@ -226,11 +226,11 @@ mcp__ensembl__batch_sequence_fetch(regions: ["ENSG00000141510", "ENSMUSG00000059
 -> Returns: FASTA sequences for TP53 orthologs across human, mouse, rat, zebrafish
 
 Step 4: Get protein orthologs via UniProt
-mcp__uniprot__uniprot_data(method: "get_protein_orthologs", gene: "TP53", organism: "homo_sapiens")
+mcp__uniprot__get_protein_orthologs(accession: "P04637", organism: "Homo sapiens")
 -> Returns: Orthologous protein accessions across species
 
 Step 5: Compare ortholog protein sequences
-mcp__uniprot__uniprot_data(method: "compare_proteins", accessions: ["P04637", "P02340", "P10361"])
+mcp__uniprot__compare_proteins(accessions: ["P04637", "P02340", "P10361"])
 -> Returns: Comparison of human, mouse, and chicken TP53 proteins
 ```
 
@@ -262,17 +262,17 @@ Compare sequences at the protein level using UniProt, or perform pairwise alignm
 
 ```
 Step 1: UniProt side-by-side comparison
-mcp__uniprot__uniprot_data(method: "compare_proteins", accessions: ["P04637", "Q00987"])
+mcp__uniprot__compare_proteins(accessions: ["P04637", "Q00987"])
 -> Returns: Comparison of TP53 and MDM2 — length, domains, features, organism
 
 Step 2: Composition comparison
-mcp__uniprot__uniprot_data(method: "analyze_sequence_composition", accession: "P04637")
-mcp__uniprot__uniprot_data(method: "analyze_sequence_composition", accession: "Q00987")
+mcp__uniprot__analyze_sequence_composition(accession: "P04637")
+mcp__uniprot__analyze_sequence_composition(accession: "Q00987")
 -> Compare amino acid frequencies, hydrophobicity, molecular weight
 
 Step 3: Retrieve sequences for local alignment
-mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "P04637", format: "fasta")
-mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "Q00987", format: "fasta")
+mcp__uniprot__get_protein_sequence(accession: "P04637", format: "fasta")
+mcp__uniprot__get_protein_sequence(accession: "Q00987", format: "fasta")
 -> Use Python pairwise alignment (see code template below)
 ```
 
@@ -480,7 +480,7 @@ mcp__ensembl__get_xrefs(gene_id: "ENSG00000012048", external_db: "Uniprot/SWISSP
 -> Returns: P38398 (BRCA1_HUMAN)
 
 Step 3: Verify via UniProt
-mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "P38398")
+mcp__uniprot__get_protein_info(accession: "P38398")
 -> Returns: Full protein record confirming gene name BRCA1
 ```
 
@@ -488,7 +488,7 @@ mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "P38398")
 
 ```
 Step 1: Get external references from UniProt
-mcp__uniprot__uniprot_data(method: "get_external_references", accession: "P04637")
+mcp__uniprot__get_external_references(accession: "P04637")
 -> Returns: Ensembl gene ENSG00000141510, Ensembl transcript ENST00000269305, RefSeq NM_000546
 
 Step 2: Confirm in Ensembl
@@ -515,7 +515,7 @@ mcp__ensembl__get_xrefs(gene_id: "ENSG00000141510", external_db: "Uniprot/SWISSP
 ```
 Step 1: Search by gene name in both databases
 mcp__ensembl__search_genes(query: "KRAS", species: "homo_sapiens", limit: 5)
-mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "KRAS", organism: "homo_sapiens")
+mcp__uniprot__search_by_gene(gene: "KRAS", organism: "Homo sapiens")
 
 Step 2: Cross-validate IDs
 mcp__ensembl__get_xrefs(gene_id: "ENSG00000133703")
@@ -525,7 +525,7 @@ mcp__ensembl__get_xrefs(gene_id: "ENSG00000133703")
 -> HGNC:       6407
 
 Step 3: Confirm protein identity
-mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "P01116")
+mcp__uniprot__get_protein_info(accession: "P01116")
 -> GTPase KRas, 189 amino acids, reviewed (Swiss-Prot)
 ```
 

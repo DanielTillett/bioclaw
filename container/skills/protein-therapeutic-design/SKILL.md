@@ -45,7 +45,7 @@ De novo protein therapeutic design specialist covering the full computational pi
 
 ## Available MCP Tools
 
-### `mcp__uniprot__uniprot_data` (Target Protein Data & Sequence)
+### UniProt tools (Target Protein Data & Sequence)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -59,21 +59,21 @@ De novo protein therapeutic design specialist covering the full computational pi
 | `get_protein_variants` | Known protein variants and mutations | `accession` |
 | `get_protein_interactions` | Protein-protein interactions from UniProt | `accession` |
 | `search_by_function` | Search proteins by molecular function | `function`, `organism`, `size` |
-| `search_by_localization` | Search proteins by subcellular location | `location`, `organism`, `size` |
+| `search_by_localization` | Search proteins by subcellular location | `localization`, `organism`, `size` |
 | `get_external_references` | Cross-database references (PDB, Pfam, InterPro) | `accession` |
-| `compare_proteins` | Compare two protein sequences | `accession1`, `accession2` |
+| `compare_proteins` | Compare two protein sequences | `accessions` |
 | `get_protein_homologs` | Find homologous proteins | `accession`, `organism`, `size` |
 | `analyze_sequence_composition` | Amino acid composition and properties | `accession` |
 
-### `mcp__stringdb__stringdb_data` (Interaction Networks & Functional Context)
+### STRING tools (Interaction Networks & Functional Context)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_protein_interactions` | Direct interaction partners with scores | `identifiers`, `species`, `required_score` |
-| `get_interaction_network` | Full interaction network graph | `identifiers`, `species`, `required_score` |
-| `get_functional_enrichment` | GO terms, KEGG pathways, domain enrichment | `identifiers`, `species` |
-| `get_protein_annotations` | Functional annotations from STRING | `identifiers`, `species` |
-| `search_proteins` | Search STRING database for proteins | `identifier`, `species` |
+| `get_protein_interactions` | Direct interaction partners with scores | `protein_id`, `species`, `required_score` |
+| `get_interaction_network` | Full interaction network graph | `protein_ids`, `species`, `required_score` |
+| `get_functional_enrichment` | GO terms, KEGG pathways, domain enrichment | `protein_ids`, `species` |
+| `get_protein_annotations` | Functional annotations from STRING | `protein_ids`, `species` |
+| `search_proteins` | Search STRING database for proteins | `query`, `species` |
 
 ### `mcp__drugbank__drugbank_info` (Existing Therapeutics & Competitive Landscape)
 
@@ -100,19 +100,16 @@ De novo protein therapeutic design specialist covering the full computational pi
 | `get_bioactivity` | Compound-target activity data (IC50, Ki, EC50, Kd) | `chembl_id`, `target_id`, `limit` |
 | `get_mechanism` | Mechanism of action | `chembl_id` |
 
-### `mcp__alphafold__alphafold_data` (AlphaFold Predicted Structures)
+### AlphaFold tools (AlphaFold Predicted Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_structure` | Get AlphaFold predicted structure for design input | `uniprotId`, `format` (json/pdb/cif) |
 | `download_structure` | Download structure file for computational design | `uniprotId`, `format` |
 | `check_availability` | Check if prediction exists | `uniprotId` |
-| `get_confidence_scores` | Get pLDDT scores for binding site selection | `uniprotId` |
-| `analyze_confidence_regions` | Identify high/low confidence regions | `uniprotId` |
-| `compare_structures` | Compare two predicted structures | `uniprotId1`, `uniprotId2` |
-| `find_similar_structures` | Find structurally similar proteins for scaffold inspiration | `uniprotId` |
+| `compare_structures` | Compare two predicted structures | `uniprotIds` |
 
-### `mcp__pdb__pdb_data` (Experimental Structures from PDB)
+### PDB tools (Experimental Structures from PDB)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -127,7 +124,6 @@ De novo protein therapeutic design specialist covering the full computational pi
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_ligands_by_target` | Known small molecule binders — assess competition from small molecules | `uniprot_id`, `affinity_type`, `affinity_cutoff` |
-| `get_target_info` | Target protein characterization from BindingDB | `uniprot_id` |
 
 ### BindingDB Competitive Landscape Assessment
 
@@ -137,7 +133,7 @@ Check BindingDB for existing small molecule binders to assess the competitive la
 1. mcp__bindingdb__bindingdb_data(method="get_ligands_by_target", uniprot_id="TARGET_UNIPROT_ID", affinity_type="IC50", affinity_cutoff=1000)
    -> Retrieve all small molecules with IC50 < 1000 nM for the target
 
-2. mcp__bindingdb__bindingdb_data(method="get_target_info", uniprot_id="TARGET_UNIPROT_ID")
+2. BindingDB website (this lookup is unavailable through MCP)
    -> Get BindingDB target characterization — number of known ligands, assay coverage
 
 Use this data to:
@@ -162,40 +158,40 @@ The container has Python 3.11+ with standard scientific libraries. Use Python fo
 Comprehensive characterization of the target protein — structure, domains, binding interfaces, interaction partners, and biological context.
 
 ```
-1. mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "TARGET_GENE", organism: "human", size: 5)
+1. mcp__uniprot__search_by_gene(gene: "TARGET_GENE", organism: "human", size: 5)
    -> Get UniProt accession, confirm target identity, note isoforms
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "UNIPROT_ACC", format: "json")
+2. mcp__uniprot__get_protein_info(accession: "UNIPROT_ACC", format: "json")
    -> Full target profile: function, subcellular location, tissue expression, disease associations
 
-3. mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "UNIPROT_ACC")
+3. mcp__uniprot__get_protein_domains_detailed(accession: "UNIPROT_ACC")
    -> Domain architecture: extracellular domains, binding domains, catalytic sites, disordered regions
 
-4. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+4. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    -> Feature annotations: disulfide bonds, glycosylation sites, active sites, metal binding
 
-5. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 10)
+5. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 10)
    -> Find all experimental structures — note resolution and coverage
 
-6. mcp__pdb__pdb_data(method: "get_structure_quality", pdb_id: "XXXX")
+6. mcp__pdb__get_structure_quality(pdb_id: "XXXX")
    -> Assess quality of best experimental structure for design input
 
-7. mcp__alphafold__alphafold_data(method: "get_structure", uniprotId: "UNIPROT_ACC", format: "pdb")
+7. mcp__alphafold__get_structure(uniprotId: "UNIPROT_ACC", format: "pdb")
    -> AlphaFold predicted structure for regions without experimental data
 
-8. mcp__alphafold__alphafold_data(method: "analyze_confidence_regions", uniprotId: "UNIPROT_ACC")
+8. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    -> Identify high-confidence regions suitable for binding site selection
 
-9. mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "UNIPROT_ACC", format: "fasta")
+9. mcp__uniprot__get_protein_sequence(accession: "UNIPROT_ACC", format: "fasta")
    -> Canonical sequence for design input
 
-7. mcp__uniprot__uniprot_data(method: "get_protein_variants", accession: "UNIPROT_ACC")
+7. mcp__uniprot__get_protein_variants(accession: "UNIPROT_ACC")
    -> Known variants at binding interface — design must tolerate common polymorphisms
 
-8. mcp__stringdb__stringdb_data(method: "get_protein_interactions", identifiers: "TARGET_GENE", species: 9606, required_score: 700)
+8. mcp__stringdb__get_protein_interactions(protein_id: "TARGET_GENE", species: "9606", required_score: 700)
    -> Natural binding partners — reveals which interfaces are already engaged
 
-9. mcp__stringdb__stringdb_data(method: "get_functional_enrichment", identifiers: "TARGET_GENE", species: 9606)
+9. mcp__stringdb__get_functional_enrichment(protein_ids: "TARGET_GENE", species: "9606")
    -> Pathway context: what biological processes the target participates in
 
 10. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TARGET_NAME protein structure binding interface epitope", num_results: 15)
@@ -210,7 +206,7 @@ Report: target type (soluble/membrane/secreted), available structures, known bin
 | Parameter | Required Information |
 |-----------|---------------------|
 | **Protein type** | Soluble, membrane-bound, secreted, intracellular |
-| **Structural coverage** | PDB structures via `mcp__pdb__pdb_data`, AlphaFold pLDDT via `mcp__alphafold__alphafold_data` |
+| **Structural coverage** | PDB structures via PDB tools, AlphaFold pLDDT via AlphaFold tools |
 | **Domain architecture** | Binding domains, catalytic domains, disordered regions |
 | **Known interfaces** | Natural protein-protein interaction surfaces |
 | **PTMs at surface** | Glycosylation, phosphorylation that affect accessibility |
@@ -221,13 +217,13 @@ Report: target type (soluble/membrane/secreted), available structures, known bin
 Identify and rank candidate binding sites on the target surface.
 
 ```
-1. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+1. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    -> Map all annotated sites: active site, binding site, disulfide bonds, modified residues
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_interactions", accession: "UNIPROT_ACC")
+2. mcp__uniprot__get_protein_interactions(accession: "UNIPROT_ACC")
    -> Identify known PPI interfaces — design can target, mimic, or avoid these
 
-3. mcp__stringdb__stringdb_data(method: "get_interaction_network", identifiers: "TARGET_GENE,PARTNER1,PARTNER2", species: 9606, required_score: 700)
+3. mcp__stringdb__get_interaction_network(protein_ids: "TARGET_GENE,PARTNER1,PARTNER2", species: "9606", required_score: 700)
    -> Map the full interaction neighborhood to understand interface competition
 
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TARGET_NAME binding site epitope mapping surface hot spot", num_results: 10)
@@ -347,10 +343,10 @@ Design parameters to specify:
 Optimize designed sequences for expression, stability, and binding properties.
 
 ```
-1. mcp__uniprot__uniprot_data(method: "analyze_sequence_composition", accession: "UNIPROT_ACC")
+1. mcp__uniprot__analyze_sequence_composition(accession: "UNIPROT_ACC")
    -> Reference composition from natural proteins in the same fold class
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_homologs", accession: "CLOSEST_HOMOLOG", organism: "all", size: 20)
+2. mcp__uniprot__get_protein_homologs(accession: "CLOSEST_HOMOLOG", organism: "all", size: 20)
    -> Homolog sequences for evolutionary conservation analysis
 
 3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "de novo protein design sequence optimization expression solubility", num_results: 10)
@@ -420,7 +416,7 @@ Evaluate designed protein therapeutics for manufacturing, stability, and clinica
 1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "protein therapeutic developability aggregation immunogenicity stability", num_results: 15)
    -> Published developability frameworks for non-antibody biologics
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "CLOSEST_NATURAL_HOMOLOG")
+2. mcp__uniprot__get_protein_features(accession: "CLOSEST_NATURAL_HOMOLOG")
    -> PTM patterns and stability features from natural relatives
 
 3. mcp__drugbank__drugbank_info(method: "search_by_target", target: "TARGET_NAME", limit: 20)

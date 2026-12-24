@@ -97,7 +97,7 @@ Systems pharmacology specialist that constructs and analyzes compound-target-dis
 | `get_compound_pathways` | Biological pathway associations | `cid`, `limit` |
 | `get_compound_diseases` | Disease associations for a compound | `cid`, `limit` |
 
-### `mcp__uniprot__uniprot_data` (Protein Data)
+### UniProt tools (Protein Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -108,7 +108,7 @@ Systems pharmacology specialist that constructs and analyzes compound-target-dis
 | `search_by_function` | Search by GO term or function | `goTerm`, `function`, `organism`, `size` |
 | `get_protein_features` | Protein features (domains, sites, PTMs) | `accession` |
 
-### `mcp__stringdb__stringdb_data` (Protein-Protein Interactions)
+### STRING tools (Protein-Protein Interactions)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -192,15 +192,14 @@ Use HMDB to integrate metabolite nodes into compound-target-disease networks, en
 | Tool | Method | Use |
 |------|--------|-----|
 | `mcp__bindingdb__bindingdb_data` | `get_ligands_by_target` | Binding data for network nodes — quantitative edge weights |
-| | `search_by_name` | Multi-target binding profiles for network pharmacology |
 | | `get_ki_by_target` | Ki selectivity across related targets in the network |
 
 **BindingDB workflow:** Use BindingDB binding affinities as quantitative edge weights in drug-target networks.
 
 ```
-mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", target: "TARGET_NAME")
-mcp__bindingdb__bindingdb_data(method: "search_by_name", name: "DRUG_NAME")
-mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", target: "TARGET_NAME")
+mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNIPROT_ACCESSION")
+BindingDB website (this lookup is unavailable through MCP)
+mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", uniprot_id: "UNIPROT_ACCESSION")
 ```
 
 ### DepMap — Cancer Dependency Map
@@ -259,10 +258,10 @@ Drug → Target edges:
 4. mcp__chembl__chembl_info(method: "get_mechanism", chembl_id: "CHEMBLxxxxx")
    → Mechanism of action and target for approved drugs
 
-5. mcp__uniprot__uniprot_data(method: "get_protein_interactions", accession: "UNIPROT_ACC")
+5. mcp__uniprot__get_protein_interactions(accession: "UNIPROT_ACC")
    → UniProt-curated interaction partners to expand target node set
 
-6. mcp__uniprot__uniprot_data(method: "get_protein_pathways", accession: "UNIPROT_ACC")
+6. mcp__uniprot__get_protein_pathways(accession: "UNIPROT_ACC")
    → Pathway memberships for network edge construction
 
 Disease → Gene edges:
@@ -295,7 +294,7 @@ Disease → Gene edges (weighted by association score):
    → Association score with evidence breakdown
 
 Protein-Protein interaction edges:
-4. mcp__stringdb__stringdb_data(method: "get_interaction_network", protein_ids: ["TARGET_A", "TARGET_B", "TARGET_C"], species: 9606, required_score: 400, network_type: "functional", add_nodes: 5)
+4. mcp__stringdb__get_interaction_network(protein_ids: ["TARGET_A", "TARGET_B", "TARGET_C"], species: "9606", required_score: 400, network_type: "functional", add_nodes: 5)
    → Build PPI network connecting drug targets and disease genes with STRING confidence scores
 
 5. mcp__drugbank__drugbank_info(method: "get_pathways", drugbank_id: "DBxxxxx")
@@ -361,7 +360,7 @@ Score and rank repurposing candidates.
 2. mcp__opentargets__opentargets_info(method: "get_disease_targets_summary", diseaseId: "EFO_xxxxxxx", minScore: 0.5, size: 50)
    → Build disease gene set
 
-3. mcp__stringdb__stringdb_data(method: "get_functional_enrichment", protein_ids: ["SHARED_TARGET_1", "SHARED_TARGET_2"], species: 9606)
+3. mcp__stringdb__get_functional_enrichment(protein_ids: ["SHARED_TARGET_1", "SHARED_TARGET_2"], species: "9606")
    → Functional enrichment of shared drug-disease targets to validate biological coherence
 
 4. Compute Network Pharmacology Score (see scoring framework below)
@@ -397,7 +396,7 @@ Characterize multi-target activity and off-target effects.
 3c. mcp__geneontology__go_data(method: "get_go_term", id: "GO:0005515")
     → Get full GO term details (definition, synonyms) for functional annotation of network nodes
 
-4. mcp__uniprot__uniprot_data(method: "search_by_function", function: "kinase activity", organism: "human", size: 50)
+4. mcp__uniprot__search_by_function(function: "kinase activity", organism: "human", size: 50)
    → Identify functionally related proteins that may be off-targets
 
 4. Compute selectivity entropy:

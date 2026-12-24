@@ -131,8 +131,8 @@ Understand a drug target in pathway context:
 ## Cross-Reference with Other Skills
 
 - Use Ensembl tools for genomic details of pathway genes
-- Use `mcp__uniprot__uniprot_data` for protein details of pathway participants
-- Use `mcp__stringdb__stringdb_data` for interaction networks beyond Reactome
+- Use UniProt tools for protein details of pathway participants
+- Use STRING tools for interaction networks beyond Reactome
 - Use `mcp__kegg__kegg_data` for complementary pathway data from KEGG
 - Use `mcp__opentargets__opentargets_info` for disease associations of pathway members
 - Use `mcp__pubmed__pubmed_articles` for literature on pathway biology

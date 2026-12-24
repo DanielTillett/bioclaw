@@ -77,7 +77,7 @@ subprocess.check_call(["pip", "install", "-q",
 | `get_module_info` | Module details (pathway context, components) | `module_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
 
-### `mcp__stringdb__stringdb_data` (Network-Based Integration & Enrichment)
+### STRING tools (Network-Based Integration & Enrichment)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -311,7 +311,7 @@ Score pathway activity per sample per layer, then measure pathway concordance ac
 
 **STRING enrichment for cross-omics gene sets:** After identifying top features per layer, use STRING to enrich overlapping gene sets:
 ```
-mcp__stringdb__stringdb_data(method: "get_functional_enrichment", protein_ids: ["TOP_RNA_GENE1", "TOP_PROT_GENE2", "TOP_METAB_ENZYME3"], species: 9606)
+mcp__stringdb__get_functional_enrichment(protein_ids: ["TOP_RNA_GENE1", "TOP_PROT_GENE2", "TOP_METAB_ENZYME3"], species: "9606")
 → Pathway enrichment across omics layers to identify shared biological themes
 ```
 
@@ -430,7 +430,7 @@ Multi-layer network construction from cross-omics correlations with community de
 
 **STRING network overlay:** Use STRING to build a PPI backbone for the multi-omics network:
 ```
-mcp__stringdb__stringdb_data(method: "get_interaction_network", protein_ids: ["HUB_GENE_1", "HUB_GENE_2", "HUB_GENE_3"], species: 9606, required_score: 400, network_type: "physical", add_nodes: 10)
+mcp__stringdb__get_interaction_network(protein_ids: ["HUB_GENE_1", "HUB_GENE_2", "HUB_GENE_3"], species: "9606", required_score: 400, network_type: "physical", add_nodes: 10)
 → PPI network from STRING to overlay on cross-omics correlation network, validating community structure with known physical interactions
 ```
 

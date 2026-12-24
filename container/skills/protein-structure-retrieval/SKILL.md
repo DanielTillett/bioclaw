@@ -80,7 +80,7 @@ Retrieves and assesses protein structural data from PDB and AlphaFold with quali
 | `search_advanced` | Filtered search | `term`, `journal`, `start_date`, `end_date`, `num_results` |
 | `get_article_metadata` | Full article details | `pmid` |
 
-### `mcp__uniprot__uniprot_data` (Protein Data)
+### UniProt tools (Protein Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -108,23 +108,18 @@ Retrieves and assesses protein structural data from PDB and AlphaFold with quali
 | `search_by_similarity` | Similar compound search by structure | `smiles` or `cid`, `threshold` |
 | `search_by_substructure` | Substructure search | `smiles` |
 
-### `mcp__alphafold__alphafold_data` (AlphaFold Predicted Structures)
+### AlphaFold tools (AlphaFold Predicted Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_structure` | Get AlphaFold predicted structure | `uniprotId`, `format` (json/pdb/cif) |
 | `download_structure` | Download structure file | `uniprotId`, `format` |
 | `check_availability` | Check if prediction exists | `uniprotId` |
-| `get_confidence_scores` | Get pLDDT confidence scores | `uniprotId` |
-| `analyze_confidence_regions` | Identify high/low confidence regions | `uniprotId` |
 | `get_prediction_metadata` | Prediction version and metadata | `uniprotId` |
 | `batch_structure_info` | Batch lookup multiple proteins | `uniprotIds` |
-| `batch_confidence_analysis` | Batch confidence analysis | `uniprotIds` |
-| `compare_structures` | Compare two predicted structures | `uniprotId1`, `uniprotId2` |
-| `find_similar_structures` | Find structurally similar proteins | `uniprotId` |
-| `validate_structure_quality` | Quality assessment | `uniprotId` |
+| `compare_structures` | Compare two predicted structures | `uniprotIds` |
 
-### `mcp__pdb__pdb_data` (Experimental Structures from PDB)
+### PDB tools (Experimental Structures from PDB)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -152,10 +147,10 @@ Retrieves and assesses protein structural data from PDB and AlphaFold with quali
 3. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    → Retrieve target profile including PDB cross-references, UniProt ID, protein class
 
-4. mcp__uniprot__uniprot_data(method: "get_protein_structure", accession: "UNIPROT_ACC")
+4. mcp__uniprot__get_protein_structure(accession: "UNIPROT_ACC")
    → PDB and AlphaFold structure cross-references from UniProt
 
-5. mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "UNIPROT_ACC")
+5. mcp__uniprot__get_protein_domains_detailed(accession: "UNIPROT_ACC")
    → Detailed domain architecture to identify structurally characterized regions
 
 6. Determine use case:
@@ -169,13 +164,13 @@ Retrieves and assesses protein structural data from PDB and AlphaFold with quali
 
 ```
 Primary: Experimental structure (PDB)
-1. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 20)
+1. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 20)
    → Find all PDB structures for this protein directly
 
-2. mcp__pdb__pdb_data(method: "get_structure_info", pdb_id: "XXXX", format: "json")
+2. mcp__pdb__get_structure_info(pdb_id: "XXXX", format: "json")
    → Get structure details (method, resolution, ligands, chains)
 
-3. mcp__pdb__pdb_data(method: "get_structure_quality", pdb_id: "XXXX")
+3. mcp__pdb__get_structure_quality(pdb_id: "XXXX")
    → Resolution, R-factor, validation metrics for quality tier assignment
 
 4. mcp__chembl__chembl_info(method: "target_search", query: "target_name")
@@ -185,15 +180,15 @@ Primary: Experimental structure (PDB)
    → Identify compounds with known co-crystal structures
 
 Fallback 1: AlphaFold predicted structure
-4. mcp__alphafold__alphafold_data(method: "check_availability", uniprotId: "UNIPROT_ACC")
+4. mcp__alphafold__check_availability(uniprotId: "UNIPROT_ACC")
    → Check if AlphaFold prediction exists for this protein
-5. mcp__alphafold__alphafold_data(method: "get_structure", uniprotId: "UNIPROT_ACC", format: "pdb")
+5. mcp__alphafold__get_structure(uniprotId: "UNIPROT_ACC", format: "pdb")
    → Retrieve AlphaFold predicted structure
-6. mcp__alphafold__alphafold_data(method: "get_confidence_scores", uniprotId: "UNIPROT_ACC")
+6. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    → Get pLDDT confidence scores per residue
-7. mcp__alphafold__alphafold_data(method: "analyze_confidence_regions", uniprotId: "UNIPROT_ACC")
+7. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    → Identify high/low confidence regions for quality assessment
-8. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+8. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    → Map functional sites and domains onto AlphaFold prediction for confidence context
 
 Fallback 2: Homology model
@@ -283,7 +278,7 @@ Compile Structure Profile Report (see template below) including:
 
 ```
 Priority: T1/T2 ligand-bound structures
-1. mcp__pdb__pdb_data(method: "search_structures", query: "TARGET_NAME", experimental_method: "X-RAY DIFFRACTION", resolution_range: "0-2.0", sort_by: "resolution", limit: 20)
+1. mcp__pdb__search_structures(query: "TARGET_NAME", experimental_method: "X-RAY DIFFRACTION", resolution_range: "0-2.0", sort_by: "resolution", limit: 20)
    → Search for high-resolution ligand-bound structures
 
 2. mcp__chembl__chembl_info(method: "get_bioactivity", chembl_id: "CHEMBLxxxxx", limit: 100)
@@ -515,7 +510,7 @@ RECOMMENDATION
 3. Protein Interactions → PPI interface structures relevant to antibody blocking
 
 **"Evaluate AlphaFold prediction reliability for an understudied protein"**
-1. Protein Structure Retrieval → AlphaFold pLDDT mapping via `mcp__alphafold__alphafold_data(method: "analyze_confidence_regions")`, comparison with PDB via `mcp__pdb__pdb_data(method: "search_by_uniprot")`, disorder prediction
+1. Protein Structure Retrieval → AlphaFold metadata via `mcp__alphafold__get_prediction_metadata`, comparison with PDB via `mcp__pdb__search_by_uniprot`, disorder prediction
 2. Target Research → Functional domains and known motifs to anchor confidence assessment
 3. Drug Target Analyst → Druggability assessment considering structural uncertainty
 

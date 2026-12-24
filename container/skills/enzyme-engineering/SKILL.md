@@ -38,7 +38,7 @@ Specialist skill for enzyme engineering, directed evolution, and rational design
 
 ## Available MCP Tools
 
-### `mcp__uniprot__uniprot_data` (Enzyme Sequence & Annotation)
+### UniProt tools (Enzyme Sequence & Annotation)
 
 | Method | Enzyme engineering use | Key parameters |
 |--------|----------------------|----------------|
@@ -52,9 +52,9 @@ Specialist skill for enzyme engineering, directed evolution, and rational design
 | `get_protein_variants` | Known natural variants and their functional effects | `accession` |
 | `get_protein_homologs` | Homologous enzymes for consensus design input | `accession`, `organism`, `size` |
 | `analyze_sequence_composition` | Amino acid composition analysis | `accession` |
-| `compare_proteins` | Compare two enzyme sequences (wild-type vs engineered) | `accession1`, `accession2` |
+| `compare_proteins` | Compare two enzyme sequences (wild-type vs engineered) | `accessions` |
 
-### `mcp__pdb__pdb_data` (Experimental Enzyme Structures)
+### PDB tools (Experimental Enzyme Structures)
 
 | Method | Enzyme engineering use | Key parameters |
 |--------|----------------------|----------------|
@@ -64,13 +64,11 @@ Specialist skill for enzyme engineering, directed evolution, and rational design
 | `search_by_uniprot` | Find all PDB structures for an enzyme | `uniprot_id`, `limit` |
 | `get_structure_quality` | Resolution, R-factor, validation metrics | `pdb_id` |
 
-### `mcp__alphafold__alphafold_data` (Predicted Structures)
+### AlphaFold tools (Predicted Structures)
 
 | Method | Enzyme engineering use | Key parameters |
 |--------|----------------------|----------------|
 | `get_structure` | AlphaFold model for enzymes without crystal structures | `uniprotId`, `format` |
-| `get_confidence_scores` | pLDDT for identifying flexible/rigid regions | `uniprotId` |
-| `analyze_confidence_regions` | Map high/low confidence regions relative to active site | `uniprotId` |
 
 ### `mcp__pubmed__pubmed_articles` (Literature Evidence)
 
@@ -87,12 +85,12 @@ Specialist skill for enzyme engineering, directed evolution, and rational design
 | `target_search` | Find enzyme target entry in ChEMBL | `query`, `limit` |
 | `get_bioactivity` | Known substrates, inhibitors, and kinetic data | `target_id`, `limit` |
 
-### `mcp__stringdb__stringdb_data` (Metabolic Context)
+### STRING tools (Metabolic Context)
 
 | Method | Enzyme engineering use | Key parameters |
 |--------|----------------------|----------------|
-| `get_protein_interactions` | Identify pathway partners, complex components | `identifiers`, `species`, `required_score` |
-| `get_functional_enrichment` | Metabolic pathway context for the enzyme | `identifiers`, `species` |
+| `get_protein_interactions` | Identify pathway partners, complex components | `protein_id`, `species`, `required_score` |
+| `get_functional_enrichment` | Metabolic pathway context for the enzyme | `protein_ids`, `species` |
 
 ---
 
@@ -183,13 +181,13 @@ Target residues in and around the active site for altered specificity or activit
 
 ```
 Identification strategy:
-1. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "ENZYME_ACC")
+1. mcp__uniprot__get_protein_features(accession: "ENZYME_ACC")
    -> Map active site residues, catalytic residues, substrate binding residues
 
-2. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "ENZYME_ACC", limit: 10)
+2. mcp__pdb__search_by_uniprot(uniprot_id: "ENZYME_ACC", limit: 10)
    -> Find structures with bound substrates/inhibitors/transition state analogs
 
-3. mcp__pdb__pdb_data(method: "get_structure_info", pdb_id: "XXXX", format: "json")
+3. mcp__pdb__get_structure_info(pdb_id: "XXXX", format: "json")
    -> Identify residues within 5 A of substrate
 
 Mutagenesis targets:
@@ -237,7 +235,7 @@ Use multiple sequence alignment of homologs to identify stabilizing consensus mu
 
 ```
 Protocol:
-1. mcp__uniprot__uniprot_data(method: "get_protein_homologs", accession: "ENZYME_ACC", organism: "all", size: 50)
+1. mcp__uniprot__get_protein_homologs(accession: "ENZYME_ACC", organism: "all", size: 50)
    -> Collect 30-100 homologous enzyme sequences
 
 2. Multiple sequence alignment (MAFFT, MUSCLE, or Clustal Omega)
@@ -418,7 +416,7 @@ Use crystallographic B-factors to identify flexible regions for stabilization.
 
 ```
 Strategy:
-1. mcp__pdb__pdb_data(method: "get_structure_info", pdb_id: "XXXX", format: "json")
+1. mcp__pdb__get_structure_info(pdb_id: "XXXX", format: "json")
    -> Extract B-factors per residue from crystal structure
 
 2. Identify high B-factor regions (top 10-20% of residues)
@@ -1396,19 +1394,19 @@ Applications in enzyme engineering:
 ### Phase 1: Enzyme Characterization
 
 ```
-1. mcp__uniprot__uniprot_data(method: "search_proteins", query: "ENZYME_NAME EC:X.X.X.X", organism: "all", size: 10)
+1. mcp__uniprot__search_proteins(query: "ENZYME_NAME EC:X.X.X.X", organism: "all", size: 10)
    -> Find enzyme, confirm identity, note organism
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "UNIPROT_ACC", format: "json")
+2. mcp__uniprot__get_protein_info(accession: "UNIPROT_ACC", format: "json")
    -> Full profile: catalytic activity, cofactors, metal ions, pH/temp optimum
 
-3. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+3. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    -> Active site residues, binding site, metal binding, disulfides
 
-4. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 10)
+4. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 10)
    -> Find crystal structures (prioritize substrate-bound or TSA-bound)
 
-5. mcp__alphafold__alphafold_data(method: "get_structure", uniprotId: "UNIPROT_ACC", format: "pdb")
+5. mcp__alphafold__get_structure(uniprotId: "UNIPROT_ACC", format: "pdb")
    -> AlphaFold model if no experimental structure available
 
 6. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "ENZYME_NAME directed evolution engineering mutagenesis", num_results: 15)

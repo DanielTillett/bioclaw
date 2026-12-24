@@ -99,15 +99,14 @@ Literature evidence and clinical trial landscape for repurposing candidates.
 
 | Tool | Method | Use |
 |------|--------|-----|
-| `mcp__bindingdb__bindingdb_data` | `search_by_name` | Find all targets a drug binds — polypharmacology for repurposing |
 | | `get_ligands_by_target` | Find existing binders for a new target indication |
 | | `search_by_smiles` | Find structurally similar compounds with different indications |
 
 **BindingDB workflow:** Use BindingDB polypharmacology data to discover off-target activities for drug repurposing.
 
 ```
-mcp__bindingdb__bindingdb_data(method: "search_by_name", name: "drug_name")
-mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", target: "new_target")
+BindingDB website (this lookup is unavailable through MCP)
+mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNIPROT_ACCESSION")
 mcp__bindingdb__bindingdb_data(method: "search_by_smiles", smiles: "SMILES_STRING")
 ```
 

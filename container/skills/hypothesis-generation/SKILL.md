@@ -98,14 +98,14 @@ Systematically formulates, evaluates, and ranks competing scientific hypotheses 
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
 | `find_related_entries` | Find entries related to a KEGG entry | `entry_id` |
 
-### `mcp__stringdb__stringdb_data` (Protein-Protein Interactions)
+### STRING tools (Protein-Protein Interactions)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_interactions` | Protein interaction partners | `identifiers`, `species`, `limit` |
-| `get_network` | Full interaction network | `identifiers`, `species`, `score` |
-| `get_enrichment` | Functional enrichment of a gene set | `identifiers`, `species` |
-| `get_functional_annotation` | GO/KEGG annotations for proteins | `identifiers`, `species` |
+| `get_protein_interactions` | Protein interaction partners | `protein_id`, `species`, `limit` |
+| `get_interaction_network` | Full interaction network | `protein_ids`, `species`, `required_score` |
+| `get_functional_enrichment` | Functional enrichment of a gene set | `protein_ids`, `species` |
+| `get_protein_annotations` | GO/KEGG annotations for proteins | `protein_ids`, `species` |
 
 ### Ensembl tools (Genomic Context)
 
@@ -117,12 +117,12 @@ Systematically formulates, evaluates, and ranks competing scientific hypotheses 
 | `get_homologues` | Orthologues and paralogues | `id`, `type` |
 | `get_regulatory` | Regulatory features for a region | `region`, `species` |
 
-### `mcp__uniprot__uniprot_data` (Protein Function & Structure)
+### UniProt tools (Protein Function & Structure)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_proteins` | Search UniProt by name/gene | `query`, `limit` |
-| `get_protein_details` | Full protein record | `accession` |
+| `search_proteins` | Search UniProt by name/gene | `query`, `size` |
+| `get_protein_info` | Full protein record | `accession` |
 | `get_protein_features` | Domains, modifications, variants | `accession` |
 | `get_protein_structure` | PDB structure references | `accession` |
 
@@ -196,12 +196,12 @@ Gather existing evidence using MCP tools to understand the current state of know
    -> Biological pathways relevant to the phenomenon
 
 5. Protein interaction networks:
-   mcp__stringdb__stringdb_data(method: "get_interactions", identifiers: "GENE1,GENE2", species: 9606, limit: 20)
+   mcp__stringdb__get_protein_interactions(protein_id: "GENE1,GENE2", species: "9606", limit: 20)
    -> Interaction partners that may explain the mechanism
 
 6. Protein function and domain architecture:
-   mcp__uniprot__uniprot_data(method: "search_proteins", query: "PROTEIN_NAME", limit: 5)
-   mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "ACCESSION_ID")
+   mcp__uniprot__search_proteins(query: "PROTEIN_NAME", size: 5)
+   mcp__uniprot__get_protein_features(accession: "ACCESSION_ID")
    -> Functional domains, post-translational modifications, known variants
 
 7. Genomic and evolutionary context:
@@ -655,9 +655,9 @@ Analogies to explore:
 
 MCP workflow:
   mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "kinase inhibitor cardiotoxicity", limit: 20)
-  mcp__uniprot__uniprot_data(method: "search_proteins", query: "TARGET_KINASE", limit: 5)
+  mcp__uniprot__search_proteins(query: "TARGET_KINASE", size: 5)
   -> Check tissue expression, especially cardiac
-  mcp__stringdb__stringdb_data(method: "get_interactions", identifiers: "TARGET_KINASE", species: 9606)
+  mcp__stringdb__get_protein_interactions(protein_id: "TARGET_KINASE", species: "9606")
   -> Interaction partners in cardiac tissue
 ```
 
@@ -706,7 +706,7 @@ Use protein interaction networks to generate hypotheses about indirect effects.
 Observation: "Inhibiting target A unexpectedly affects pathway B"
 
 Network analysis:
-  mcp__stringdb__stringdb_data(method: "get_interactions", identifiers: "TARGET_A", species: 9606, limit: 50)
+  mcp__stringdb__get_protein_interactions(protein_id: "TARGET_A", species: "9606", limit: 50)
   -> Identify proteins that interact with A and participate in pathway B
 
   mcp__reactome__reactome_data(method: "analyze_gene_list", genes: "TARGET_A,INTERACTOR_1,INTERACTOR_2")

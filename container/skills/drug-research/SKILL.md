@@ -190,16 +190,15 @@ Generates comprehensive drug research reports with compound disambiguation, evid
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_ligands_by_target` | Known binders with affinity data for drug candidates | `target` |
-| `search_by_name` | Look up binding data for a specific drug | `name` |
-| `get_ki_by_target` | Ki values for target engagement evidence | `target` |
+| `get_ligands_by_target` | Known binders with affinity data for drug candidates | `uniprot_id` |
+| `get_ki_by_target` | Ki values for target engagement evidence | `uniprot_id` |
 
 **BindingDB workflow:** Query BindingDB for binding affinity data on drug candidates and known target binders.
 
 ```
-mcp__bindingdb__bindingdb_data(method: "search_by_name", name: "DRUG_NAME")
-mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", target: "TARGET_NAME")
-mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", target: "TARGET_NAME")
+BindingDB website (this lookup is unavailable through MCP)
+mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNIPROT_ACCESSION")
+mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", uniprot_id: "UNIPROT_ACCESSION")
 ```
 
 **DepMap workflow:** Query drug sensitivity data from large-scale cancer cell line screens (PRISM, GDSC) to gather preclinical efficacy evidence, validate that the drug's target is essential in relevant lineages, and identify biomarkers that predict response or resistance.

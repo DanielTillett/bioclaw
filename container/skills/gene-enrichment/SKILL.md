@@ -99,7 +99,7 @@ Comprehensive gene enrichment analysis using Over-Representation Analysis (ORA) 
 | `get_safety_info` | GHS hazard, toxicity, and safety data | `cid` |
 | `get_pharmacology` | Pharmacology and drug interaction data | `cid` |
 
-### `mcp__stringdb__stringdb_data` (Protein-Level Functional Enrichment)
+### STRING tools (Protein-Level Functional Enrichment)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -237,7 +237,7 @@ IF user provides both:
    - Cross-validate with KEGG/Reactome findings
 
 5. STRING Functional Enrichment (protein-level, alternative to compute-based):
-   - mcp__stringdb__stringdb_data(method: "get_functional_enrichment", protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: 9606)
+   - mcp__stringdb__get_functional_enrichment(protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: "9606")
      → GO/KEGG/Reactome/PFAM enrichment with p-values, directly from STRING
    - Useful as cross-validation source for ORA/GSEA results from other databases
 
@@ -257,7 +257,7 @@ IF user provides both:
    - STRING enrichment concordant with ORA/GSEA results → additional confirmation
    - REQUIREMENT: At least 2 independent sources must confirm a finding
 
-2. mcp__stringdb__stringdb_data(method: "get_protein_annotations", protein_ids: ["GENE_A", "GENE_B"], species: 9606)
+2. mcp__stringdb__get_protein_annotations(protein_ids: ["GENE_A", "GENE_B"], species: "9606")
    → Functional annotations from STRING to cross-validate enrichment findings
 
 3. mcp__pubchem__pubchem_info(method: "get_gene_interactions", cid: COMPOUND_CID)

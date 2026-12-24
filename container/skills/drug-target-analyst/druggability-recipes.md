@@ -324,7 +324,7 @@ for k, v in result.items():
 ```
 
 **Key Parameters:**
-- `uniprot_id`: UniProt accession (obtain from `mcp__uniprot__uniprot_data(method: "search_by_gene")`)
+- `uniprot_id`: UniProt accession (obtain from `mcp__uniprot__search_by_gene(gene: "GENE_SYMBOL")`)
 - `resolution_cutoff`: Maximum acceptable resolution in Angstroms (3.0 Å is standard; <2.5 Å preferred for SBDD)
 
 **Expected Output:**

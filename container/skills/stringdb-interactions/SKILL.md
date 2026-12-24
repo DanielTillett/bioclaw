@@ -5,7 +5,7 @@ description: STRING protein-protein interaction database specialist. Build inter
 
 # STRING Protein Interaction Specialist
 
-Protein-protein interaction data and network analysis via the STRING database API. Uses the `mcp__stringdb__stringdb_data` tool for all queries.
+Protein-protein interaction data and network analysis via the STRING database API.
 
 ## Report-First Workflow
 
@@ -23,28 +23,23 @@ Protein-protein interaction data and network analysis via the STRING database AP
 - Pathway-level modeling and systems analysis → use `systems-biology`
 - Literature context for protein interactions → use `literature-deep-research`
 
-## Available MCP Tool: `mcp__stringdb__stringdb_data`
-
-All STRING data queries go through this single tool. Always use it instead of web searches for STRING interaction data.
-
-### Methods
+## Available STRING MCP tools
 
 - `get_protein_interactions` -- Get direct interaction partners for a protein with confidence scores and evidence breakdown
 - `get_interaction_network` -- Build and analyze a network for multiple proteins with node/edge statistics
 - `get_functional_enrichment` -- Perform GO, KEGG, Reactome enrichment on a protein set
 - `get_protein_annotations` -- Get STRING annotations and functional information
-- `find_homologs` -- Find homologous proteins across species
+- `find_homologs` -- Find candidates by protein name
 - `search_proteins` -- Search for proteins by name or identifier
 
 ### Key Parameters
 
 | Parameter | Used With | Description |
 |-----------|-----------|-------------|
-| `method` | All | Required. One of the 6 methods above |
 | `protein_id` | `get_protein_interactions`, `find_homologs` | Single protein identifier (gene name, UniProt ID, or STRING ID) |
 | `protein_ids` | `get_interaction_network`, `get_functional_enrichment`, `get_protein_annotations` | Array of protein identifiers |
 | `query` | `search_proteins` | Search term (protein name, gene name, identifier) |
-| `species` | All | Species name or NCBI taxonomy ID (default: 9606 for human) |
+| `species` | All | NCBI taxonomy ID (default: 9606 for human) |
 | `limit` | `get_protein_interactions` (1-2000), `search_proteins` (1-100) | Max results (default: 10) |
 | `required_score` | `get_protein_interactions`, `get_interaction_network` | Min confidence score 0-1000 (default: 400) |
 | `network_type` | `get_interaction_network` | `functional` or `physical` (default: functional) |
@@ -76,22 +71,22 @@ Each interaction has individual evidence channel scores:
 
 ```
 # Get interaction partners for TP53
-mcp__stringdb__stringdb_data(method: "get_protein_interactions", protein_id: "TP53", species: "9606", limit: 20, required_score: 700)
+mcp__stringdb__get_protein_interactions(protein_id: "TP53", species: "9606", limit: 20, required_score: 700)
 
 # Build network for cancer pathway proteins
-mcp__stringdb__stringdb_data(method: "get_interaction_network", protein_ids: ["TP53", "BRCA1", "EGFR", "KRAS", "MYC"], species: "9606", required_score: 400, add_nodes: 5)
+mcp__stringdb__get_interaction_network(protein_ids: ["TP53", "BRCA1", "EGFR", "KRAS", "MYC"], species: "9606", required_score: 400, add_nodes: 5)
 
 # Functional enrichment of a gene set
-mcp__stringdb__stringdb_data(method: "get_functional_enrichment", protein_ids: ["TP53", "BRCA1", "BRCA2", "ATM", "CHEK2", "RAD51"], species: "9606")
+mcp__stringdb__get_functional_enrichment(protein_ids: ["TP53", "BRCA1", "BRCA2", "ATM", "CHEK2", "RAD51"], species: "9606")
 
 # Get annotations for proteins
-mcp__stringdb__stringdb_data(method: "get_protein_annotations", protein_ids: ["TP53", "MDM2", "CDKN2A"], species: "9606")
+mcp__stringdb__get_protein_annotations(protein_ids: ["TP53", "MDM2", "CDKN2A"], species: "9606")
 
-# Find homologs in mouse
-mcp__stringdb__stringdb_data(method: "find_homologs", protein_id: "TP53", species: "9606", target_species: ["10090"])
+# Search by protein name for candidates in mouse
+mcp__stringdb__find_homologs(protein_id: "TP53", species: "9606", target_species: ["10090"])
 
 # Search for a protein
-mcp__stringdb__stringdb_data(method: "search_proteins", query: "insulin receptor", species: "9606", limit: 5)
+mcp__stringdb__search_proteins(query: "insulin receptor", species: "9606", limit: 5)
 ```
 
 ---
@@ -134,7 +129,7 @@ To find hub proteins in a network:
 
 ## Cross-Reference with Other Skills
 
-- Use `mcp__uniprot__uniprot_data` for detailed protein info on STRING results
+- Use UniProt tools for detailed protein info on STRING results
 - Use Ensembl tools for genomic context of interacting genes
 - Use `mcp__opentargets__opentargets_info` for disease associations of network members
 - Use `mcp__chembl__chembl_info` for drug data on identified targets

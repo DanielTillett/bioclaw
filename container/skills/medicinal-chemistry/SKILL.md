@@ -80,25 +80,23 @@ Specialist skill for compound optimization and drug-likeness assessment. Provide
 | `search_drug` | Find drug-target associations, indications, mechanisms | `query`, `size` |
 | `get_drug_info` | Drug details with linked targets, diseases, evidence scores | `drug_id` |
 
-### `mcp__alphafold__alphafold_data`
+### AlphaFold tools
 
 | Method | Medicinal chemistry use | Key parameters |
 |--------|------------------------|----------------|
-| `get_prediction` | Predicted 3D protein structure for structure-based drug design | `uniprot_id` |
-| `search_structures` | Find available AlphaFold models for target proteins | `query`, `limit` |
+| `get_structure` | Predicted 3D protein structure for structure-based drug design | `uniprotId` |
 
-### `mcp__pdb__pdb_data`
+### PDB tools
 
 | Method | Medicinal chemistry use | Key parameters |
 |--------|------------------------|----------------|
 | `search_structures` | Find co-crystal structures, identify binding site geometry | `query`, `limit` |
-| `get_structure` | Retrieve PDB entry with ligand, resolution, binding interactions | `pdb_id` |
+| `get_structure_info` | Retrieve PDB entry with ligand, resolution, binding interactions | `pdb_id` |
 
 ### `mcp__bindingdb__bindingdb_data` (BindingDB — Binding Affinity Data)
 
 | Method | Medicinal chemistry use | Key parameters |
 |--------|------------------------|----------------|
-| `search_by_name` | Reference compound binding data — look up known affinities for comparison | `name` |
 | `search_by_smiles` | SAR by similarity — find structurally related compounds with binding data | `smiles` |
 | `get_ligands_by_target` | Known SAR for target — retrieve all measured binders and their affinities | `uniprot_id`, `affinity_type`, `affinity_cutoff` |
 
@@ -114,7 +112,7 @@ Query BindingDB for existing SAR data before starting medicinal chemistry optimi
 1. mcp__bindingdb__bindingdb_data(method="get_ligands_by_target", uniprot_id="TARGET_UNIPROT_ID", affinity_type="IC50", affinity_cutoff=10000)
    -> Retrieve all known binders with measured IC50 values for the target
 
-2. mcp__bindingdb__bindingdb_data(method="search_by_name", name="REFERENCE_COMPOUND")
+2. BindingDB website (this lookup is unavailable through MCP)
    -> Look up binding data for the lead compound across all targets (selectivity view)
 
 3. mcp__bindingdb__bindingdb_data(method="search_by_smiles", smiles="LEAD_SMILES")
@@ -526,8 +524,8 @@ Step 3: For CNS targets, retrieve pKa
   --> Most basic pKa for CNS MPO calculation
 
 Step 4: Check protein target structure for SBDD context
-  mcp__pdb__pdb_data.search_structures(query="target name + inhibitor")
-  mcp__alphafold__alphafold_data.get_prediction(uniprot_id=UNIPROT_ID)
+  mcp__pdb__search_structures(query="target name + inhibitor")
+  mcp__alphafold__get_structure(uniprotId=UNIPROT_ID)
   --> Binding site geometry to rationalize MPO trade-offs
 
 Step 5: Calculate MPO scores from Sections 5.1-5.4
@@ -593,13 +591,13 @@ Step 2: Bioactivity for each analog
   --> IC50, Ki, EC50 values for SAR table construction
 
 Step 3: Structural context from co-crystals
-  mcp__pdb__pdb_data.search_structures(query="target name + compound class")
-  mcp__pdb__pdb_data.get_structure(pdb_id=PDB_ID)
+  mcp__pdb__search_structures(query="target name + compound class")
+  mcp__pdb__get_structure_info(pdb_id=PDB_ID)
   --> Binding mode, key interactions, water molecules
 
 Step 4: AlphaFold for targets without co-crystals
-  mcp__alphafold__alphafold_data.search_structures(query="target protein")
-  mcp__alphafold__alphafold_data.get_prediction(uniprot_id=UNIPROT_ID)
+  AlphaFold DB website (keyword search)
+  mcp__alphafold__get_structure(uniprotId=UNIPROT_ID)
   --> Predicted binding site for docking studies
 
 Step 5: Literature SAR
@@ -1262,8 +1260,8 @@ Assign an evidence tier to every data point and recommendation based on data qua
 | `mcp__pubchem__pubchem_data` (properties) | T4 | Calculated molecular properties |
 | `mcp__pubmed__pubmed_articles` | T1-T3 | Depends on study type (clinical = T1, in vitro = T3) |
 | `mcp__opentargets__ot_data` | T2-T4 | Integrated evidence, varies by data type |
-| `mcp__alphafold__alphafold_data` | T4 | Predicted structures, use for hypothesis generation |
-| `mcp__pdb__pdb_data` | T2-T3 | Experimental structures = T2-T3 depending on resolution |
+| AlphaFold tools | T4 | Predicted structures, use for hypothesis generation |
+| PDB tools | T2-T3 | Experimental structures = T2-T3 depending on resolution |
 
 ---
 

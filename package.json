@@ -16,6 +16,7 @@
     "setup": "tsx setup/index.ts",
     "auth": "tsx src/whatsapp-auth.ts",
     "test": "vitest run",
+    "test:proteins": "python3 -B scripts/test-proteins.py -v",
     "test:genomics": "node --import tsx --test scripts/genomics-env.test.ts && python3 -B scripts/test-genomics.py -v",
     "test:literature": "node --import tsx --test scripts/literature-env.test.ts && python3 -B scripts/test-literature.py -v",
     "test:drug-regulatory": "node --import tsx --test scripts/pharma-mcp-checks.test.ts && python3 -B scripts/test-drug-regulatory.py -v",

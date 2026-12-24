@@ -13,7 +13,7 @@ When a protein is not in the AlphaFold Database, predict its structure from sequ
 
 ```bash
 # Step 1: Confirm protein is NOT in AlphaFold DB
-# (agent would have checked via mcp__alphafold__alphafold_data check_availability)
+# (agent would have checked via AlphaFold tools check_availability)
 
 # Step 2: Get sequence from UniProt or user input
 cat > missing_protein.fasta << 'FASTA'

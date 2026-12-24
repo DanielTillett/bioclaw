@@ -204,8 +204,8 @@ mcp__kegg__kegg_data(method: "batch_entry_lookup", entry_ids: ["hsa:1956", "hsa:
 
 - Use `mcp__reactome__reactome_data` for complementary curated pathway data
 - Use Ensembl tools for genomic details of KEGG genes
-- Use `mcp__uniprot__uniprot_data` for protein details
-- Use `mcp__stringdb__stringdb_data` for protein interaction networks
+- Use UniProt tools for protein details
+- Use STRING tools for protein interaction networks
 - Use `mcp__chembl__chembl_info` for bioactivity data on KEGG compounds
 - Use `mcp__opentargets__opentargets_info` for disease-target associations
 - Use `mcp__pubmed__pubmed_articles` for literature on pathways and genes

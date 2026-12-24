@@ -95,13 +95,12 @@ Distinct from **first-principles** (which decomposes problems to fundamental tru
 
 **Systems-specific uses:** Map metabolic stocks and flows, identify enzyme-regulated flow rates, find metabolic feedback inhibition loops.
 
-### `mcp__stringdb__stringdb_data` (Interaction Network Structure)
+### STRING tools (Interaction Network Structure)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_interactions` | Get protein-protein interaction network | `identifiers`, `species`, `required_score` |
-| `get_network_image` | Network visualization | `identifiers`, `species` |
-| `get_enrichment` | Functional enrichment of network | `identifiers`, `species` |
+| `get_protein_interactions` | Get protein-protein interaction network | `protein_id`, `species`, `required_score` |
+| `get_functional_enrichment` | Functional enrichment of network | `protein_ids`, `species` |
 
 **Systems-specific uses:** Map system component interactions, identify network hubs (high-leverage nodes), find modular subsystem boundaries, assess network robustness and redundancy.
 
@@ -199,7 +198,7 @@ mcp__opentargets__opentargets_data(method: "get_target_details", id: "[TARGET_ID
 mcp__reactome__reactome_data(method: "get_pathway_participants", id: "[PATHWAY_ID]")
 
 # Map interaction structure
-mcp__stringdb__stringdb_data(method: "get_interactions", identifiers: "[GENE1,GENE2,GENE3]", species: 9606, required_score: 700)
+mcp__stringdb__get_protein_interactions(protein_id: "[GENE1,GENE2,GENE3]", species: "9606", required_score: 700)
 ```
 
 ---

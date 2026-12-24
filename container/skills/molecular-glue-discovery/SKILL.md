@@ -944,12 +944,11 @@ TPD advantages for "undruggable" targets:
 
 | Tool | Method | Use in TPD |
 |------|--------|-----------|
-| `mcp__pdb__pdb_data` | `search_structures` | Find E3 ligase co-crystal structures (CRBN-IMiD, VHL-VH032) |
-| `mcp__pdb__pdb_data` | `search_by_uniprot` | Find target protein structures for warhead design |
-| `mcp__alphafold__alphafold_data` | `get_structure` | Predict target structure when no PDB structure exists |
-| `mcp__alphafold__alphafold_data` | `get_confidence_scores` | Identify high-confidence regions for warhead binding |
-| `mcp__uniprot__uniprot_data` | `get_protein_domains_detailed` | Map domain architecture for linker exit vector planning |
-| `mcp__uniprot__uniprot_data` | `get_protein_features` | Identify zinc fingers, disordered regions, PTM sites |
+| PDB tools | `search_structures` | Find E3 ligase co-crystal structures (CRBN-IMiD, VHL-VH032) |
+| PDB tools | `search_by_uniprot` | Find target protein structures for warhead design |
+| AlphaFold tools | `get_structure` | Predict target structure when no PDB structure exists |
+| UniProt tools | `get_protein_domains_detailed` | Map domain architecture for linker exit vector planning |
+| UniProt tools | `get_protein_features` | Identify zinc fingers, disordered regions, PTM sites |
 
 ### Target Validation
 
@@ -983,16 +982,16 @@ TPD advantages for "undruggable" targets:
 ### Step 1: Evaluate Target for TPD Suitability
 
 ```
-1. mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "TARGET_GENE", organism: "human")
+1. mcp__uniprot__search_by_gene(gene: "TARGET_GENE", organism: "human")
    → Get UniProt accession, check for zinc finger domains, disordered regions
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "UNIPROT_ACC")
+2. mcp__uniprot__get_protein_domains_detailed(accession: "UNIPROT_ACC")
    → Domain architecture — zinc fingers favor CRBN glue approach
 
-3. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+3. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    → Identify disordered regions (IDR), post-translational modifications, signal peptides
 
-4. mcp__alphafold__alphafold_data(method: "get_confidence_scores", uniprotId: "UNIPROT_ACC")
+4. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    → Low pLDDT regions = likely disordered = good ubiquitination sites
 
 5. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
@@ -1009,10 +1008,10 @@ TPD advantages for "undruggable" targets:
    → Existing inhibitors/binders — potential PROTAC warheads
    → Compounds with IC50 < 1 μM but poor drug-likeness are IDEAL PROTAC warheads
 
-3. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 10)
+3. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 10)
    → Co-crystal structures with ligands — identify exit vectors for linker attachment
 
-4. mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", target: "TARGET_NAME")
+4. mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNIPROT_ACCESSION")
    → Additional binding data beyond ChEMBL
 ```
 
@@ -1025,10 +1024,10 @@ TPD advantages for "undruggable" targets:
 2. mcp__gtex__get_median_gene_expression(gencodeId: "VHL_GENCODE_ID")
    → Is VHL expressed in target tissue? (Note: VHL lost in ccRCC)
 
-3. mcp__pdb__pdb_data(method: "search_structures", query: "cereblon thalidomide", limit: 10)
+3. mcp__pdb__search_structures(query: "cereblon thalidomide", limit: 10)
    → Available CRBN-IMiD co-crystal structures for modeling
 
-4. mcp__pdb__pdb_data(method: "search_structures", query: "VHL VH032", limit: 10)
+4. mcp__pdb__search_structures(query: "VHL VH032", limit: 10)
    → Available VHL-ligand co-crystal structures
 ```
 

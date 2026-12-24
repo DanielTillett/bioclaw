@@ -105,19 +105,19 @@ Specialist in non-coding genome interpretation and gene regulation. Analyzes reg
 | `search_pathways` | Search for gene regulation, transcription, and chromatin remodeling pathways | `query`, `species` |
 | `get_pathway` | Full pathway details with reactions, participants, and literature references | `pathway_id` |
 
-### `mcp__uniprot__uniprot_data` (TF Protein Information)
+### UniProt tools (TF Protein Information)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_proteins` | Search for transcription factors and DNA-binding proteins by name or domain | `query`, `organism`, `size` |
-| `get_protein` | Full protein record: DNA-binding domains (zinc finger, bHLH, homeodomain), GO annotations, interactions | `accession` |
+| `get_protein_info` | Full protein record: DNA-binding domains (zinc finger, bHLH, homeodomain), GO annotations, interactions | `accession` |
 
-### `mcp__stringdb__stringdb_data` (TF Regulatory Networks)
+### STRING tools (TF Regulatory Networks)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_network` | Protein-protein interaction network for TF complexes and co-regulators | `identifiers`, `species`, `required_score` |
-| `get_enrichment` | Functional enrichment (GO, KEGG, Reactome) of TF regulatory network members | `identifiers`, `species` |
+| `get_interaction_network` | Protein-protein interaction network for TF complexes and co-regulators | `protein_ids`, `species`, `required_score` |
+| `get_functional_enrichment` | Functional enrichment (GO, KEGG, Reactome) of TF regulatory network members | `protein_ids`, `species` |
 
 ### `mcp__gnomad__gnomad_data` (Population Variant Frequencies in Regulatory Regions)
 
@@ -330,9 +330,9 @@ Assess how variants affect transcription factor binding and downstream gene regu
 ```
 1. mcp__ensembl__get_regulatory_features(region: "1:12000-12500", species: "homo_sapiens")
    -> Check for TF_binding_site features from ENCODE ChIP-seq compendium
-2. mcp__uniprot__uniprot_data(method: "search_proteins", query: "transcription factor DNA-binding zinc finger", organism: "9606", size: 10)
+2. mcp__uniprot__search_proteins(query: "transcription factor DNA-binding zinc finger", organism: "9606", size: 10)
    -> Identify TFs with known binding at locus; retrieve protein family information
-3. mcp__uniprot__uniprot_data(method: "get_protein", accession: "P04637")
+3. mcp__uniprot__get_protein_info(accession: "P04637")
    -> TF protein details: DNA-binding domain type, functional domains, post-translational modifications
 4. mcp__geneontology__go_data(method: "search_go_terms", query: "sequence-specific DNA binding transcription factor activity")
    -> GO terms for classifying TF molecular function and biological process
@@ -357,9 +357,9 @@ Assess how variants affect transcription factor binding and downstream gene regu
 #### Step 3: TF Network and Pathway Analysis
 
 ```
-10. mcp__stringdb__stringdb_data(method: "get_network", identifiers: ["TP53", "MDM2", "CDKN1A"], species: 9606, required_score: 700)
+10. mcp__stringdb__get_interaction_network(protein_ids: ["TP53", "MDM2", "CDKN1A"], species: "9606", required_score: 700)
     -> TF interaction partners, co-regulatory relationships, complex membership
-11. mcp__stringdb__stringdb_data(method: "get_enrichment", identifiers: ["TP53", "MDM2", "CDKN1A"], species: 9606)
+11. mcp__stringdb__get_functional_enrichment(protein_ids: ["TP53", "MDM2", "CDKN1A"], species: "9606")
     -> Pathway enrichment of TF regulatory network (KEGG, Reactome, GO)
 12. mcp__kegg__kegg_data(method: "find_pathway", query: "p53 signaling pathway", organism: "hsa")
     -> Signaling pathway context for TF-mediated regulation
@@ -616,7 +616,7 @@ TAD boundary disruption consequences:
 ```
 1. mcp__ensembl__get_regulatory_features(region: "1:1000000-2000000", species: "homo_sapiens")
    -> Identify CTCF_Binding_Site features within the region
-2. mcp__uniprot__uniprot_data(method: "get_protein", accession: "P49711")
+2. mcp__uniprot__get_protein_info(accession: "P49711")
    -> CTCF protein: 11 zinc finger domains, context-dependent binding, ~55,000 sites genome-wide
 3. Check overlapping features separately. General interval overlap is unavailable in this server.
    -> All regulatory features including CTCF in the interval

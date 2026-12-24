@@ -81,12 +81,12 @@ Identifies, characterizes, and validates biomarkers across the full translationa
 | `get_variants` | Known genetic variants in a gene region including clinical significance annotations | `gene_id`, `consequence_type` |
 | `get_gene_by_symbol` | Resolve gene symbol to Ensembl ID with species-specific lookup | `symbol`, `species` |
 
-### `mcp__uniprot__uniprot_data` (Protein Biomarkers)
+### UniProt tools (Protein Biomarkers)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_proteins` | Search UniProt for proteins by name, gene, organism, or keyword | `query`, `limit`, `organism` |
-| `get_protein` | Full protein record including function, subcellular location, post-translational modifications, and disease associations | `accession` |
+| `search_proteins` | Search UniProt for proteins by name, gene, organism, or keyword | `query`, `size`, `organism` |
+| `get_protein_info` | Full protein record including function, subcellular location, post-translational modifications, and disease associations | `accession` |
 | `get_protein_features` | Protein feature annotations: domains, active sites, binding sites, signal peptides, glycosylation sites | `accession` |
 
 ### `mcp__kegg__kegg_data` (Pathway Biomarkers)
@@ -205,11 +205,11 @@ Candidate prioritization criteria:
 ### Stage 2: Candidate Selection and Characterization
 
 ```
-1. mcp__uniprot__uniprot_data(method: "get_protein", accession: "UNIPROT_ID")
+1. mcp__uniprot__get_protein_info(accession: "UNIPROT_ID")
    -> Protein function, subcellular location, secretion status, isoforms
    -> KEY: Secreted proteins are preferred serum/plasma biomarkers
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ID")
+2. mcp__uniprot__get_protein_features(accession: "UNIPROT_ID")
    -> Domain architecture, PTMs, epitopes for immunoassay development
 
 3. mcp__ensembl__lookup_gene(gene_id: "ENSG00000xxxxx")
@@ -382,10 +382,10 @@ Examples:
 2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER diagnostic accuracy sensitivity specificity meta-analysis", num_results: 20)
    -> Published diagnostic performance studies and meta-analyses
 
-3. mcp__uniprot__uniprot_data(method: "get_protein", accession: "BIOMARKER_UNIPROT")
+3. mcp__uniprot__get_protein_info(accession: "BIOMARKER_UNIPROT")
    -> Protein characteristics relevant to assay development (isoforms, PTMs)
 
-4. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "BIOMARKER_UNIPROT")
+4. mcp__uniprot__get_protein_features(accession: "BIOMARKER_UNIPROT")
    -> Epitope regions for antibody-based diagnostic development
 
 Validation requirements:
@@ -529,7 +529,7 @@ Examples:
 2. mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "PATHWAY_ID")
    -> Pathway context to identify downstream PD readouts of drug action
 
-3. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "TARGET_PROTEIN")
+3. mcp__uniprot__get_protein_features(accession: "TARGET_PROTEIN")
    -> Post-translational modification sites as PD readouts (phosphorylation, acetylation)
 
 4. mcp__kegg__kegg_data(method: "get_genes_in_pathway", pathway_id: "PATHWAY_ID")
@@ -815,10 +815,10 @@ Approaches:
 1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER verification independent cohort targeted assay ELISA qPCR", num_results: 15)
    -> Verification study results from independent groups
 
-2. mcp__uniprot__uniprot_data(method: "get_protein", accession: "CANDIDATE_UNIPROT")
+2. mcp__uniprot__get_protein_info(accession: "CANDIDATE_UNIPROT")
    -> Protein characteristics informing assay selection (secretion, abundance, stability)
 
-3. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "CANDIDATE_UNIPROT")
+3. mcp__uniprot__get_protein_features(accession: "CANDIDATE_UNIPROT")
    -> Epitope mapping for immunoassay antibody selection
 
 Typical sample size: 50-200 per group (verification cohort, independent from discovery)

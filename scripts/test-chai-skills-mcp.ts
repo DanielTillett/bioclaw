@@ -55,11 +55,14 @@ function callTool(client: McpClient, toolName: string, args: Record<string, unkn
         if (resp.id === id) {
           client.rl.removeListener("line", handler);
           if (resp.error) reject(new Error(resp.error.message));
-          else if (resp.result?.isError) resolve(resp.result.content?.[0]?.text || "error");
+          else if (resp.result?.isError) reject(new Error(resp.result.content?.[0]?.text || "MCP tool error"));
           else if (resp.result?.content?.[0]?.text) { try { resolve(JSON.parse(resp.result.content[0].text)); } catch { resolve(resp.result.content[0].text); } }
           else resolve(resp.result);
         }
-      } catch {}
+      } catch (error) {
+        client.rl.removeListener("line", handler);
+        reject(error);
+      }
     };
     client.rl.on("line", handler);
     setTimeout(() => { client.rl.removeListener("line", handler); reject(new Error("timeout")); }, 30000);
@@ -85,26 +88,26 @@ async function testChaiPredict(c: Record<string, McpClient>): Promise<void> {
   console.log("\n─── chai-predict (glycan + restraint workflows) ───");
 
   await test("chai-predict", "Get glycoprotein sequence with glycosylation sites (P15169 / CBG)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_features", accession: "P15169" })) as unknown;
+    const r = (await callTool(c.uniprot, "get_protein_features", { accession: "P15169" })) as unknown;
     if (!r) throw new Error("No features");
     return `Carboxypeptidase features — identify N-linked glycosylation sites for Chai FASTA`;
   });
 
   await test("chai-predict", "Get sequence for Chai FASTA protein entity (P15169)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "P15169", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "P15169", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `P15169: ${seq.length} residues — protein entity for Chai glycoprotein FASTA`;
   });
 
   await test("chai-predict", "PDB glycoprotein reference for validation (4MQO)", async () => {
-    const r = (await callTool(c.pdb, "pdb_data", { method: "get_structure_info", pdb_id: "4MQO" })) as Record<string, unknown>;
+    const r = (await callTool(c.pdb, "get_structure_info", { pdb_id: "4MQO" })) as Record<string, unknown>;
     if (!r) throw new Error("No PDB info");
     return `PDB 4MQO — glycoprotein reference for Chai prediction validation`;
   });
 
   await test("chai-predict", "AlphaFold structure for Chai template input (P15169)", async () => {
-    const r = (await callTool(c.alphafold, "alphafold_data", { method: "get_structure", uniprot_id: "P15169" })) as Record<string, unknown>;
+    const r = (await callTool(c.alphafold, "get_structure", { uniprotId: "P15169" })) as Record<string, unknown>;
     if (!r) throw new Error("No structure");
     return `AlphaFold structure — template for Chai template-guided prediction`;
   });
@@ -122,20 +125,20 @@ async function testAntibodyGlycan(c: Record<string, McpClient>): Promise<void> {
   console.log("\n─── antibody-engineering (Fc glycosylation modeling) ───");
 
   await test("antibody-glycan", "Get IgG1 Fc sequence for glycan modeling (P01857)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "P01857", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "P01857", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `IgG1 Fc: ${seq.length} residues — Fc domain for Chai glycan prediction`;
   });
 
   await test("antibody-glycan", "Get IgG1 features to find N297 glycosylation site", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_features", accession: "P01857" })) as unknown;
+    const r = (await callTool(c.uniprot, "get_protein_features", { accession: "P01857" })) as unknown;
     if (!r) throw new Error("No features");
     return `IgG1 features — N297 glycosylation site confirmed for Chai glycan attachment`;
   });
 
   await test("antibody-glycan", "PDB Fc-glycan reference structure (1HZH)", async () => {
-    const r = (await callTool(c.pdb, "pdb_data", { method: "get_structure_info", pdb_id: "1HZH" })) as Record<string, unknown>;
+    const r = (await callTool(c.pdb, "get_structure_info", { pdb_id: "1HZH" })) as Record<string, unknown>;
     if (!r) throw new Error("No PDB info");
     return `PDB 1HZH — IgG1 Fc with glycan reference for Chai validation`;
   });
@@ -153,22 +156,22 @@ async function testProteinDesignChai(c: Record<string, McpClient>): Promise<void
   console.log("\n─── protein-therapeutic-design (glycoprotein + restraints) ───");
 
   await test("protein-design-chai", "Get EPO sequence for glycoprotein therapeutic (P01588)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "P01588", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "P01588", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 50) throw new Error(`Too short: ${seq.length}`);
     return `EPO: ${seq.length} residues — glycoprotein therapeutic for Chai validation`;
   });
 
   await test("protein-design-chai", "EPO glycosylation sites for Chai glycan FASTA", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_features", accession: "P01588" })) as unknown;
+    const r = (await callTool(c.uniprot, "get_protein_features", { accession: "P01588" })) as unknown;
     if (!r) throw new Error("No features");
     return `EPO features — 3 N-linked glycosylation sites for Chai glycan entities`;
   });
 
-  await test("protein-design-chai", "AlphaFold EPO for template comparison (P01588)", async () => {
-    const r = (await callTool(c.alphafold, "alphafold_data", { method: "get_confidence_scores", uniprot_id: "P01588" })) as Record<string, unknown>;
-    if (!r) throw new Error("No confidence data");
-    return `EPO AlphaFold pLDDT — baseline for Chai glycoprotein prediction comparison`;
+  await test("protein-design-chai", "Check AlphaFold entryId metadata", async () => {
+    const r = (await callTool(c.alphafold, "get_prediction_metadata", { uniprotId: "P01588" })) as Record<string, unknown>;
+    if (!r?.entryId) throw new Error("Missing entryId");
+    return "AlphaFold metadata received";
   });
 }
 
@@ -178,20 +181,20 @@ async function testDrugResearchChai(c: Record<string, McpClient>): Promise<void>
   console.log("\n─── drug-research (glycoprotein target context) ───");
 
   await test("drug-research-chai", "ACE2 glycoprotein target for drug context (Q9BYF1)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "Q9BYF1", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "Q9BYF1", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `ACE2: ${seq.length} residues — glycoprotein drug target for Chai structural context`;
   });
 
   await test("drug-research-chai", "ACE2 glycosylation sites that may shield drug binding", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_features", accession: "Q9BYF1" })) as unknown;
+    const r = (await callTool(c.uniprot, "get_protein_features", { accession: "Q9BYF1" })) as unknown;
     if (!r) throw new Error("No features");
     return `ACE2 features — glycosylation sites near binding pocket for Chai glycan modeling`;
   });
 
   await test("drug-research-chai", "PDB ACE2 structure with glycans for reference", async () => {
-    const r = (await callTool(c.pdb, "pdb_data", { method: "search_structures", query: "ACE2 glycosylated", max_results: 3 })) as unknown;
+    const r = (await callTool(c.pdb, "search_structures", { query: "ACE2 glycosylated", limit: 3 })) as unknown;
     if (!r) throw new Error("No PDB results");
     return `PDB ACE2+glycan structures — reference for Chai glycoprotein target prediction`;
   });
@@ -206,7 +209,7 @@ async function main(): Promise<void> {
 
   console.log("Connecting to MCP servers...");
   const clients: Record<string, McpClient> = {};
-  for (const [name, serverPath] of Object.entries(MCP_SERVERS)) {
+  for (const name of Object.keys(MCP_SERVERS)) {
     try { clients[name] = await createClient(name); console.log(`  ✓ ${name}`); }
     catch (e) { console.log(`  ✗ ${name}: ${e instanceof Error ? e.message : e}`); }
   }

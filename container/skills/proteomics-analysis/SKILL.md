@@ -35,7 +35,7 @@ Mass spectrometry-based proteomics data analysis covering label-free quantificat
 
 ## Available MCP Tools
 
-### `mcp__uniprot__uniprot_data` (Protein Identification & Annotation)
+### UniProt tools (Protein Identification & Annotation)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -335,13 +335,13 @@ de_results['rank_score'] = -np.log10(de_results['pvalue'].clip(lower=1e-300)) * 
 #   -> Get all pathway members to calculate enrichment overlap
 
 # Annotate DE proteins with UniProt data:
-# mcp__uniprot__uniprot_data(method: "batch_protein_lookup", accessions: ["P00533", "P04637", ...])
+# mcp__uniprot__batch_protein_lookup(accessions: ["P00533", "P04637", ...])
 #   -> Batch retrieve protein annotations for all significant DE proteins
 #
-# mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+# mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
 #   -> Get domain, PTM, and functional site annotations for individual DE hits
 #
-# mcp__uniprot__uniprot_data(method: "get_external_references", accession: "UNIPROT_ACC")
+# mcp__uniprot__get_external_references(accession: "UNIPROT_ACC")
 #   -> Map UniProt accessions to gene names, Ensembl IDs, and pathway databases
 #
 # mcp__geneontology__go_data(method: "search_go_terms", query: "protein kinase activity", ontology: "molecular_function", size: 10)

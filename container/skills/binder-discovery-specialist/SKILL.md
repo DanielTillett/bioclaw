@@ -91,7 +91,7 @@ Complete drug discovery cascade from target validation through known ligand mini
 | `get_compound_targets` | Known biological targets for a compound | `cid` |
 | `get_compound_classification` | Pharmacological and chemical classification | `cid` |
 
-### `mcp__uniprot__uniprot_data` (Protein Data)
+### UniProt tools (Protein Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -123,16 +123,14 @@ Complete drug discovery cascade from target validation through known ligand mini
 | `get_orange_book` | Patent and exclusivity data | `drug_name` or `ingredient` |
 | `search_clinical_trials` | FDA-linked clinical trial entries | `query`, `limit` |
 
-### `mcp__alphafold__alphafold_data` (AlphaFold Predicted Structures)
+### AlphaFold tools (AlphaFold Predicted Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_structure` | Get AlphaFold predicted structure for binding site analysis | `uniprotId`, `format` (json/pdb/cif) |
 | `check_availability` | Check if prediction exists | `uniprotId` |
-| `get_confidence_scores` | Get pLDDT scores for binding pocket confidence | `uniprotId` |
-| `analyze_confidence_regions` | Identify high/low confidence regions near binding sites | `uniprotId` |
 
-### `mcp__pdb__pdb_data` (Experimental Structures from PDB)
+### PDB tools (Experimental Structures from PDB)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -147,11 +145,7 @@ Complete drug discovery cascade from target validation through known ligand mini
 | Tool | Method | Use |
 |------|--------|-----|
 | `mcp__bindingdb__bindingdb_data` | `get_ligands_by_target` | Find all known binders for a target by UniProt ID with affinity data |
-| | `search_by_name` | Search compounds by name for binding data |
 | | `search_by_smiles` | Structure similarity search — find analogs of a hit compound |
-| | `get_target_info` | Target protein info from BindingDB |
-| | `get_ligand_info` | Detailed ligand/compound info |
-| | `search_by_target_name` | Find binders by target name |
 | | `get_ki_by_target` | Ki values specifically for a target |
 
 ---
@@ -199,16 +193,16 @@ If any tool returns an error, report the failure before proceeding.
 7. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL druggability target validation", num_results: 10)
    -> Recent target validation publications
 
-8. mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "GENE_SYMBOL", organism: "human", size: 5)
+8. mcp__uniprot__search_by_gene(gene: "GENE_SYMBOL", organism: "human", size: 5)
    -> Get UniProt accession for structural and domain lookups
 
-9. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+9. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    -> Binding sites, active site residues, and domain features for binder design
 
-10. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 10)
+10. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 10)
     -> Available experimental structures for docking
 
-11. mcp__alphafold__alphafold_data(method: "get_confidence_scores", uniprotId: "UNIPROT_ACC")
+11. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
     -> pLDDT scores to assess binding site confidence in AlphaFold model
 
 DECISION GATE: Proceed only if target has tractability evidence AND association score > 0.3.
@@ -268,10 +262,10 @@ If fewer, flag as "limited chemical matter" and recommend de novo design approac
 5. mcp__drugbank__drugbank_info(method: "get_external_identifiers", drugbank_id: "DBxxxxx")
    -> Cross-database mapping: PubChem CID, ChEMBL ID, KEGG, UniProt
 
-6. mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "UNIPROT_ACC")
+6. mcp__uniprot__get_protein_domains_detailed(accession: "UNIPROT_ACC")
    -> Target domain architecture for binding site context and selectivity analysis
 
-7. mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "UNIPROT_ACC")
+7. mcp__uniprot__get_protein_sequence(accession: "UNIPROT_ACC")
    -> Canonical sequence for structural modeling and docking preparation
 
 8. Assess Lipinski/Veber compliance for each compound (see framework below)

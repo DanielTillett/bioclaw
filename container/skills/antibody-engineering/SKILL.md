@@ -108,7 +108,7 @@ Biologics development specialist guiding antibody optimization from preclinical 
 | `suggest` | Autocomplete terms | `input`, `dictionary` |
 | `stats` | Trial statistics and counts | `condition`, `intervention` |
 
-### `mcp__uniprot__uniprot_data` (Target Protein Data)
+### UniProt tools (Target Protein Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -137,16 +137,14 @@ Biologics development specialist guiding antibody optimization from preclinical 
 | `get_synonyms` | All synonyms and identifiers | `cid` |
 | `classify_compound` | Chemical classification hierarchy | `cid` |
 
-### `mcp__alphafold__alphafold_data` (AlphaFold Predicted Structures)
+### AlphaFold tools (AlphaFold Predicted Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_structure` | Get AlphaFold predicted structure for epitope analysis | `uniprotId`, `format` (json/pdb/cif) |
 | `check_availability` | Check if prediction exists | `uniprotId` |
-| `get_confidence_scores` | Get pLDDT scores for epitope region confidence | `uniprotId` |
-| `analyze_confidence_regions` | Identify high/low confidence regions on target surface | `uniprotId` |
 
-### `mcp__pdb__pdb_data` (Experimental Structures from PDB)
+### PDB tools (Experimental Structures from PDB)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -179,13 +177,13 @@ Characterize the target antigen and assess the starting antibody lead.
 5. mcp__chembl__chembl_info(method: "target_search", query: "target_name", limit: 10)
    -> ChEMBL target classification, existing bioactivity data
 
-6. mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "TARGET_GENE", organism: "human", size: 5)
+6. mcp__uniprot__search_by_gene(gene: "TARGET_GENE", organism: "human", size: 5)
    -> Get UniProt accession for target antigen
 
-7. mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "UNIPROT_ACC")
+7. mcp__uniprot__get_protein_domains_detailed(accession: "UNIPROT_ACC")
    -> Domain architecture: extracellular domains, transmembrane topology, epitope-accessible regions
 
-8. mcp__uniprot__uniprot_data(method: "get_protein_variants", accession: "UNIPROT_ACC")
+8. mcp__uniprot__get_protein_variants(accession: "UNIPROT_ACC")
    -> Known variants that may affect epitope binding or antigen expression
 ```
 
@@ -262,25 +260,25 @@ IF source is camelid VHH:
 Evaluate structural integrity of humanized variants and assess affinity retention.
 
 ```
-1. mcp__pdb__pdb_data(method: "search_structures", query: "TARGET_NAME antibody", experimental_method: "X-RAY DIFFRACTION", resolution_range: "0-3.0", limit: 20)
+1. mcp__pdb__search_structures(query: "TARGET_NAME antibody", experimental_method: "X-RAY DIFFRACTION", resolution_range: "0-3.0", limit: 20)
    -> Search for antibody-antigen co-crystal structures
 
-2. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 15)
+2. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 15)
    -> All PDB structures of target antigen (including antibody complexes)
 
-3. mcp__alphafold__alphafold_data(method: "get_structure", uniprotId: "UNIPROT_ACC", format: "pdb")
+3. mcp__alphafold__get_structure(uniprotId: "UNIPROT_ACC", format: "pdb")
    -> AlphaFold predicted structure for epitope regions without experimental data
 
-4. mcp__alphafold__alphafold_data(method: "analyze_confidence_regions", uniprotId: "UNIPROT_ACC")
+4. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    -> Identify high-confidence surface regions suitable for epitope targeting
 
 5. mcp__chembl__chembl_info(method: "get_bioactivity", target_id: "CHEMBLxxxxx", limit: 50)
    -> Binding data for known antibodies/compounds against this target
 
-6. mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "UNIPROT_ACC")
+6. mcp__uniprot__get_protein_sequence(accession: "UNIPROT_ACC")
    -> Canonical target sequence for epitope mapping and structural modeling
 
-4. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+4. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    -> Glycosylation sites, disulfide bonds, signal peptides — critical for antigen topology
 
 5. mcp__pubchem__pubchem_info(method: "get_bioassay_results", cid: CID_NUMBER, limit: 50)

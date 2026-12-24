@@ -94,7 +94,7 @@ Comprehensive computational validation of drug targets for early-stage drug disc
 | `suggest` | Autocomplete terms | `input`, `dictionary` |
 | `stats` | Trial statistics and counts | `condition`, `intervention` |
 
-### `mcp__uniprot__uniprot_data` (Protein Data)
+### UniProt tools (Protein Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -116,7 +116,7 @@ Comprehensive computational validation of drug targets for early-stage drug disc
 | `get_regulatory_features` | Get regulatory elements in region | `region`, `species`, `feature_type`, `cell_type` |
 | `get_xrefs` | Get cross-database references | `gene_id`, `external_db`, `all_levels` |
 
-### `mcp__stringdb__stringdb_data` (Target Interaction Network & Functional Context)
+### STRING tools (Target Interaction Network & Functional Context)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -151,17 +151,14 @@ Comprehensive computational validation of drug targets for early-stage drug disc
 | `get_synonyms` | All synonyms and identifiers | `cid` |
 | `classify_compound` | Chemical classification hierarchy | `cid` |
 
-### `mcp__alphafold__alphafold_data` (AlphaFold Predicted Structures)
+### AlphaFold tools (AlphaFold Predicted Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `check_availability` | Check if AlphaFold prediction exists | `uniprotId` |
 | `get_structure` | Get predicted structure for druggability assessment | `uniprotId`, `format` (json/pdb/cif) |
-| `get_confidence_scores` | Get pLDDT scores for binding site confidence | `uniprotId` |
-| `analyze_confidence_regions` | Identify high/low confidence regions | `uniprotId` |
-| `validate_structure_quality` | Quality assessment of prediction | `uniprotId` |
 
-### `mcp__pdb__pdb_data` (Experimental Structures from PDB)
+### PDB tools (Experimental Structures from PDB)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -270,13 +267,13 @@ Evaluate whether the target is tractable to therapeutic intervention.
    -> Pharos Target Development Level (Tclin/Tchem/Tbio/Tdark)
    -> Protein family, subcellular location, binding sites
 
-2. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+2. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    -> Domain architecture, active sites, binding sites — confirms druggable pockets
 
-3. mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "UNIPROT_ACC")
+3. mcp__uniprot__get_protein_domains_detailed(accession: "UNIPROT_ACC")
    -> Detailed domain boundaries for modality tractability assessment
 
-4. mcp__uniprot__uniprot_data(method: "get_protein_orthologs", accession: "UNIPROT_ACC")
+4. mcp__uniprot__get_protein_orthologs(accession: "UNIPROT_ACC")
    -> Species conservation — essential for preclinical model selection
 
 5. Classify by Pharos TDL:
@@ -409,10 +406,10 @@ For every target, assess expression and functional role in these 5 critical tiss
 Map the target within its signaling/metabolic pathway to identify redundancy, feedback loops, and combination opportunities.
 
 ```
-1. mcp__stringdb__stringdb_data(method: "get_protein_interactions", protein_id: "GENE_SYMBOL", species: 9606, limit: 25, required_score: 700)
+1. mcp__stringdb__get_protein_interactions(protein_id: "GENE_SYMBOL", species: "9606", limit: 25, required_score: 700)
    -> High-confidence interaction partners from STRING (identifies pathway neighbors and essential node status)
 
-2. mcp__stringdb__stringdb_data(method: "get_functional_enrichment", protein_ids: ["GENE_SYMBOL", "PARTNER_1", "PARTNER_2"], species: 9606)
+2. mcp__stringdb__get_functional_enrichment(protein_ids: ["GENE_SYMBOL", "PARTNER_1", "PARTNER_2"], species: "9606")
    -> Functional enrichment of target neighborhood to assess pathway redundancy and essentiality
 
 3. mcp__drugbank__drugbank_info(method: "get_pathways", drugbank_id: "DBxxxxx")
@@ -472,16 +469,16 @@ Assign evidence grade by reviewing:
 Assess structural tractability for rational drug design.
 
 ```
-1. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 10)
+1. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 10)
    -> Find all experimental structures for the target
 
-2. mcp__pdb__pdb_data(method: "get_structure_quality", pdb_id: "XXXX")
+2. mcp__pdb__get_structure_quality(pdb_id: "XXXX")
    -> Resolution, R-factor, validation metrics for best structures
 
-3. mcp__alphafold__alphafold_data(method: "check_availability", uniprotId: "UNIPROT_ACC")
+3. mcp__alphafold__check_availability(uniprotId: "UNIPROT_ACC")
    -> Check if AlphaFold prediction exists
 
-4. mcp__alphafold__alphafold_data(method: "analyze_confidence_regions", uniprotId: "UNIPROT_ACC")
+4. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    -> Identify high/low confidence regions for druggability assessment
 
 5. mcp__pubchem__pubchem_info(method: "get_3d_conformer", cid: CID_NUMBER)
@@ -496,7 +493,7 @@ Assess structural tractability for rational drug design.
 8. mcp__pubchem__pubchem_info(method: "search_similar_compounds", smiles: "SMILES_STRING", threshold: 80)
    -> Structural analogs for SAR inference
 
-9. mcp__uniprot__uniprot_data(method: "get_protein_variants", accession: "UNIPROT_ACC")
+9. mcp__uniprot__get_protein_variants(accession: "UNIPROT_ACC")
    -> Known variants near binding sites that may affect drug design
 ```
 
@@ -702,12 +699,12 @@ Combine gnomAD, cBioPortal, and BindingDB for multi-dimensional target validatio
    -> Hotspot location informs drug binding site selection
 
 5. Assess chemical tractability (BindingDB):
-   mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", target: "TARGET_NAME")
+   mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNIPROT_ACCESSION")
    -> Existing binders confirm the target is druggable
    -> Number and diversity of binders indicates tractability depth
 
 6. Evaluate achievable potency (BindingDB):
-   mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", target: "TARGET_NAME")
+   mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", uniprot_id: "UNIPROT_ACCESSION")
    -> Ki value distribution establishes the binding affinity landscape
    -> Sub-nanomolar Ki values = highly druggable with potent compounds achievable
    -> Only micromolar Ki values = may require significant medicinal chemistry optimization

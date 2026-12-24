@@ -90,7 +90,7 @@ Integrated pathway analysis across multiple biological databases for gene set en
 | `get_compound_pathways` | Biological pathway associations | `cid`, `limit` |
 | `get_compound_diseases` | Disease associations for a compound | `cid`, `limit` |
 
-### `mcp__stringdb__stringdb_data` (Protein-Protein Interactions & Pathway Enrichment)
+### STRING tools (Protein-Protein Interactions & Pathway Enrichment)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -174,7 +174,7 @@ mcp__depmap__depmap_data(method: "get_gene_dependency_summary", gene: "KRAS")
 2c. mcp__geneontology__go_data(method: "get_go_term", id: "GO:0004672")
     → Get full GO term details (definition, synonyms, xrefs) for pathway annotation
 
-3. mcp__stringdb__stringdb_data(method: "get_functional_enrichment", protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: 9606)
+3. mcp__stringdb__get_functional_enrichment(protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: "9606")
    → GO/KEGG/Reactome enrichment with p-values directly from STRING
 
 3b. mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "GENE_SYMBOL", species: "Homo sapiens")
@@ -230,7 +230,7 @@ Source 3 — PubChem:
    → Pathway associations from PubChem BioAssay data
 
 Source 4 — STRING:
-   mcp__stringdb__stringdb_data(method: "get_protein_annotations", protein_ids: ["GENE_SYMBOL"], species: 9606)
+   mcp__stringdb__get_protein_annotations(protein_ids: ["GENE_SYMBOL"], species: "9606")
    → Functional annotations aggregated from multiple sources
 
 Source 5 — PubMed:

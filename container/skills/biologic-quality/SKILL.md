@@ -33,28 +33,26 @@ Specialist for biologic quality attribute assessment and glycoengineering analys
 
 ## Available MCP Tools
 
-### `mcp__uniprot__uniprot_data` (Protein Sequence, PTMs, Glycosylation Sites)
+### UniProt tools (Protein Sequence, PTMs, Glycosylation Sites)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_proteins` | Search proteins by keyword, organism, or name | `query`, `organism`, `size` |
-| `get_protein` | Full protein profile including function, localization, PTMs | `accession`, `format` |
+| `get_protein_info` | Full protein profile including function, localization, PTMs | `accession`, `format` |
 | `get_protein_features` | Protein features: glycosylation sites, disulfides, signal peptides, domains | `accession` |
-| `get_protein_isoforms` | Retrieve protein isoforms and splice variants | `accession` |
 
-### `mcp__pdb__pdb_data` (Fc Structure, Glycan Conformations)
-
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `search_structures` | Search PDB for Fc structures, glycosylated antibodies | `query`, `rows` |
-| `get_structure` | Get structure details including bound glycans and resolution | `pdb_id` |
-
-### `mcp__alphafold__alphafold_data` (Structural Context for CQAs)
+### PDB tools (Fc Structure, Glycan Conformations)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_prediction` | Retrieve AlphaFold predicted structure for CQA mapping | `uniprotId`, `format` |
-| `search_structures` | Search AlphaFold database for structural models | `query`, `organism` |
+| `search_structures` | Search PDB for Fc structures, glycosylated antibodies | `query`, `limit` |
+| `get_structure_info` | Get structure details including bound glycans and resolution | `pdb_id` |
+
+### AlphaFold tools (Structural Context for CQAs)
+
+| Method | What it does | Key parameters |
+|--------|-------------|----------------|
+| `get_structure` | Retrieve AlphaFold predicted structure for CQA mapping | `uniprotId`, `format` |
 
 ### `mcp__drugbank__drugbank_data` (Approved Biologics Reference)
 
@@ -115,15 +113,15 @@ mcp__fda__fda_data.search_drugs({ query: "Herceptin", limit: 5 })
 **Step 2 — Get protein sequence and known glycosylation sites**
 
 ```
-mcp__uniprot__uniprot_data.search_proteins({ query: "trastuzumab heavy chain", organism: "Homo sapiens", size: 5 })
-mcp__uniprot__uniprot_data.get_protein_features({ accession: "P04626" })
+mcp__uniprot__search_proteins(query: "trastuzumab heavy chain", organism: "Homo sapiens", size: 5)
+mcp__uniprot__get_protein_features(accession: "P04626")
 ```
 
 **Step 3 — Review Fc structure for glycan-dependent function**
 
 ```
-mcp__pdb__pdb_data.search_structures({ query: "IgG1 Fc glycosylated", rows: 5 })
-mcp__pdb__pdb_data.get_structure({ pdb_id: "1HZH" })
+mcp__pdb__search_structures(query: "IgG1 Fc glycosylated", limit: 5)
+mcp__pdb__get_structure_info(pdb_id: "1HZH")
 ```
 
 **Step 4 — Literature on CQA impact for this modality**
@@ -156,7 +154,7 @@ Comprehensive N-linked and O-linked glycan profiling with functional impact asse
 **Step 1 — Identify glycosylation sites on the biologic**
 
 ```
-mcp__uniprot__uniprot_data.get_protein_features({ accession: "<target_accession>" })
+mcp__uniprot__get_protein_features(accession: "<target_accession>")
 ```
 
 Look for feature type "Glycosylation" — N-linked sites at Asn-X-Ser/Thr sequons (X != Pro).
@@ -164,8 +162,8 @@ Look for feature type "Glycosylation" — N-linked sites at Asn-X-Ser/Thr sequon
 **Step 2 — Retrieve Fc glycan structural context**
 
 ```
-mcp__pdb__pdb_data.search_structures({ query: "IgG1 Fc N297 glycan", rows: 10 })
-mcp__alphafold__alphafold_data.get_prediction({ uniprotId: "<accession>", format: "pdb" })
+mcp__pdb__search_structures(query: "IgG1 Fc N297 glycan", limit: 10)
+mcp__alphafold__get_structure(uniprotId: "<accession>", format: "pdb")
 ```
 
 **Step 3 — Map glycan biosynthesis pathway**
@@ -211,7 +209,7 @@ Cation exchange (CEX) chromatography and capillary isoelectric focusing (cIEF) p
 **Step 1 — Identify sequence-based charge liabilities**
 
 ```
-mcp__uniprot__uniprot_data.get_protein({ accession: "<target_accession>", format: "fasta" })
+mcp__uniprot__get_protein_info(accession: "<target_accession>", format: "fasta")
 ```
 
 Scan sequence for: Asn-Gly (highest deamidation risk), Asn-Ser, Asn-His, Asn-Ala deamidation motifs; C-terminal Lys; N-terminal pyroglutamate (Gln->pyroGlu).
@@ -252,8 +250,8 @@ Size-based characterization of monomer purity, high molecular weight species (HM
 **Step 1 — Assess structural aggregation propensity**
 
 ```
-mcp__alphafold__alphafold_data.get_prediction({ uniprotId: "<accession>", format: "pdb" })
-mcp__uniprot__uniprot_data.get_protein_features({ accession: "<target_accession>" })
+mcp__alphafold__get_structure(uniprotId: "<accession>", format: "pdb")
+mcp__uniprot__get_protein_features(accession: "<target_accession>")
 ```
 
 Evaluate surface hydrophobic patches, unpaired cysteines, and flexible loops.
@@ -338,7 +336,7 @@ Early-stage screening of biologic candidates for manufacturability and clinical 
 **Step 1 — Sequence liability scanning**
 
 ```
-mcp__uniprot__uniprot_data.get_protein({ accession: "<candidate_accession>", format: "fasta" })
+mcp__uniprot__get_protein_info(accession: "<candidate_accession>", format: "fasta")
 ```
 
 Scan for known degradation hotspots in the sequence.
@@ -346,8 +344,8 @@ Scan for known degradation hotspots in the sequence.
 **Step 2 — Structural assessment of liability exposure**
 
 ```
-mcp__alphafold__alphafold_data.get_prediction({ uniprotId: "<accession>", format: "pdb" })
-mcp__pdb__pdb_data.search_structures({ query: "<antibody name> Fab", rows: 5 })
+mcp__alphafold__get_structure(uniprotId: "<accession>", format: "pdb")
+mcp__pdb__search_structures(query: "<antibody name> Fab", limit: 5)
 ```
 
 **Step 3 — Literature on developability screening**

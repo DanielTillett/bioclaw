@@ -80,7 +80,7 @@ Analyzes protein-protein interaction networks for functional enrichment, hub pro
 | `search_advanced` | Filtered search | `term`, `journal`, `start_date`, `end_date`, `num_results` |
 | `get_article_metadata` | Full article details | `pmid` |
 
-### `mcp__uniprot__uniprot_data` (Protein Data)
+### UniProt tools (Protein Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -93,7 +93,7 @@ Analyzes protein-protein interaction networks for functional enrichment, hub pro
 | `compare_proteins` | Compare 2-10 proteins | `accessions` |
 | `get_protein_sequence` | Get protein sequence (FASTA/JSON) | `accession`, `format` |
 
-### `mcp__stringdb__stringdb_data` (Protein-Protein Interactions)
+### STRING tools (Protein-Protein Interactions)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -120,17 +120,15 @@ Analyzes protein-protein interaction networks for functional enrichment, hub pro
 | `get_compound_pathways` | Biological pathway associations | `cid`, `limit` |
 | `get_compound_diseases` | Disease associations for a compound | `cid`, `limit` |
 
-### `mcp__alphafold__alphafold_data` (AlphaFold Predicted Structures)
+### AlphaFold tools (AlphaFold Predicted Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_structure` | Get AlphaFold predicted structure for interface analysis | `uniprotId`, `format` (json/pdb/cif) |
 | `check_availability` | Check if prediction exists | `uniprotId` |
-| `get_confidence_scores` | Get pLDDT scores for interaction interface confidence | `uniprotId` |
-| `analyze_confidence_regions` | Identify high/low confidence regions at interfaces | `uniprotId` |
-| `compare_structures` | Compare structures of two interacting proteins | `uniprotId1`, `uniprotId2` |
+| `compare_structures` | Compare structures of two interacting proteins | `uniprotIds` |
 
-### `mcp__pdb__pdb_data` (Experimental Structures from PDB)
+### PDB tools (Experimental Structures from PDB)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -160,10 +158,10 @@ Resolve gene symbols to stable identifiers across databases.
 4. mcp__drugbank__drugbank_info(method: "get_external_identifiers", drugbank_id: "DBxxxxx")
    → Cross-database ID mapping (PubChem, ChEMBL, KEGG, UniProt)
 
-5. mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "GENE_SYMBOL", organism: "human", size: 5)
+5. mcp__uniprot__search_by_gene(gene: "GENE_SYMBOL", organism: "human", size: 5)
    → Get UniProt accession, protein name, and functional annotations
 
-6. mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "UNIPROT_ACC")
+6. mcp__uniprot__get_protein_info(accession: "UNIPROT_ACC")
    → Full protein profile with cross-references, function, subcellular location
 
 7. Repeat for all query proteins to build the identifier mapping table:
@@ -175,10 +173,10 @@ Resolve gene symbols to stable identifiers across databases.
 Retrieve interaction partners and assign confidence scores.
 
 ```
-1. mcp__stringdb__stringdb_data(method: "get_protein_interactions", protein_id: "GENE_SYMBOL", species: 9606, limit: 50, required_score: 700)
+1. mcp__stringdb__get_protein_interactions(protein_id: "GENE_SYMBOL", species: "9606", limit: 50, required_score: 700)
    → Retrieve high-confidence interaction partners directly from STRING
 
-2. mcp__stringdb__stringdb_data(method: "get_interaction_network", protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: 9606, required_score: 400, network_type: "functional", add_nodes: 10)
+2. mcp__stringdb__get_interaction_network(protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: "9606", required_score: 400, network_type: "functional", add_nodes: 10)
    → Build full interaction network from query proteins, adding 10 closest interactors
 
 3. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
@@ -198,10 +196,10 @@ Retrieve interaction partners and assign confidence scores.
 5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "PROTEIN_A PROTEIN_B interaction", num_results: 10)
    → Literature-confirmed physical interactions
 
-6. mcp__uniprot__uniprot_data(method: "get_protein_interactions", accession: "UNIPROT_ACC")
+6. mcp__uniprot__get_protein_interactions(accession: "UNIPROT_ACC")
    → UniProt-curated interaction partners with evidence codes
 
-7. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ACC")
+7. mcp__uniprot__get_protein_features(accession: "UNIPROT_ACC")
    → Domain architecture and binding sites relevant to interaction interfaces
 
 8. Assign confidence scores to each interaction:
@@ -226,10 +224,10 @@ Annotate the network with biological function and pathway context.
 3. mcp__pubchem__pubchem_info(method: "get_compound_pathways", cid: "CID_NUMBER", limit: 50)
    → Pathway associations via compound-target links
 
-4. mcp__uniprot__uniprot_data(method: "get_protein_pathways", accession: "UNIPROT_ACC")
+4. mcp__uniprot__get_protein_pathways(accession: "UNIPROT_ACC")
    → UniProt pathway annotations (Reactome, KEGG cross-references)
 
-5. mcp__stringdb__stringdb_data(method: "get_functional_enrichment", protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: 9606)
+5. mcp__stringdb__get_functional_enrichment(protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: "9606")
    → GO/KEGG/Reactome enrichment directly from STRING for the network protein set
 
 6. Perform enrichment analysis on the network:
@@ -252,19 +250,19 @@ Annotate the network with biological function and pathway context.
 Incorporate structural and biophysical evidence for interactions.
 
 ```
-1. mcp__pdb__pdb_data(method: "search_structures", query: "PROTEIN_A PROTEIN_B complex", experimental_method: "X-RAY DIFFRACTION", limit: 10)
+1. mcp__pdb__search_structures(query: "PROTEIN_A PROTEIN_B complex", experimental_method: "X-RAY DIFFRACTION", limit: 10)
    → Search for co-crystal structures of the interacting proteins
 
-2. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 10)
+2. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 10)
    → Find all PDB structures for each interacting protein
 
-3. mcp__pdb__pdb_data(method: "get_structure_quality", pdb_id: "XXXX")
+3. mcp__pdb__get_structure_quality(pdb_id: "XXXX")
    → Assess quality of complex structures for interface analysis
 
-4. mcp__alphafold__alphafold_data(method: "get_structure", uniprotId: "UNIPROT_ACC", format: "pdb")
+4. mcp__alphafold__get_structure(uniprotId: "UNIPROT_ACC", format: "pdb")
    → AlphaFold predicted structure for proteins without experimental data
 
-5. mcp__alphafold__alphafold_data(method: "analyze_confidence_regions", uniprotId: "UNIPROT_ACC")
+5. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    → Assess confidence at predicted interaction interfaces
 
 6. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")

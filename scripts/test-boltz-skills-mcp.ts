@@ -101,7 +101,7 @@ function callTool(client: McpClient, toolName: string, args: Record<string, unkn
           if (resp.error) {
             reject(new Error(resp.error.message || JSON.stringify(resp.error)));
           } else if (resp.result?.isError) {
-            resolve(resp.result.content?.[0]?.text || "error");
+            reject(new Error(resp.result.content?.[0]?.text || "MCP tool error"));
           } else if (resp.result?.content?.[0]?.text) {
             try { resolve(JSON.parse(resp.result.content[0].text)); }
             catch { resolve(resp.result.content[0].text); }
@@ -136,7 +136,7 @@ async function testBoltzPredict(c: Record<string, McpClient>): Promise<void> {
 
   // Get target sequence for YAML generation
   await test("boltz-predict", "Get EGFR sequence for protein-ligand YAML (P00533)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "P00533", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "P00533", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `EGFR: ${seq.length} residues — target for Boltz protein-ligand YAML`;
@@ -151,21 +151,21 @@ async function testBoltzPredict(c: Record<string, McpClient>): Promise<void> {
 
   // Get binding site residues from PDB co-crystal
   await test("boltz-predict", "PDB co-crystal for pocket residues (1M17 EGFR-erlotinib)", async () => {
-    const r = (await callTool(c.pdb, "pdb_data", { method: "get_structure_info", pdb_id: "1M17" })) as Record<string, unknown>;
+    const r = (await callTool(c.pdb, "get_structure_info", { pdb_id: "1M17" })) as Record<string, unknown>;
     if (!r) throw new Error("No PDB info");
     return `PDB 1M17 — extract binding pocket residues for Boltz pocket constraint`;
   });
 
   // AlphaFold structure as template for template-guided prediction
   await test("boltz-predict", "AlphaFold structure as Boltz template (P00533)", async () => {
-    const r = (await callTool(c.alphafold, "alphafold_data", { method: "download_structure", uniprot_id: "P00533", format: "pdb" })) as unknown;
+    const r = (await callTool(c.alphafold, "download_structure", { uniprotId: "P00533", format: "pdb" })) as unknown;
     if (!r) throw new Error("No structure");
     return `EGFR AlphaFold PDB — template for Boltz --force template prediction`;
   });
 
   // BindingDB for affinity validation data
   await test("boltz-predict", "BindingDB experimental affinities for validation", async () => {
-    const r = (await callTool(c.bindingdb, "bindingdb_data", { method: "search_by_target_name", target_name: "EGFR", limit: 5 })) as unknown;
+    const r = (await callTool(c.bindingdb, "bindingdb_data", { method: "get_ligands_by_target", uniprot_id: "P00533" })) as unknown;
     if (!r) throw new Error("No BindingDB results");
     return `BindingDB EGFR data — experimental IC50s to compare with Boltz affinity predictions`;
   });
@@ -185,7 +185,7 @@ async function testDrugResearch(c: Record<string, McpClient>): Promise<void> {
 
   // Get target for docking
   await test("drug-research", "Get BCR-ABL sequence for imatinib docking (P00519)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "P00519", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "P00519", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `ABL1: ${seq.length} residues — target for imatinib Boltz docking`;
@@ -234,7 +234,7 @@ async function testBinderDiscovery(c: Record<string, McpClient>): Promise<void> 
 
   // Get target protein for docking
   await test("binder-discovery", "CDK6 sequence for pocket-conditioned Boltz docking", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "Q00534", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "Q00534", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `CDK6: ${seq.length} residues — target for Boltz pocket-conditioned docking`;
@@ -242,7 +242,7 @@ async function testBinderDiscovery(c: Record<string, McpClient>): Promise<void> 
 
   // PDB for pocket residues
   await test("binder-discovery", "PDB CDK6-palbociclib pocket for constraints (5L2I)", async () => {
-    const r = (await callTool(c.pdb, "pdb_data", { method: "get_structure_info", pdb_id: "5L2I" })) as Record<string, unknown>;
+    const r = (await callTool(c.pdb, "get_structure_info", { pdb_id: "5L2I" })) as Record<string, unknown>;
     if (!r) throw new Error("No PDB info");
     return `PDB 5L2I — CDK6 binding pocket residues for Boltz pocket constraint YAML`;
   });
@@ -255,7 +255,7 @@ async function testMolecularGlue(c: Record<string, McpClient>): Promise<void> {
 
   // E3 ligase sequence (CRBN)
   await test("molecular-glue", "CRBN E3 ligase sequence for ternary YAML (Q96SW2)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "Q96SW2", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "Q96SW2", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `CRBN: ${seq.length} residues — E3 ligase chain for Boltz ternary complex`;
@@ -263,7 +263,7 @@ async function testMolecularGlue(c: Record<string, McpClient>): Promise<void> {
 
   // Neosubstrate sequence (IKZF1)
   await test("molecular-glue", "IKZF1 neosubstrate sequence for ternary YAML (Q13422)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "Q13422", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "Q13422", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 50) throw new Error(`Too short: ${seq.length}`);
     return `IKZF1: ${seq.length} residues — neosubstrate for Boltz ternary prediction`;
@@ -285,7 +285,7 @@ async function testMolecularGlue(c: Record<string, McpClient>): Promise<void> {
 
   // PDB ternary complex reference
   await test("molecular-glue", "PDB CRBN-lenalidomide-IKZF1 ternary reference", async () => {
-    const r = (await callTool(c.pdb, "pdb_data", { method: "search_structures", query: "cereblon lenalidomide IKZF1", max_results: 3 })) as unknown;
+    const r = (await callTool(c.pdb, "search_structures", { query: "cereblon lenalidomide IKZF1", limit: 3 })) as unknown;
     if (!r) throw new Error("No PDB results");
     return `PDB ternary structures — reference for Boltz ternary complex validation`;
   });
@@ -298,7 +298,7 @@ async function testProteinDesign(c: Record<string, McpClient>): Promise<void> {
 
   // Target + ligand for designed binder complex
   await test("protein-design", "PD-L1 target for designed binder + ligand complex (Q9NZQ7)", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_sequence", accession: "Q9NZQ7", format: "fasta" })) as string;
+    const r = (await callTool(c.uniprot, "get_protein_sequence", { accession: "Q9NZQ7", format: "fasta" })) as string;
     const seq = typeof r === "string" ? r.split("\n").filter((l: string) => !l.startsWith(">")).join("") : "";
     if (seq.length < 100) throw new Error(`Too short: ${seq.length}`);
     return `PD-L1: ${seq.length} residues — target for binder+ligand Boltz complex`;
@@ -306,21 +306,21 @@ async function testProteinDesign(c: Record<string, McpClient>): Promise<void> {
 
   // AlphaFold structure for template-forced validation
   await test("protein-design", "AlphaFold PD-L1 for template-forced Boltz prediction", async () => {
-    const r = (await callTool(c.alphafold, "alphafold_data", { method: "get_structure", uniprot_id: "Q9NZQ7" })) as Record<string, unknown>;
+    const r = (await callTool(c.alphafold, "get_structure", { uniprotId: "Q9NZQ7" })) as Record<string, unknown>;
     if (!r) throw new Error("No structure");
     return `PD-L1 AlphaFold structure — template for Boltz forced prediction YAML`;
   });
 
   // Domain architecture for pocket definition
   await test("protein-design", "PD-L1 domain architecture for Boltz pocket constraints", async () => {
-    const r = (await callTool(c.uniprot, "uniprot_data", { method: "get_protein_features", accession: "Q9NZQ7" })) as unknown;
+    const r = (await callTool(c.uniprot, "get_protein_features", { accession: "Q9NZQ7" })) as unknown;
     if (!r) throw new Error("No features");
     return `PD-L1 features — define binding interface for Boltz pocket conditioning`;
   });
 
   // PDB complex for reference
   await test("protein-design", "PDB PD-1/PD-L1 complex for Boltz validation (4ZQK)", async () => {
-    const r = (await callTool(c.pdb, "pdb_data", { method: "get_structure_info", pdb_id: "4ZQK" })) as Record<string, unknown>;
+    const r = (await callTool(c.pdb, "get_structure_info", { pdb_id: "4ZQK" })) as Record<string, unknown>;
     if (!r) throw new Error("No structure");
     return `PDB 4ZQK — PD-1:PD-L1 complex reference for designed binder Boltz validation`;
   });
@@ -337,7 +337,7 @@ async function main(): Promise<void> {
   console.log("Connecting to MCP servers...");
   const clients: Record<string, McpClient> = {};
 
-  for (const [name, serverPath] of Object.entries(MCP_SERVERS)) {
+  for (const name of Object.keys(MCP_SERVERS)) {
     try {
       clients[name] = await createClient(name);
       console.log(`  ✓ ${name}`);

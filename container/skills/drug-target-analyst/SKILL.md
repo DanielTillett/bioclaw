@@ -74,7 +74,7 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 | `search_advanced` | Filtered search | `term`, `journal`, `start_date`, `end_date`, `num_results` |
 | `get_article_metadata` | Full article details | `pmid` |
 
-### `mcp__uniprot__uniprot_data` (Protein Data)
+### UniProt tools (Protein Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -114,17 +114,14 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 | `get_xrefs` | Get cross-database references | `gene_id`, `external_db`, `all_levels` |
 | `get_sequence` | Get genomic/transcript sequence | `region`, `species`, `format`, `mask` |
 
-### `mcp__alphafold__alphafold_data` (AlphaFold Predicted Structures)
+### AlphaFold tools (AlphaFold Predicted Structures)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_structure` | Get AlphaFold predicted structure for druggability context | `uniprotId`, `format` (json/pdb/cif) |
 | `check_availability` | Check if prediction exists | `uniprotId` |
-| `get_confidence_scores` | Get pLDDT confidence scores for binding site assessment | `uniprotId` |
-| `analyze_confidence_regions` | Identify high/low confidence regions | `uniprotId` |
-| `validate_structure_quality` | Quality assessment of predicted structure | `uniprotId` |
 
-### `mcp__pdb__pdb_data` (Experimental Structures from PDB)
+### PDB tools (Experimental Structures from PDB)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -152,7 +149,6 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 | Tool | Method | Use |
 |------|--------|-----|
 | `mcp__bindingdb__bindingdb_data` | `get_ligands_by_target` | Known binders with IC50/Ki — druggability evidence |
-| | `search_by_target_name` | Find binding data by target name |
 | | `get_ki_by_target` | Ki values for target — binding affinity landscape |
 
 ### `mcp__depmap__depmap_data` (DepMap — Cancer Dependency Map)
@@ -208,13 +204,13 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 9. mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    → Tissue expression profile — identify tissues where target is selectively expressed vs ubiquitous (key for target selectivity)
 
-10. mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "GENE_SYMBOL", organism: "human", size: 5)
+10. mcp__uniprot__search_by_gene(gene: "GENE_SYMBOL", organism: "human", size: 5)
     → Get UniProt accession, protein name, and functional annotations
 
-11. mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "UNIPROT_ACC")
+11. mcp__uniprot__get_protein_info(accession: "UNIPROT_ACC")
     → Full protein profile: function, subcellular location, domain architecture, structure refs
 
-12. mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "UNIPROT_ACC")
+12. mcp__uniprot__get_protein_domains_detailed(accession: "UNIPROT_ACC")
     → Detailed domain architecture for binding site identification
 ```
 
@@ -268,16 +264,16 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 3c. mcp__reactome__reactome_data(method: "get_pathway_hierarchy", pathway_id: "R-HSA-XXXXX")
     → Place target pathway in hierarchical context (top-level → specific → sub-pathway)
 
-4. mcp__uniprot__uniprot_data(method: "get_protein_variants", accession: "UNIPROT_ACC")
+4. mcp__uniprot__get_protein_variants(accession: "UNIPROT_ACC")
    → Known variants that may affect drug binding or protein function
 
-5. mcp__pdb__pdb_data(method: "search_by_uniprot", uniprot_id: "UNIPROT_ACC", limit: 10)
+5. mcp__pdb__search_by_uniprot(uniprot_id: "UNIPROT_ACC", limit: 10)
    → Find experimental structures for binding site characterization
 
-6. mcp__alphafold__alphafold_data(method: "get_confidence_scores", uniprotId: "UNIPROT_ACC")
+6. mcp__alphafold__get_prediction_metadata(uniprotId: "UNIPROT_ACC")
    → Assess AlphaFold prediction confidence for regions without experimental structures
 
-7. mcp__uniprot__uniprot_data(method: "search_by_localization", localization: "membrane", organism: "human", size: 20)
+7. mcp__uniprot__search_by_localization(localization: "membrane", organism: "human", size: 20)
    → Find drug-accessible membrane targets in the same pathway
 ```
 
@@ -340,15 +336,15 @@ Combine gnomAD, cBioPortal, and BindingDB to build a comprehensive druggability 
    -> Identify cancer types where target is most frequently mutated
 
 5. Retrieve known binders and druggability evidence (BindingDB):
-   mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", target: "TARGET_NAME")
+   mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNIPROT_ACCESSION")
    -> Known compounds with IC50/Ki values — confirms chemical tractability
 
 6. Search binding data by target name:
-   mcp__bindingdb__bindingdb_data(method: "search_by_target_name", name: "TARGET_NAME")
+   BindingDB website (this lookup is unavailable through MCP)
    -> Broader search for all binding data associated with the target
 
 7. Assess binding affinity landscape:
-   mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", target: "TARGET_NAME")
+   mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", uniprot_id: "UNIPROT_ACCESSION")
    -> Ki value distribution — establishes achievable potency range
 
 8. Integrate findings:

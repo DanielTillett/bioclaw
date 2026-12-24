@@ -5,7 +5,7 @@ description: UniProt protein data specialist. Search proteins, get details, sequ
 
 # UniProt Protein Data Specialist
 
-Protein data retrieval and analysis via the UniProt REST API. Uses the `mcp__uniprot__uniprot_data` tool for all queries.
+Protein data retrieval and analysis via the UniProt REST API.
 
 ## Report-First Workflow
 
@@ -24,11 +24,7 @@ Protein data retrieval and analysis via the UniProt REST API. Uses the `mcp__uni
 - Variant pathogenicity classification (ACMG/AMP) -> use `variant-interpretation`
 - Protein therapeutic design and antibody engineering -> use `protein-therapeutic-design` or `antibody-engineering`
 
-## Available MCP Tool: `mcp__uniprot__uniprot_data`
-
-All UniProt data queries go through this single tool. Always use it instead of web searches for UniProt data.
-
-### Methods
+## Available UniProt MCP tools
 
 **Core Search & Info:**
 - `search_proteins` -- Search UniProt by name, keyword, or organism
@@ -39,8 +35,8 @@ All UniProt data queries go through this single tool. Always use it instead of w
 
 **Comparative & Evolutionary:**
 - `compare_proteins` -- Side-by-side comparison of 2-10 proteins
-- `get_protein_homologs` -- Find homologous proteins across species
-- `get_protein_orthologs` -- Identify orthologs by gene name
+- `get_protein_homologs` -- Find candidates by protein name
+- `get_protein_orthologs` -- Find candidates by gene name
 - `get_phylogenetic_info` -- Taxonomic lineage and evolutionary data
 
 **Structure & Function:**
@@ -66,7 +62,7 @@ All UniProt data queries go through this single tool. Always use it instead of w
 - `get_annotation_confidence` -- Entry type, existence evidence, annotation score
 
 **Export & Utility:**
-- `export_protein_data` -- Export in GFF, GenBank, EMBL, XML formats
+- `export_protein_data` -- Export in GFF or XML formats
 - `validate_accession` -- Check if accession is valid and exists
 - `get_taxonomy_info` -- Organism taxonomy and lineage
 
@@ -74,13 +70,12 @@ All UniProt data queries go through this single tool. Always use it instead of w
 
 | Parameter | Used With | Description |
 |-----------|-----------|-------------|
-| `method` | All | Required. One of the 26 methods above |
 | `accession` | Most methods | UniProt accession number (e.g., P04637) |
 | `query` | `search_proteins`, `advanced_search` | Search query string |
 | `gene` | `search_by_gene` | Gene name or symbol (e.g., BRCA1, TP53) |
-| `organism` | Search methods | Organism name or taxonomy ID |
+| `organism` | Search methods | Organism name |
 | `size` | Search methods | Number of results 1-500 (default: 25) |
-| `format` | Various | Output format (json, tsv, fasta, xml, gff, genbank, embl) |
+| `format` | Various | Output format (json, tsv, fasta, xml, gff) |
 | `accessions` | `compare_proteins` (2-10), `batch_protein_lookup` (1-100) | Array of accessions |
 | `goTerm` | `search_by_function` | GO term (e.g., GO:0005524) |
 | `function` | `search_by_function` | Functional description or keyword |
@@ -95,79 +90,79 @@ All UniProt data queries go through this single tool. Always use it instead of w
 
 ```
 # Search for a protein
-mcp__uniprot__uniprot_data(method: "search_proteins", query: "insulin", organism: "Homo sapiens", size: 10)
+mcp__uniprot__search_proteins(query: "insulin", organism: "Homo sapiens", size: 10)
 
 # Get full protein info
-mcp__uniprot__uniprot_data(method: "get_protein_info", accession: "P04637")
+mcp__uniprot__get_protein_info(accession: "P04637")
 
 # Search by gene name
-mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "BRCA1", organism: "Homo sapiens")
+mcp__uniprot__search_by_gene(gene: "BRCA1", organism: "Homo sapiens")
 
 # Get protein sequence in FASTA
-mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "P04637", format: "fasta")
+mcp__uniprot__get_protein_sequence(accession: "P04637", format: "fasta")
 
 # Get features and domains
-mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "P04637")
+mcp__uniprot__get_protein_features(accession: "P04637")
 
 # Compare multiple proteins
-mcp__uniprot__uniprot_data(method: "compare_proteins", accessions: ["P04637", "P04626", "P38398"])
+mcp__uniprot__compare_proteins(accessions: ["P04637", "P04626", "P38398"])
 
-# Find homologs
-mcp__uniprot__uniprot_data(method: "get_protein_homologs", accession: "P04637", organism: "Mus musculus")
+# Search by protein name for candidates
+mcp__uniprot__get_protein_homologs(accession: "P04637", organism: "Mus musculus")
 
-# Find orthologs
-mcp__uniprot__uniprot_data(method: "get_protein_orthologs", accession: "P04637")
+# Search by gene name for candidates
+mcp__uniprot__get_protein_orthologs(accession: "P04637")
 
 # Get 3D structure info
-mcp__uniprot__uniprot_data(method: "get_protein_structure", accession: "P04637")
+mcp__uniprot__get_protein_structure(accession: "P04637")
 
 # Detailed domain analysis
-mcp__uniprot__uniprot_data(method: "get_protein_domains_detailed", accession: "P04637")
+mcp__uniprot__get_protein_domains_detailed(accession: "P04637")
 
 # Get disease variants
-mcp__uniprot__uniprot_data(method: "get_protein_variants", accession: "P04637")
+mcp__uniprot__get_protein_variants(accession: "P04637")
 
 # Analyze sequence composition
-mcp__uniprot__uniprot_data(method: "analyze_sequence_composition", accession: "P04637")
+mcp__uniprot__analyze_sequence_composition(accession: "P04637")
 
 # Get pathway associations
-mcp__uniprot__uniprot_data(method: "get_protein_pathways", accession: "P04637")
+mcp__uniprot__get_protein_pathways(accession: "P04637")
 
 # Get interactions
-mcp__uniprot__uniprot_data(method: "get_protein_interactions", accession: "P04637")
+mcp__uniprot__get_protein_interactions(accession: "P04637")
 
 # Search by GO term
-mcp__uniprot__uniprot_data(method: "search_by_function", goTerm: "GO:0005524", organism: "Homo sapiens", size: 10)
+mcp__uniprot__search_by_function(goTerm: "GO:0005524", organism: "Homo sapiens", size: 10)
 
 # Search by localization
-mcp__uniprot__uniprot_data(method: "search_by_localization", localization: "mitochondria", organism: "Homo sapiens")
+mcp__uniprot__search_by_localization(localization: "mitochondria", organism: "Homo sapiens")
 
 # Batch lookup
-mcp__uniprot__uniprot_data(method: "batch_protein_lookup", accessions: ["P04637", "P04626", "P38398", "P00533"])
+mcp__uniprot__batch_protein_lookup(accessions: ["P04637", "P04626", "P38398", "P00533"])
 
 # Advanced search with filters
-mcp__uniprot__uniprot_data(method: "advanced_search", query: "kinase", organism: "Homo sapiens", minLength: 200, maxLength: 500, keywords: ["Phosphorylation"])
+mcp__uniprot__advanced_search(query: "kinase", organism: "Homo sapiens", minLength: 200, maxLength: 500, keywords: ["Phosphorylation"])
 
 # Search by taxonomy
-mcp__uniprot__uniprot_data(method: "search_by_taxonomy", taxonomyName: "Mammalia", size: 10)
+mcp__uniprot__search_by_taxonomy(taxonomyName: "Mammalia", size: 10)
 
 # Get cross-references
-mcp__uniprot__uniprot_data(method: "get_external_references", accession: "P04637")
+mcp__uniprot__get_external_references(accession: "P04637")
 
 # Get literature
-mcp__uniprot__uniprot_data(method: "get_literature_references", accession: "P04637")
+mcp__uniprot__get_literature_references(accession: "P04637")
 
 # Check annotation confidence
-mcp__uniprot__uniprot_data(method: "get_annotation_confidence", accession: "P04637")
+mcp__uniprot__get_annotation_confidence(accession: "P04637")
 
 # Export in GFF format
-mcp__uniprot__uniprot_data(method: "export_protein_data", accession: "P04637", format: "gff")
+mcp__uniprot__export_protein_data(accession: "P04637", format: "gff")
 
 # Validate accession
-mcp__uniprot__uniprot_data(method: "validate_accession", accession: "P04637")
+mcp__uniprot__validate_accession(accession: "P04637")
 
 # Get taxonomy info
-mcp__uniprot__uniprot_data(method: "get_taxonomy_info", accession: "P04637")
+mcp__uniprot__get_taxonomy_info(accession: "P04637")
 ```
 
 ---
