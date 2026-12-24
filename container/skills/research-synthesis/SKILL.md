@@ -44,69 +44,69 @@ Distinct from **literature-deep-research** (which iteratively investigates a foc
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (PRIMARY - Literature Search & Retrieval)
+### `mcp__pubmed__pubmed_articles` (PRIMARY - Literature Search & Retrieval)
 
 | Method | Synthesis use | Key parameters |
 |--------|--------------|----------------|
-| `search` | Systematic literature retrieval across PubMed | `query`, `num_results` |
-| `fetch_details` | Extract structured data from individual papers | `pmid` |
+| `search_keywords` | Systematic literature retrieval across PubMed | `keywords`, `num_results` |
+| `get_article_metadata` | Extract structured data from individual papers | `pmid` |
 
 **Synthesis-specific search strategies:**
 ```
 Phase 1 — Broad scoping search:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[phenomenon] AND (review[pt] OR systematic review[pt])",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[phenomenon] AND (review[pt] OR systematic review[pt])",
     num_results: 30)
   -> Identify existing reviews to understand the landscape
 
 Phase 2 — Targeted evidence retrieval:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[phenomenon] AND [mechanism/pathway] AND [study type]",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[phenomenon] AND [mechanism/pathway] AND [study type]",
     num_results: 50)
   -> Retrieve primary studies within each theme
 
 Phase 3 — Temporal trend analysis:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[phenomenon] AND [specific aspect]",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[phenomenon] AND [specific aspect]",
     num_results: 20)
   -> Search with date ranges to track how the field's view has evolved
 
 Phase 4 — Contradictory evidence search:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[phenomenon] AND (negative results OR no effect OR contradictory OR failed)",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[phenomenon] AND (negative results OR no effect OR contradictory OR failed)",
     num_results: 20)
   -> Actively seek disconfirming evidence to avoid confirmation bias
 
 Phase 5 — Cross-domain search:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[phenomenon] AND [adjacent field/application]",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[phenomenon] AND [adjacent field/application]",
     num_results: 20)
   -> Find translation gaps and cross-domain evidence
 ```
 
-### `mcp__biorxiv__biorxiv_data` (Preprints & Emerging Research)
+### `mcp__biorxiv__biorxiv_info` (Preprints & Emerging Research)
 
 | Method | Synthesis use | Key parameters |
 |--------|--------------|----------------|
 | `search_preprints` | Find recent unpublished work | `query`, `server`, `limit` |
 | `get_preprint_details` | Get full preprint metadata and abstract | `doi` |
-| `get_recent_preprints` | Latest preprints for emerging trend detection | `topic`, `days`, `limit` |
+| `search_preprints` | Latest preprints for emerging trend detection | `query`, `date_from`, `limit` |
 
 **Synthesis-specific uses:**
 ```
 Emerging trend detection:
-  mcp__biorxiv__biorxiv_data(method: "get_recent_preprints",
-    topic: "[synthesis topic]",
-    days: 180,
+  mcp__biorxiv__biorxiv_info(method: "search_preprints",
+    query: "[synthesis topic]",
+    date_from: "[YYYY-MM-DD, 180 days ago]",
     limit: 30)
   -> Identify recent shifts in the field not yet captured in reviews
 
 Cross-server search (bioRxiv + medRxiv):
-  mcp__biorxiv__biorxiv_data(method: "search_preprints",
+  mcp__biorxiv__biorxiv_info(method: "search_preprints",
     query: "[synthesis question]",
     server: "biorxiv",
     limit: 20)
-  mcp__biorxiv__biorxiv_data(method: "search_preprints",
+  mcp__biorxiv__biorxiv_info(method: "search_preprints",
     query: "[synthesis question]",
     server: "medrxiv",
     limit: 20)
@@ -272,8 +272,8 @@ Exclusion criteria:
 
 ```
 Databases to search:
-  1. PubMed (via mcp__pubmed__pubmed_data)
-  2. bioRxiv/medRxiv (via mcp__biorxiv__biorxiv_data)
+  1. PubMed (via mcp__pubmed__pubmed_articles)
+  2. bioRxiv/medRxiv (via mcp__biorxiv__biorxiv_info)
   3. ClinicalTrials.gov (via mcp__ctgov__ctgov_data)
   4. Open Targets (via mcp__opentargets__opentargets_data)
   5. ChEMBL (via mcp__chembl__chembl_data)
@@ -296,8 +296,8 @@ Execute the search strategy comprehensively. Document everything for reproducibi
 
 ```
 Step 1: Scoping reviews and meta-analyses
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[synthesis topic] AND (systematic review[pt] OR meta-analysis[pt])",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[synthesis topic] AND (systematic review[pt] OR meta-analysis[pt])",
     num_results: 30)
   -> Understand what syntheses already exist
   -> Identify gaps in existing reviews
@@ -305,13 +305,13 @@ Step 1: Scoping reviews and meta-analyses
 
 Step 2: Primary research by theme
   For each theme/sub-question identified in scoping:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[theme-specific terms]",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[theme-specific terms]",
     num_results: 50)
   -> Cast a wide net initially, then screen
 
 Step 3: Preprint search for emerging evidence
-  mcp__biorxiv__biorxiv_data(method: "search_preprints",
+  mcp__biorxiv__biorxiv_info(method: "search_preprints",
     query: "[synthesis question]",
     limit: 30)
   -> Capture recent work not yet in PubMed
@@ -323,8 +323,8 @@ Step 4: Clinical trial evidence
   -> Map clinical evidence landscape
 
 Step 5: Contradictory evidence (CRITICAL — do not skip)
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[synthesis topic] AND (negative OR contradictory OR no effect OR failed OR null)",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[synthesis topic] AND (negative OR contradictory OR no effect OR failed OR null)",
     num_results: 20)
   -> Actively seek disconfirming evidence
 ```
@@ -483,13 +483,13 @@ For each key finding, systematically ask:
    -> Check pathway context
 
 5. EPIDEMIOLOGICAL: Do population studies support this?
-   mcp__pubmed__pubmed_data(method: "search",
-     query: "[phenomenon] AND (epidemiology OR cohort OR population-based)",
+   mcp__pubmed__pubmed_articles(method: "search_keywords",
+     keywords: "[phenomenon] AND (epidemiology OR cohort OR population-based)",
      num_results: 20)
 
 6. CROSS-SPECIES: Does animal evidence support this?
-   mcp__pubmed__pubmed_data(method: "search",
-     query: "[phenomenon] AND (mouse model OR animal model OR in vivo)",
+   mcp__pubmed__pubmed_articles(method: "search_keywords",
+     keywords: "[phenomenon] AND (mouse model OR animal model OR in vivo)",
      num_results: 20)
 ```
 

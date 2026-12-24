@@ -128,17 +128,8 @@ mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "PCSK9", max_af: 
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_mesh` | Search MeSH terms for disease/gene concepts | `query`, `limit` |
-| `get_mesh_details` | Full MeSH descriptor with tree numbers | `mesh_id` |
-| `search_snomed` | Search SNOMED CT codes | `query`, `limit` |
-| `get_snomed_details` | SNOMED concept details and hierarchy | `concept_id` |
-| `search_icd10` | Search ICD-10 codes | `query`, `limit` |
-| `search_rxnorm` | Search drug codes in RxNorm | `query`, `limit` |
-| `get_rxnorm_details` | RxNorm concept details and relationships | `rxcui` |
-| `search_gene` | Search gene information by symbol/name | `query`, `limit` |
-| `get_gene_details` | Full gene record (aliases, location, function) | `gene_id` |
-| `map_codes` | Cross-map between coding systems (MeSH, SNOMED, ICD-10) | `source_code`, `source_system`, `target_system` |
-| `search_omim` | Search OMIM for Mendelian disease-gene links | `query`, `limit` |
+| `icd-10-cm` | Search ICD-10 codes | `terms`, `maxList` |
+| `ncbi-genes` | Search gene information by symbol/name | `terms`, `maxList` |
 
 ### `mcp__gwas__gwas_data` (GWAS Catalog — Lead Variants & Associations)
 
@@ -166,10 +157,10 @@ mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "PCSK9", max_af: 
 Identify genome-wide significant loci (p < 5x10^-8) and map them to causal genes.
 
 ```
-1. mcp__nlm__nlm_ct_codes(method: "search_gene", query: "GENE_SYMBOL")
+1. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    -> Confirm gene identity, aliases, chromosomal location
 
-2. mcp__nlm__nlm_ct_codes(method: "get_gene_details", gene_id: "GENE_ID")
+2. External lookup required (get gene details, gene_id: "GENE_ID"). This operation is unavailable in NLM Clinical Tables.
    -> Full gene record: function, expression, orthologs
 
 3. mcp__opentargets__opentargets_info(method: "search_targets", query: "GENE_SYMBOL")
@@ -178,7 +169,7 @@ Identify genome-wide significant loci (p < 5x10^-8) and map them to causal genes
 4. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "GENE_SYMBOL GWAS genome-wide association", journal: "", start_date: "", end_date: "", num_results: 20)
    -> Identify original GWAS publications reporting this locus
 
-5. mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+5. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Check for Mendelian disease links (strongest genetic evidence)
 ```
 
@@ -264,7 +255,7 @@ Score and rank GWAS targets using composite evidence.
 3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL target validation functional", num_results: 15)
    -> Published functional validation studies
 
-4. mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+4. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Mendelian disease links strengthen causal inference
 ```
 
@@ -354,7 +345,7 @@ Evaluate whether matched drugs can be repurposed for the GWAS-indicated disease.
 6. mcp__fda__fda_info(method: "get_orange_book", drug_name: "drug_name")
    -> Patent/exclusivity status (generic availability for repurposing)
 
-7. mcp__nlm__nlm_ct_codes(method: "map_codes", source_code: "disease_code", source_system: "ICD10", target_system: "MeSH")
+7. External lookup required (map codes, source_code: "disease_code", source_system: "ICD10", target_system: "MeSH"). This operation is unavailable in NLM Clinical Tables.
    -> Harmonize disease coding across databases for consistent searching
 ```
 
@@ -460,7 +451,7 @@ Always check the evidence breakdown:
 2. mcp__opentargets__opentargets_info(method: "get_target_disease_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Check if genetic evidence spans multiple ancestry sources
 
-3. mcp__nlm__nlm_ct_codes(method: "search_gene", query: "GENE_SYMBOL")
+3. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    -> Gene-level information including population genetics context
 ```
 

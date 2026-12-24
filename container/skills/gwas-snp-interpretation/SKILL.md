@@ -56,17 +56,10 @@ Interprets genetic variants (SNPs) from genome-wide association studies by aggre
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `ncbi_genes` | Gene info by symbol or ID (aliases, chromosome, summary) | `query`, `limit` |
-| `ncbi_snps` | SNP details by rsID (alleles, position, MAF, clinical significance) | `query`, `limit` |
-| `ncbi_clinvar` | ClinVar variant-disease annotations | `query`, `limit` |
-| `conditions` | Search conditions/diseases | `query`, `limit` |
-| `hpo_vocabulary` | Human Phenotype Ontology terms | `query`, `limit` |
-| `rxnorm_drugs` | Drug names and RxNorm codes | `query`, `limit` |
-| `icd10_codes` | ICD-10 diagnosis codes | `query`, `limit` |
-| `icd10pcs_codes` | ICD-10-PCS procedure codes | `query`, `limit` |
-| `snomed_codes` | SNOMED CT concept lookup | `query`, `limit` |
-| `loinc_codes` | LOINC laboratory test codes | `query`, `limit` |
-| `cpt_codes` | CPT procedure codes | `query`, `limit` |
+| `ncbi-genes` | Gene info by symbol or ID (aliases, chromosome, summary) | `terms`, `maxList` |
+| `conditions` | Search conditions/diseases | `terms`, `maxList` |
+| `hpo-vocabulary` | Human Phenotype Ontology terms | `terms`, `maxList` |
+| `icd-10-cm` | ICD-10 diagnosis codes | `terms`, `maxList` |
 
 ### `mcp__drugbank__drugbank_info` (Pharmacogenomic Context)
 
@@ -185,13 +178,13 @@ mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "PCSK9")
 ### Phase 1: SNP Annotation (Coordinates, Alleles, Functional Consequences)
 
 ```
-1. mcp__nlm__nlm_ct_codes(method: "ncbi_snps", query: "rs12345678")
+1. External lookup required (ncbi snps, query: "rs12345678"). This operation is unavailable in NLM Clinical Tables.
    → Variant position (chr:pos), reference/alternate alleles, minor allele frequency (MAF), clinical significance
 
-2. mcp__nlm__nlm_ct_codes(method: "ncbi_genes", query: "NEAREST_GENE_SYMBOL")
+2. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "NEAREST_GENE_SYMBOL")
    → Gene context: chromosome, exon/intron boundaries, function summary, aliases
 
-3. mcp__nlm__nlm_ct_codes(method: "ncbi_clinvar", query: "rs12345678")
+3. External lookup required (ncbi clinvar, query: "rs12345678"). This operation is unavailable in NLM Clinical Tables.
    → ClinVar pathogenicity classifications, review status, associated conditions
 
 4. mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["rs12345678"])
@@ -216,7 +209,7 @@ mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "PCSK9")
 3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "rs12345678 GWAS association", num_results: 15)
    → Published GWAS reporting this variant, replication studies, meta-analyses
 
-4. mcp__nlm__nlm_ct_codes(method: "conditions", query: "associated_condition")
+4. mcp__nlm__nlm_ct_codes(method: "conditions", terms: "associated_condition")
    → Standardized condition names for cross-referencing
 ```
 
@@ -275,7 +268,7 @@ mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "PCSK9")
 3. mcp__chembl__chembl_info(method: "get_bioactivity", chembl_id: "CHEMBLxxxxx", target_id: "CHEMBLxxxxx", limit: 50)
    → Bioactivity data for compounds targeting the prioritized gene
 
-4. mcp__nlm__nlm_ct_codes(method: "hpo_vocabulary", query: "phenotype_term")
+4. mcp__nlm__nlm_ct_codes(method: "hpo-vocabulary", terms: "phenotype_term")
    → Standardized phenotype ontology for variant-phenotype mapping
 
 5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE pharmacogenomics variant response", num_results: 10)
@@ -358,10 +351,10 @@ LD considerations:
 ### Workflow
 
 ```
-1. mcp__nlm__nlm_ct_codes(method: "ncbi_snps", query: "rs_pharmacogene_variant")
+1. External lookup required (ncbi snps, query: "rs_pharmacogene_variant"). This operation is unavailable in NLM Clinical Tables.
    → Check if variant is in a pharmacogene (CYP2D6, CYP2C19, DPYD, etc.)
 
-2. mcp__nlm__nlm_ct_codes(method: "ncbi_clinvar", query: "rs_pharmacogene_variant")
+2. External lookup required (ncbi clinvar, query: "rs_pharmacogene_variant"). This operation is unavailable in NLM Clinical Tables.
    → ClinVar annotations for drug response associations
 
 3. mcp__drugbank__drugbank_info(method: "search_by_target", target: "CYP2D6")

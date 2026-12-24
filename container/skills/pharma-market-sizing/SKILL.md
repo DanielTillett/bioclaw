@@ -79,12 +79,12 @@ No single source covers all diseases. Use a multi-source approach and cross-refe
 - `get_cancer_statistics(cancer_type: "[cancer]")` → oncology incidence/mortality by state
 - `get_brfss_data(question: "[risk factor]")` → risk factor prevalence for comorbidity analysis
 
-### `mcp__pubmed__pubmed_data` (Global Epidemiology via Literature)
+### `mcp__pubmed__pubmed_articles` (Global Epidemiology via Literature)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms | `query`, `num_results` |
-| `fetch_details` | Full article metadata including abstract | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata including abstract | `pmid` |
 
 **Market sizing queries:**
 - `"[disease] epidemiology incidence prevalence systematic review"` → global epi estimates

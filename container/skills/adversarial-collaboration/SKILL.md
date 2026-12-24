@@ -43,12 +43,12 @@ Distinct from **peer-review** (which evaluates a single piece of work, not debat
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Evidence for Both Sides)
+### `mcp__pubmed__pubmed_articles` (Evidence for Both Sides)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms | `query`, `num_results` |
-| `fetch_details` | Full article metadata: abstract, authors, DOI, MeSH | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata: abstract, authors, DOI, MeSH | `pmid` |
 
 **Adversarial uses:** Gather evidence supporting Side A and Side B independently. Find systematic reviews and meta-analyses that address cruxes. Identify studies that both sides would accept as informative. Verify specific empirical claims made by either side.
 
@@ -160,13 +160,13 @@ WEAKEST POINT (self-identified):
 ```
 Gather evidence for both sides:
   # Side A evidence
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[Side A position] evidence support",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[Side A position] evidence support",
     num_results: 15)
 
   # Side B evidence
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[Side B position] evidence support",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[Side B position] evidence support",
     num_results: 15)
 ```
 
@@ -371,8 +371,8 @@ EXISTING EVIDENCE:
 
 ```
 Search for existing resolution evidence:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[crux topic] randomized controlled trial OR meta-analysis",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[crux topic] randomized controlled trial OR meta-analysis",
     num_results: 15)
 
   mcp__ctgov__ctgov_data(method: "search",

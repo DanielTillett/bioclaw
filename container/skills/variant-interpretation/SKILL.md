@@ -745,7 +745,7 @@ print(c.report("NM_007294.4:c.5266dupC", "BRCA1", "NM_007294.4", "frameshift"))
 ### Mosaicism
 
 - Low allele fraction does NOT automatically mean benign
-- Search: `mcp__pubmed__pubmed_articles(keywords: "GENE mosaic postzygotic")`
+- Search: `mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE mosaic postzygotic")`
 - Standard ACMG criteria apply with caveats on frequency interpretation
 
 ### Somatic vs. Germline

@@ -80,12 +80,12 @@ Distinct from **drug-research** (which produces comprehensive single-drug monogr
 - Extract CHMP opinions and referral outcomes for competitive signal detection
 - Monitor orphan drug designations and associated market exclusivity in EU
 
-### `mcp__pubmed__pubmed_data` (Scientific Publications & Congress Abstracts)
+### `mcp__pubmed__pubmed_articles` (Scientific Publications & Congress Abstracts)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms, author, journal | `query`, `num_results` |
-| `fetch_details` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms, author, journal | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
 
 **CI-specific uses:**
 - Monitor competitor publications for efficacy/safety data disclosures
@@ -135,11 +135,11 @@ Distinct from **drug-research** (which produces comprehensive single-drug monogr
 - Compare drug-like properties across competitors (MW, logP, selectivity)
 - Map pipeline compounds to their targets for mechanism clustering
 
-### `mcp__biorxiv__biorxiv_data` (Preprints Signaling Competitive Moves)
+### `mcp__biorxiv__biorxiv_info` (Preprints Signaling Competitive Moves)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search bioRxiv/medRxiv preprints by keyword | `query`, `limit` |
+| `search_preprints` | Search bioRxiv/medRxiv preprints by keyword | `query`, `limit` |
 
 **CI-specific uses:**
 - Early detection of competitor data disclosures before peer review
@@ -246,10 +246,10 @@ Organize all products and pipeline entries into a matrix:
 **Step 5: Enrich with scientific context**
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "DISEASE_NAME treatment landscape review", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DISEASE_NAME treatment landscape review", num_results: 10)
    -> Recent landscape reviews and treatment guidelines
 
-mcp__biorxiv__biorxiv_data(method: "search", query: "DISEASE_NAME novel therapy", limit: 10)
+mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "DISEASE_NAME novel therapy", limit: 10)
    -> Emerging approaches not yet in clinical trials
 ```
 
@@ -290,7 +290,7 @@ mcp__clinicaltrials__ct_data(method: "get_study", nct_id: "NCTxxxxxxxx")
 mcp__clinicaltrials__ct_data(method: "get_study_results", nct_id: "NCTxxxxxxxx")
    -> Published results (if completed)
 
-mcp__pubmed__pubmed_data(method: "search", query: "COMPETITOR_DRUG NCTxxxxxxxx", num_results: 5)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "COMPETITOR_DRUG NCTxxxxxxxx", num_results: 5)
    -> Published trial results in peer-reviewed journals
 ```
 
@@ -358,7 +358,7 @@ For biologics:
 **Step 4: Analyze patent landscape**
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "DRUG_NAME patent landscape exclusivity", num_results: 5)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME patent landscape exclusivity", num_results: 5)
    -> Published patent analyses
 
 mcp__chembl__chembl_data(method: "get_molecule", chembl_id: "CHEMBLxxxxx")
@@ -393,7 +393,7 @@ mcp__fda__fda_data(method: "get_drug_label", drug_name: "DRUG_A")
 mcp__clinicaltrials__ct_data(method: "get_study_results", nct_id: "NCTxxxxxxxx")
    -> Primary endpoint results for head-to-head or common comparator trials
 
-mcp__pubmed__pubmed_data(method: "search", query: "DRUG_A vs DRUG_B randomized", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_A vs DRUG_B randomized", num_results: 10)
    -> Head-to-head comparison data
    -> Network meta-analyses for indirect comparisons
 ```
@@ -524,17 +524,17 @@ Track key medical congresses and publications for competitive data disclosures.
 **Step 1: Pre-congress monitoring**
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "CONGRESS_NAME 2026 abstract DISEASE_NAME", num_results: 20)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "CONGRESS_NAME 2026 abstract DISEASE_NAME", num_results: 20)
    -> Abstracts published ahead of congress
 
-mcp__biorxiv__biorxiv_data(method: "search", query: "COMPETITOR_DRUG DISEASE_NAME", limit: 10)
+mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "COMPETITOR_DRUG DISEASE_NAME", limit: 10)
    -> Preprints posted pre-congress (common for late-breaking data)
 ```
 
 **Step 2: Identify key presentations**
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "TRIAL_NAME results primary endpoint", num_results: 5)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TRIAL_NAME results primary endpoint", num_results: 5)
    -> Published results from named trials (e.g., KEYNOTE-XXX, CHECKMATE-XXX)
 
 mcp__clinicaltrials__ct_data(method: "get_study_results", nct_id: "NCTxxxxxxxx")
@@ -544,7 +544,7 @@ mcp__clinicaltrials__ct_data(method: "get_study_results", nct_id: "NCTxxxxxxxx")
 **Step 3: Post-congress analysis**
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "COMPETITOR_DRUG phase 3 results 2026", num_results: 15)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "COMPETITOR_DRUG phase 3 results 2026", num_results: 15)
    -> Full publications following congress presentations (typically 3-12 months lag)
 
 mcp__fda__fda_data(method: "get_drug_label", drug_name: "COMPETITOR_DRUG")
@@ -860,14 +860,14 @@ The Prescription Drug User Fee Act (PDUFA) target action date is the most reliab
 The gold standard for competitive differentiation. Search for:
 ```
 mcp__clinicaltrials__ct_data(method: "search_studies", query: "DRUG_A versus DRUG_B", limit: 10)
-mcp__pubmed__pubmed_data(method: "search", query: "DRUG_A vs DRUG_B randomized controlled", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_A vs DRUG_B randomized controlled", num_results: 10)
 ```
 
 ### Indirect Comparison (Network Meta-Analysis)
 
 When no head-to-head data exists, use published NMAs:
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "DISEASE network meta-analysis treatment comparison", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DISEASE network meta-analysis treatment comparison", num_results: 10)
 ```
 NMA hierarchy: Bayesian NMA with SUCRA/P-score ranking > frequentist NMA > naive indirect comparison (Bucher method)
 
@@ -884,7 +884,7 @@ Compare results across separate trials. Always caveat:
 
 Post-marketing comparative effectiveness from registries, claims databases, EHR data:
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "DRUG_NAME real-world evidence comparative effectiveness", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME real-world evidence comparative effectiveness", num_results: 10)
 ```
 RWE provides T2-T3 evidence for competitive positioning in routine clinical practice.
 

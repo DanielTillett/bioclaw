@@ -56,17 +56,8 @@ Identifies and prioritizes causal variants at GWAS loci using Bayesian statistic
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_mesh` | Search MeSH terms for disease/gene concepts | `query`, `limit` |
-| `get_mesh_details` | Full MeSH descriptor with tree numbers | `mesh_id` |
-| `search_snomed` | Search SNOMED CT codes | `query`, `limit` |
-| `get_snomed_details` | SNOMED concept details and hierarchy | `concept_id` |
-| `search_icd10` | Search ICD-10 codes | `query`, `limit` |
-| `search_rxnorm` | Search drug codes in RxNorm | `query`, `limit` |
-| `get_rxnorm_details` | RxNorm concept details and relationships | `rxcui` |
-| `search_gene` | Search gene information by symbol/name | `query`, `limit` |
-| `get_gene_details` | Full gene record (aliases, location, function) | `gene_id` |
-| `map_codes` | Cross-map between coding systems (MeSH, SNOMED, ICD-10) | `source_code`, `source_system`, `target_system` |
-| `search_omim` | Search OMIM for Mendelian disease-gene links | `query`, `limit` |
+| `icd-10-cm` | Search ICD-10 codes | `terms`, `maxList` |
+| `ncbi-genes` | Search gene information by symbol/name | `terms`, `maxList` |
 
 ### `mcp__drugbank__drugbank_info` (Pharmacological Context for Prioritized Targets)
 
@@ -334,7 +325,7 @@ Prioritize causal variants using this evidence hierarchy (highest to lowest weig
 2. mcp__opentargets__opentargets_info(method: "get_disease_targets_summary", diseaseId: "EFO_xxxxxxx", minScore: 0.3, size: 50)
    -> All genetically associated targets, ranked by evidence score
 
-3. mcp__nlm__nlm_ct_codes(method: "search_gene", query: "GENE_SYMBOL")
+3. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    -> Gene details, chromosomal location, aliases
 
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL fine-mapping credible set causal variant", num_results: 15)
@@ -353,7 +344,7 @@ Prioritize causal variants using this evidence hierarchy (highest to lowest weig
 3. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "rsXXXXXXXX fine-mapping posterior probability", num_results: 10)
    -> Literature reporting PIPs for specific variants at this locus
 
-4. mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+4. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Mendelian disease links (strongest causal evidence for gene)
 ```
 
@@ -366,7 +357,7 @@ Prioritize causal variants using this evidence hierarchy (highest to lowest weig
 2. mcp__opentargets__opentargets_info(method: "get_target_disease_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> L2G score, evidence streams (eQTL coloc, distance, chromatin interaction)
 
-3. mcp__nlm__nlm_ct_codes(method: "get_gene_details", gene_id: "GENE_ID")
+3. External lookup required (get gene details, gene_id: "GENE_ID"). This operation is unavailable in NLM Clinical Tables.
    -> Full gene record: function, expression pattern, pathway involvement
 
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL eQTL colocalization GWAS", num_results: 10)

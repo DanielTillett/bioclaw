@@ -44,12 +44,12 @@ Integrative toxicogenomics and safety assessment combining transcriptomic signat
 | `search_adverse_events` | FAERS reports for clinical toxicity signals | `drug_name`, `limit` |
 | `get_drug_label` | Boxed warnings, REMS, nonclinical toxicology sections | `drug_name` or `set_id` |
 
-### `mcp__pubmed__pubmed_data` (Toxicology Literature)
+### `mcp__pubmed__pubmed_articles` (Toxicology Literature)
 
 | Method | Toxicogenomics use | Key parameters |
 |--------|-------------------|----------------|
-| `search` | Toxicogenomics studies, MoT publications, AOP literature | `keywords`, `num_results` |
-| `fetch_details` | Full abstract with mechanistic toxicity findings | `pmid` |
+| `search_keywords` | Toxicogenomics studies, MoT publications, AOP literature | `keywords`, `num_results` |
+| `get_article_metadata` | Full abstract with mechanistic toxicity findings | `pmid` |
 
 ### `mcp__chembl__chembl_data` (In Vitro Tox Assays & Safety Panels)
 
@@ -241,7 +241,7 @@ Step 4: Identify toxicity-relevant pathways
   mcp__kegg__kegg_data(method: "find_pathway", query: "glutathione metabolism")
 
 Step 5: Literature evidence for mechanism
-  mcp__pubmed__pubmed_data(method: "search", keywords: "compound_name mechanism toxicity")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound_name mechanism toxicity")
 ```
 
 ---
@@ -289,7 +289,7 @@ Step 4: Clinical DILI signals
   → Check for boxed warnings, REMS, Hy's Law cases
 
 Step 5: Literature DILI evidence
-  mcp__pubmed__pubmed_data(method: "search", keywords: "compound_name DILI hepatotoxicity liver injury")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound_name DILI hepatotoxicity liver injury")
 ```
 
 **Hy's Law Criteria (prognostic for fatal DILI):**
@@ -433,7 +433,7 @@ Step 3: Link to organ-level phenotype
 
 Step 4: Clinical evidence for the AO
   mcp__fda__fda_data(method: "search_adverse_events", drug_name: "compound_name")
-  mcp__pubmed__pubmed_data(method: "search", keywords: "compound AOP adverse outcome pathway")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound AOP adverse outcome pathway")
 
 Step 5: Weight of evidence assessment
   Evaluate each KER: strong, moderate, or weak evidence
@@ -536,7 +536,7 @@ Step 2: Map to phenotype
   → Human phenotype correlates
 
 Step 3: Literature on biomarker performance
-  mcp__pubmed__pubmed_data(method: "search", keywords: "KIM-1 nephrotoxicity biomarker qualification")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "KIM-1 nephrotoxicity biomarker qualification")
 
 Step 4: Pathway context for biomarker
   mcp__geneontology__go_data(method: "search_go_terms", query: "response to oxidative stress")
@@ -657,7 +657,7 @@ Step 3: Organ toxicity signals
 
 Step 4: Reactive metabolite assessment
   mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "hsa00982")
-  mcp__pubmed__pubmed_data(method: "search", keywords: "compound reactive metabolite GSH adduct")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound reactive metabolite GSH adduct")
   → Bioactivation risk → Score component 4
 
 Step 5: Therapeutic index

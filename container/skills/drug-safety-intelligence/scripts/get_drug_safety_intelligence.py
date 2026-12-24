@@ -315,8 +315,8 @@ def get_drug_safety_intelligence(
             'pubmed': ('pubmed_articles', {
                 'pubmed_search': {'method': 'search_keywords'},
             }),
-            'biorxiv': ('biorxiv_data', {
-                'biorxiv_search': {},
+            'biorxiv': ('biorxiv_info', {
+                'biorxiv_search': {'method': 'search_preprints'},
             }),
             'cdc': ('cdc_health_data', {
                 'cdc_health_data': {},

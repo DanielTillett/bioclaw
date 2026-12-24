@@ -41,16 +41,16 @@ Distinct from **scientific-critical-thinking** (which evaluates research methodo
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Reference Class Evidence)
+### `mcp__pubmed__pubmed_articles` (Reference Class Evidence)
 
 | Method | Meta-cognition use | Key parameters |
 |--------|-------------------|----------------|
-| `search` | Find base rates and reference classes for calibration | `query`, `num_results` |
-| `fetch_details` | Get study details to validate reasoning assumptions | `pmid` |
+| `search_keywords` | Find base rates and reference classes for calibration | `keywords`, `num_results` |
+| `get_article_metadata` | Get study details to validate reasoning assumptions | `pmid` |
 
 **Meta-cognition-specific uses:** Find historical base rates for confidence calibration, locate systematic reviews that provide reference classes for prediction, identify prior instances where similar reasoning led to correct or incorrect conclusions.
 
-### `mcp__biorxiv__biorxiv_data` (Emerging Evidence for Perspective Audit)
+### `mcp__biorxiv__biorxiv_info` (Emerging Evidence for Perspective Audit)
 
 | Method | Meta-cognition use | Key parameters |
 |--------|-------------------|----------------|
@@ -219,8 +219,8 @@ For each key claim or prediction:
 4. REFERENCE CLASS: Find a reference class of similar predictions
    - How often have similar predictions been correct historically?
    - Use MCP tools to find base rates:
-     mcp__pubmed__pubmed_data(method: "search",
-       query: "[similar claims OR predictions] systematic review",
+     mcp__pubmed__pubmed_articles(method: "search_keywords",
+       keywords: "[similar claims OR predictions] systematic review",
        num_results: 10)
 5. CALIBRATION ADJUSTMENT:
    - If stated > 80%: Are you really that sure? Most people aren't.
@@ -363,8 +363,8 @@ For each potential data source or experiment:
 
 ```
 Identifying high-value information sources:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[key uncertainty] systematic review OR meta-analysis",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[key uncertainty] systematic review OR meta-analysis",
     num_results: 10)
   -> Check if existing reviews already contain the answer
   -> Avoid gathering information that already exists

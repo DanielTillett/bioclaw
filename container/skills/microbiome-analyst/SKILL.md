@@ -58,12 +58,12 @@ Orientation heuristic: if column names look like sample IDs (e.g., SRR*, S1, S2)
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Microbiome Literature)
+### `mcp__pubmed__pubmed_articles` (Microbiome Literature)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed for microbiome literature | `query`, `max_results` |
-| `fetch_details` | Fetch full abstract and metadata for articles | `pmids` |
+| `search_keywords` | Search PubMed for microbiome literature | `keywords`, `num_results` |
+| `get_article_metadata` | Fetch full abstract and metadata for articles | `pmid` |
 
 ### `mcp__kegg__kegg_data` (Microbial Metabolic Pathways)
 
@@ -226,7 +226,7 @@ phylum_table = aggregate_by_taxonomy(data, taxonomy['Taxon'], level="Phylum")
 **Literature and pathway lookup for identified taxa:**
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "Faecalibacterium prausnitzii butyrate gut health", max_results: 5)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "Faecalibacterium prausnitzii butyrate gut health", num_results: 5)
 -> Retrieve literature on key commensal taxa identified in the analysis
 
 mcp__kegg__kegg_data(method: "find_pathway", query: "butyrate metabolism")
@@ -1068,7 +1068,7 @@ mcp__drugbank__drugbank_data(method: "search_drugs", query: "metformin")
 mcp__drugbank__drugbank_data(method: "get_drug", drugbank_id: "DB00331")
 -> Full metformin profile: pharmacokinetics, metabolism, interactions
 
-mcp__pubmed__pubmed_data(method: "search", query: "metformin gut microbiome Akkermansia clinical trial", max_results: 5)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "metformin gut microbiome Akkermansia clinical trial", num_results: 5)
 -> Literature on metformin-microbiome axis
 
 mcp__clinicaltrials__ct_data(method: "search_studies", query: "fecal microbiota transplantation Clostridioides difficile", max_results: 5)

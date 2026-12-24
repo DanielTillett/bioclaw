@@ -59,17 +59,8 @@ Production-ready RNA-seq differential expression analysis using PyDESeq2. The ag
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `ncbi-genes` | Resolve gene symbols to NCBI Gene IDs, retrieve gene info | `query`, `organism` |
-| `search_icd10` | Search ICD-10 diagnosis codes | `query`, `limit` |
-| `search_icd10pcs` | Search ICD-10-PCS procedure codes | `query`, `limit` |
-| `search_cpt` | Search CPT procedure codes | `query`, `limit` |
-| `search_hcpcs` | Search HCPCS codes | `query`, `limit` |
-| `search_ndc` | Search NDC drug codes | `query`, `limit` |
-| `search_rxnorm` | Search RxNorm drug identifiers | `query`, `limit` |
-| `search_snomed` | Search SNOMED CT clinical terms | `query`, `limit` |
-| `search_loinc` | Search LOINC lab/observation codes | `query`, `limit` |
-| `search_mesh` | Search MeSH medical subject headings | `query`, `limit` |
-| `search_umls` | Search UMLS unified medical language | `query`, `limit` |
+| `ncbi-genes` | Resolve gene symbols to NCBI Gene IDs, retrieve gene info | `terms` |
+| `icd-10-cm` | Search ICD-10 diagnosis codes | `terms`, `maxList` |
 
 ### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
 
@@ -296,7 +287,7 @@ print(top_genes[['baseMean', 'log2FoldChange', 'lfcSE', 'pvalue', 'padj']])
 
 ```
 1. Gene annotation with MCP tools:
-   mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "TOP_GENE_SYMBOL", organism: "human")
+   mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "TOP_GENE_SYMBOL")
    → Resolve gene symbol, get functional description
 
    mcp__opentargets__opentargets_info(method: "search_targets", query: "TOP_GENE_SYMBOL", size: 5)

@@ -44,12 +44,12 @@ Distinct from **hypothesis-generation** (which generates hypotheses from a resea
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Evidence for Explanations)
+### `mcp__pubmed__pubmed_articles` (Evidence for Explanations)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms, author, journal | `query`, `num_results` |
-| `fetch_details` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms, author, journal | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
 
 **Abductive-specific uses:** Find evidence supporting or refuting candidate explanations, identify published case reports of similar observations, locate mechanistic studies that validate or undermine proposed explanations, find precedent for each explanation having been correct in analogous cases.
 
@@ -156,7 +156,7 @@ OBSERVATION vs INTERPRETATION CHECK:
 **MCP tool usage:**
 ```
 # Find similar observations in literature
-mcp__pubmed__pubmed_data(method: "search", query: "[OBSERVATION] case report", num_results: 15)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "[OBSERVATION] case report", num_results: 15)
 
 # Check adverse event databases for similar patterns
 mcp__fda__fda_data(method: "lookup_drug", search_term: "[DRUG]", search_type: "adverse_events", limit: 20)
@@ -206,7 +206,7 @@ mcp__opentargets__opentargets_data(method: "get_target_details", id: "[TARGET_ID
 mcp__reactome__reactome_data(method: "search", query: "[MECHANISM]")
 
 # Find analogous cases
-mcp__pubmed__pubmed_data(method: "search", query: "[ANALOGOUS PHENOMENON] mechanism", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "[ANALOGOUS PHENOMENON] mechanism", num_results: 10)
 ```
 
 ---
@@ -286,13 +286,13 @@ For each explanation, ask:
 **MCP tool usage:**
 ```
 # Find evidence for/against each explanation
-mcp__pubmed__pubmed_data(method: "search", query: "[EXPLANATION] evidence [PHENOMENON]", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "[EXPLANATION] evidence [PHENOMENON]", num_results: 10)
 
 # Check if mechanism is validated
 mcp__opentargets__opentargets_data(method: "get_target_disease_associations", targetId: "[ID]", diseaseId: "[ID]", minScore: 0.5, size: 10)
 
 # Find precedent
-mcp__pubmed__pubmed_data(method: "search", query: "[EXPLANATION TYPE] [SIMILAR DOMAIN] confirmed", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "[EXPLANATION TYPE] [SIMILAR DOMAIN] confirmed", num_results: 10)
 ```
 
 ---
@@ -385,7 +385,7 @@ FALSIFICATION TESTS:
 **MCP tool usage:**
 ```
 # Check if crucial data already exists
-mcp__pubmed__pubmed_data(method: "search", query: "[DISTINGUISHING OBSERVATION] [PHENOMENON]", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "[DISTINGUISHING OBSERVATION] [PHENOMENON]", num_results: 10)
 
 # Find trials testing relevant mechanisms
 mcp__ctgov__ctgov_data(method: "search", condition: "[CONDITION]", intervention: "[MECHANISM TEST]", pageSize: 10)

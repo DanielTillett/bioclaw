@@ -37,7 +37,7 @@ This framework transforms problem selection from an intuitive, ad-hoc process in
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Literature Landscape)
+### `mcp__pubmed__pubmed_articles` (Literature Landscape)
 
 | Method | Problem Selection Use | Key Parameters |
 |--------|----------------------|----------------|
@@ -45,7 +45,7 @@ This framework transforms problem selection from an intuitive, ad-hoc process in
 | `search_advanced` | Track publication trends, identify declining/emerging areas | `term`, `journal`, `start_date`, `end_date`, `num_results` |
 | `get_article_metadata` | Extract key findings and methodologies from landmark papers | `pmid` |
 
-### `mcp__biorxiv__biorxiv_data` (Emerging Directions)
+### `mcp__biorxiv__biorxiv_info` (Emerging Directions)
 
 | Method | Problem Selection Use | Key Parameters |
 |--------|----------------------|----------------|

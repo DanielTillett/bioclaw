@@ -40,12 +40,12 @@ Commercial launch planning specialist covering the full journey from regulatory 
 | `search` | Find trials for the drug/indication (investigator networks = KOL proxies) |
 | `get_study` | PI name, sites, enrollment — maps KOL influence |
 
-### `mcp__pubmed__pubmed_data` (PubMed — KOL Publication Networks)
+### `mcp__pubmed__pubmed_articles` (PubMed — KOL Publication Networks)
 
 | Method | Launch strategy use |
 |--------|-------------------|
-| `search` | Find top publishers in the therapeutic area (KOL identification) |
-| `fetch_details` | Author affiliations, publication frequency, citation context |
+| `search_keywords` | Find top publishers in the therapeutic area (KOL identification) |
+| `get_article_metadata` | Author affiliations, publication frequency, citation context |
 
 ### `mcp__openalex__openalex_data` (OpenAlex — Author & Institution Analysis)
 

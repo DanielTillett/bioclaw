@@ -56,17 +56,8 @@ Compares GWAS studies and performs meta-analyses across cohorts, evaluating stud
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_mesh` | Search MeSH terms for disease/gene concepts | `query`, `limit` |
-| `get_mesh_details` | Full MeSH descriptor with tree numbers | `mesh_id` |
-| `search_snomed` | Search SNOMED CT codes | `query`, `limit` |
-| `get_snomed_details` | SNOMED concept details and hierarchy | `concept_id` |
-| `search_icd10` | Search ICD-10 codes | `query`, `limit` |
-| `search_rxnorm` | Search drug codes in RxNorm | `query`, `limit` |
-| `get_rxnorm_details` | RxNorm concept details and relationships | `rxcui` |
-| `search_gene` | Search gene information by symbol/name | `query`, `limit` |
-| `get_gene_details` | Full gene record (aliases, location, function) | `gene_id` |
-| `map_codes` | Cross-map between coding systems (MeSH, SNOMED, ICD-10) | `source_code`, `source_system`, `target_system` |
-| `search_omim` | Search OMIM for Mendelian disease-gene links | `query`, `limit` |
+| `icd-10-cm` | Search ICD-10 codes | `terms`, `maxList` |
+| `ncbi-genes` | Search gene information by symbol/name | `terms`, `maxList` |
 
 ### `mcp__gnomad__gnomad_data` (Population Frequencies for Replication Context)
 
@@ -144,10 +135,10 @@ Compare GWAS studies by sample sizes, ancestries, phenotype definitions, genotyp
 2. mcp__pubmed__pubmed_articles(method: "get_article_metadata", pmid: "PMID")
    -> Extract study details: sample size, ancestry, phenotype definition, genotyping platform
 
-3. mcp__nlm__nlm_ct_codes(method: "search_mesh", query: "TRAIT_NAME")
+3. External lookup required (search mesh, query: "TRAIT_NAME"). This operation is unavailable in NLM Clinical Tables.
    -> Harmonize phenotype definitions across studies using MeSH terms
 
-4. mcp__nlm__nlm_ct_codes(method: "map_codes", source_code: "disease_code", source_system: "ICD10", target_system: "MeSH")
+4. External lookup required (map codes, source_code: "disease_code", source_system: "ICD10", target_system: "MeSH"). This operation is unavailable in NLM Clinical Tables.
    -> Cross-map disease coding to ensure consistent phenotype comparison
 
 5. mcp__opentargets__opentargets_info(method: "search_diseases", query: "TRAIT_NAME")
@@ -226,10 +217,10 @@ Evaluate whether GWAS findings replicate across independent studies and cohorts.
 3. mcp__opentargets__opentargets_info(method: "get_target_disease_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Evidence score reflects replication across multiple studies in Open Targets
 
-4. mcp__nlm__nlm_ct_codes(method: "search_gene", query: "GENE_SYMBOL")
+4. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    -> Confirm gene identity and aliases for comprehensive literature search
 
-5. mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+5. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Mendelian disease links provide strongest form of replication (genetic convergence)
 ```
 
@@ -269,7 +260,7 @@ Assess the quality and reliability of individual GWAS and meta-analyses.
 2. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "TRAIT GWAS quality assessment methodological", journal: "", start_date: "", end_date: "", num_results: 10)
    -> Find methodological reviews and quality assessments
 
-3. mcp__nlm__nlm_ct_codes(method: "search_mesh", query: "genome-wide association study")
+3. External lookup required (search mesh, query: "genome-wide association study"). This operation is unavailable in NLM Clinical Tables.
    -> Standardized MeSH indexing for quality-filtered searches
 
 4. mcp__opentargets__opentargets_info(method: "get_disease_targets_summary", diseaseId: "EFO_xxxxxxx", minScore: 0.5, size: 30)
@@ -379,10 +370,10 @@ I^2 = max(0, (Q - df) / Q) x 100%
 2. mcp__opentargets__opentargets_info(method: "get_target_disease_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Aggregated genetic evidence (includes multi-ancestry sources)
 
-3. mcp__nlm__nlm_ct_codes(method: "search_gene", query: "GENE_SYMBOL")
+3. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    -> Gene-level info for cross-ancestry context
 
-4. mcp__nlm__nlm_ct_codes(method: "get_gene_details", gene_id: "GENE_ID")
+4. External lookup required (get gene details, gene_id: "GENE_ID"). This operation is unavailable in NLM Clinical Tables.
    -> Population genetics context, gene function across populations
 
 5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL ancestry-specific allele frequency population", num_results: 10)

@@ -66,12 +66,12 @@ Specialist skill for compound optimization and drug-likeness assessment. Provide
 | `get_compound` | Full compound record with physicochemical properties | `cid` |
 | `get_properties` | MW, LogP, TPSA, HBD, HBA, RotB, exact mass, 2D/3D coords | `cid` |
 
-### `mcp__pubmed__pubmed_data`
+### `mcp__pubmed__pubmed_articles`
 
 | Method | Medicinal chemistry use | Key parameters |
 |--------|------------------------|----------------|
-| `search` | Medchem literature: SAR studies, optimization strategies, scaffold classes | `keywords`, `num_results` |
-| `fetch_details` | Full article metadata, abstract, MeSH terms | `pmid` |
+| `search_keywords` | Medchem literature: SAR studies, optimization strategies, scaffold classes | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata, abstract, MeSH terms | `pmid` |
 
 ### `mcp__opentargets__ot_data`
 
@@ -303,7 +303,7 @@ Step 3: Check CYP interaction profile
   --> Measured CYP inhibition data from ChEMBL
 
 Step 4: Literature for class-specific ADMET issues
-  mcp__pubmed__pubmed_data.search(keywords="compound class ADMET metabolism CYP")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound class ADMET metabolism CYP")
   --> Published ADMET data, metabolite identification studies
 
 Step 5: Apply traffic light system (Section 2.1-2.5)
@@ -452,7 +452,7 @@ Step 4: Benchmark against class
   --> Efficiency metrics for comparator compounds in same series
 
 Step 5: Literature context for efficiency benchmarks
-  mcp__pubmed__pubmed_data.search(keywords="target name ligand efficiency optimization")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "target name ligand efficiency optimization")
   --> Published LE/LLE values for the target class
 ```
 
@@ -603,7 +603,7 @@ Step 4: AlphaFold for targets without co-crystals
   --> Predicted binding site for docking studies
 
 Step 5: Literature SAR
-  mcp__pubmed__pubmed_data.search(keywords="compound series SAR optimization")
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound series SAR optimization")
   --> Published SAR studies, medicinal chemistry letters
 
 Step 6: Drug-target association context
@@ -1260,7 +1260,7 @@ Assign an evidence tier to every data point and recommendation based on data qua
 | `mcp__chembl__chembl_data` (bioactivity) | T3 | Measured in vitro assay data |
 | `mcp__chembl__chembl_data` (calculated props) | T4 | Computed descriptors and predictions |
 | `mcp__pubchem__pubchem_data` (properties) | T4 | Calculated molecular properties |
-| `mcp__pubmed__pubmed_data` | T1-T3 | Depends on study type (clinical = T1, in vitro = T3) |
+| `mcp__pubmed__pubmed_articles` | T1-T3 | Depends on study type (clinical = T1, in vitro = T3) |
 | `mcp__opentargets__ot_data` | T2-T4 | Integrated evidence, varies by data type |
 | `mcp__alphafold__alphafold_data` | T4 | Predicted structures, use for hypothesis generation |
 | `mcp__pdb__pdb_data` | T2-T3 | Experimental structures = T2-T3 depending on resolution |

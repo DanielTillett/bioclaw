@@ -77,12 +77,12 @@ Specialist in non-coding genome interpretation and gene regulation. Analyzes reg
 | `get_target_info` | Full target details: function, constraint metrics, pathways, tractability | `id` (Ensembl ID) |
 | `get_associations` | Evidence-scored variant-disease and target-disease links with L2G breakdown | `targetId`, `diseaseId`, `minScore`, `size` |
 
-### `mcp__pubmed__pubmed_data` (Regulatory Genomics Literature)
+### `mcp__pubmed__pubmed_articles` (Regulatory Genomics Literature)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed for regulatory genomics, enhancer, eQTL, and chromatin publications | `keywords`, `num_results` |
-| `fetch_details` | Retrieve full article metadata including abstract, authors, journal by PMID | `pmid` |
+| `search_keywords` | Search PubMed for regulatory genomics, enhancer, eQTL, and chromatin publications | `keywords`, `num_results` |
+| `get_article_metadata` | Retrieve full article metadata including abstract, authors, journal by PMID | `pmid` |
 
 ### `mcp__geneontology__go_data` (Transcription Factor Activity Terms)
 

@@ -40,12 +40,12 @@ Distinct from **competitive-intelligence** (which maps therapeutic landscapes an
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Evidence for Scenario Assumptions)
+### `mcp__pubmed__pubmed_articles` (Evidence for Scenario Assumptions)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms, author, journal | `query`, `num_results` |
-| `fetch_details` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms, author, journal | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
 
 **Oracle-specific uses:** Validate scenario assumptions with published evidence, find historical precedent for similar decisions, quantify probabilities using systematic reviews and meta-analyses, track publication trends signaling paradigm shifts.
 
@@ -155,7 +155,7 @@ Basis: [Evidence or reasoning, with T1-T4 grading]
 
 Use base rates from historical data when available. Search for precedent:
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "phase 3 success rate [THERAPEUTIC AREA]", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "phase 3 success rate [THERAPEUTIC AREA]", num_results: 10)
 mcp__ctgov__ctgov_data(method: "stats", condition: "[DISEASE]", intervention: "[DRUG CLASS]")
 ```
 
@@ -308,7 +308,7 @@ Phase transition decision with efficacy, safety, commercial, and competitive bra
 **Key MCP queries:**
 ```
 mcp__ctgov__ctgov_data(method: "stats", condition: "[DISEASE]", intervention: "[DRUG CLASS]")
-mcp__pubmed__pubmed_data(method: "search", query: "phase [X] to phase [Y] transition success rate [AREA]", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "phase [X] to phase [Y] transition success rate [AREA]", num_results: 10)
 mcp__fda__fda_data(method: "lookup_drug", search_term: "[DRUG CLASS]", search_type: "labels", limit: 10)
 ```
 

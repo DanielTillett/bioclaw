@@ -50,8 +50,8 @@ Systematically formulates, evaluates, and ranks competing scientific hypotheses 
 |--------|-------------|----------------|
 | `search_preprints` | Search bioRxiv/medRxiv preprints | `query`, `server`, `limit` |
 | `get_preprint_details` | Full preprint metadata | `doi` |
-| `get_recent_preprints` | Latest preprints by topic | `topic`, `days`, `limit` |
-| `get_published_version` | Find journal-published version | `doi` |
+| `search_preprints` | Latest preprints by topic | `query`, `date_from`, `limit` |
+| `get_preprint_details` | Find journal-published version | `doi` |
 
 ### `mcp__opentargets__opentargets_info` (Target-Disease Associations)
 

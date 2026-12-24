@@ -67,12 +67,12 @@ Pricing, reimbursement, and payer strategy specialist for drug commercialization
 | `search_medicines` | EU-authorized medicines and indications |
 | `get_medicine_details` | EPAR, therapeutic area, authorization status |
 
-### `mcp__pubmed__pubmed_data` (Literature — HEOR Evidence)
+### `mcp__pubmed__pubmed_articles` (Literature — HEOR Evidence)
 
 | Method | Market access use |
 |--------|-----------------|
-| `search` | Search for health economics, cost-effectiveness, QALY studies |
-| `fetch_details` | Retrieve abstracts for HEOR evidence synthesis |
+| `search_keywords` | Search for health economics, cost-effectiveness, QALY studies |
+| `get_article_metadata` | Retrieve abstracts for HEOR evidence synthesis |
 
 ### `mcp__ctgov__ctgov_data` (ClinicalTrials.gov — Clinical Evidence)
 

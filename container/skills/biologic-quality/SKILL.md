@@ -70,12 +70,12 @@ Specialist for biologic quality attribute assessment and glycoengineering analys
 | `search_drugs` | Search FDA drug/biologic approvals database | `query`, `limit` |
 | `get_drug_label` | Retrieve prescribing information and BLA details | `application_number` |
 
-### `mcp__pubmed__pubmed_data` (Biologic Quality Literature)
+### `mcp__pubmed__pubmed_articles` (Biologic Quality Literature)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search biologic quality, glycosylation, biosimilarity literature | `keywords`, `num_results` |
-| `fetch_details` | Get full article details by PMID | `pmid` |
+| `search_keywords` | Search biologic quality, glycosylation, biosimilarity literature | `keywords`, `num_results` |
+| `get_article_metadata` | Get full article details by PMID | `pmid` |
 
 ### `mcp__ema__ema_info` (EU Biosimilar Guidelines)
 
@@ -129,7 +129,7 @@ mcp__pdb__pdb_data.get_structure({ pdb_id: "1HZH" })
 **Step 4 — Literature on CQA impact for this modality**
 
 ```
-mcp__pubmed__pubmed_data.search({ keywords: "critical quality attributes monoclonal antibody risk assessment", num_results: 15 })
+mcp__pubmed__pubmed_articles({ method: "search_keywords", keywords: "critical quality attributes monoclonal antibody risk assessment", num_results: 15 })
 ```
 
 **CQA Risk Assessment Matrix (ICH Q9)**
@@ -178,7 +178,7 @@ mcp__kegg__kegg_data.get_pathway({ pathway_id: "hsa00510" })
 **Step 4 — Literature on glycan-function relationships**
 
 ```
-mcp__pubmed__pubmed_data.search({ keywords: "IgG glycosylation ADCC fucosylation FcgammaRIIIa", num_results: 15 })
+mcp__pubmed__pubmed_articles({ method: "search_keywords", keywords: "IgG glycosylation ADCC fucosylation FcgammaRIIIa", num_results: 15 })
 ```
 
 **Key Glycan Species and Their Functional Impact:**
@@ -219,7 +219,7 @@ Scan sequence for: Asn-Gly (highest deamidation risk), Asn-Ser, Asn-His, Asn-Ala
 **Step 2 — Literature on charge variant impact**
 
 ```
-mcp__pubmed__pubmed_data.search({ keywords: "monoclonal antibody charge variants deamidation potency stability", num_results: 15 })
+mcp__pubmed__pubmed_articles({ method: "search_keywords", keywords: "monoclonal antibody charge variants deamidation potency stability", num_results: 15 })
 ```
 
 **Charge Variant Sources and Classification:**
@@ -261,7 +261,7 @@ Evaluate surface hydrophobic patches, unpaired cysteines, and flexible loops.
 **Step 2 — Literature on aggregation mechanisms for the modality**
 
 ```
-mcp__pubmed__pubmed_data.search({ keywords: "monoclonal antibody aggregation mechanism subvisible particles immunogenicity", num_results: 15 })
+mcp__pubmed__pubmed_articles({ method: "search_keywords", keywords: "monoclonal antibody aggregation mechanism subvisible particles immunogenicity", num_results: 15 })
 ```
 
 **Aggregation Assessment Methods:**
@@ -316,7 +316,7 @@ mcp__clinicaltrials__ct_data.search_studies({ query: "adalimumab biosimilar phar
 **Step 4 — Literature on analytical similarity approaches**
 
 ```
-mcp__pubmed__pubmed_data.search({ keywords: "biosimilar analytical similarity totality of evidence FDA guidance", num_results: 15 })
+mcp__pubmed__pubmed_articles({ method: "search_keywords", keywords: "biosimilar analytical similarity totality of evidence FDA guidance", num_results: 15 })
 ```
 
 **Biosimilarity Assessment Tiers (FDA Stepwise Approach):**
@@ -353,7 +353,7 @@ mcp__pdb__pdb_data.search_structures({ query: "<antibody name> Fab", rows: 5 })
 **Step 3 — Literature on developability screening**
 
 ```
-mcp__pubmed__pubmed_data.search({ keywords: "antibody developability assessment sequence liabilities high concentration formulation", num_results: 15 })
+mcp__pubmed__pubmed_articles({ method: "search_keywords", keywords: "antibody developability assessment sequence liabilities high concentration formulation", num_results: 15 })
 ```
 
 **Sequence Liability Motifs:**

@@ -4,7 +4,7 @@ Searches PubMed for safety-related publications and bioRxiv for recent preprints
 Classifies publications by type (case report, meta-analysis, review, etc.).
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 import re
 from datetime import datetime, timedelta
 
@@ -257,14 +257,8 @@ def synthesize_literature(
             # Strategy 3: Target name
             search_queries.append(target_name)
 
-        for query in search_queries:
-            if preprints:
-                break  # Stop once we find results
-
-            # Try both bioRxiv and medRxiv
-            for server in ['medrxiv', 'biorxiv']:
-                if preprints:
-                    break
+        for server in ['medrxiv', 'biorxiv']:
+            for query in search_queries:
                 try:
                     biorxiv_result = biorxiv_search_func(
                         query=query,
@@ -273,7 +267,12 @@ def synthesize_literature(
                         server=server,
                         limit=10,
                     )
-                    preprints = _parse_biorxiv_results(biorxiv_result)
+                    matches = _parse_biorxiv_results(biorxiv_result)
+                    if matches:
+                        for match in matches:
+                            match['source'] = 'medRxiv' if server == 'medrxiv' else 'bioRxiv'
+                        preprints.extend(matches)
+                        break
                 except Exception as e:
                     print(f"  Warning: {server} search failed for '{query}': {e}")
 

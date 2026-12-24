@@ -143,17 +143,8 @@ Comprehensive gene enrichment analysis using Over-Representation Analysis (ORA) 
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `ncbi-genes` | Resolve gene symbols to NCBI Gene IDs, retrieve gene info | `query`, `organism` |
-| `search_icd10` | Search ICD-10 diagnosis codes | `query`, `limit` |
-| `search_icd10pcs` | Search ICD-10-PCS procedure codes | `query`, `limit` |
-| `search_cpt` | Search CPT procedure codes | `query`, `limit` |
-| `search_hcpcs` | Search HCPCS codes | `query`, `limit` |
-| `search_ndc` | Search NDC drug codes | `query`, `limit` |
-| `search_rxnorm` | Search RxNorm drug identifiers | `query`, `limit` |
-| `search_snomed` | Search SNOMED CT clinical terms | `query`, `limit` |
-| `search_loinc` | Search LOINC lab/observation codes | `query`, `limit` |
-| `search_mesh` | Search MeSH medical subject headings | `query`, `limit` |
-| `search_umls` | Search UMLS unified medical language | `query`, `limit` |
+| `ncbi-genes` | Resolve gene symbols to NCBI Gene IDs, retrieve gene info | `terms` |
+| `icd-10-cm` | Search ICD-10 diagnosis codes | `terms`, `maxList` |
 
 ---
 
@@ -199,7 +190,7 @@ IF user provides both:
    - Entrez/NCBI Gene IDs (e.g., 7157)
    - UniProt accessions (e.g., P04637)
 
-2. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "GENE_SYMBOL", organism: "human")
+2. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    → Resolve gene symbol to NCBI Gene ID, confirm official symbol, get aliases
 
 3. mcp__opentargets__opentargets_info(method: "search_targets", query: "GENE_SYMBOL", size: 5)
@@ -357,7 +348,7 @@ T4 criteria (report as LOW confidence):
 ### Cross-Organism Workflow
 
 ```
-1. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "gene_symbol", organism: "mouse")
+1. Check the mouse record in NCBI Gene. The NLM tool has no organism parameter.
    → Resolve non-human gene to NCBI Gene ID
 
 2. Map to human orthologs for pathway enrichment:

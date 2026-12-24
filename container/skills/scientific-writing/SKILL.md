@@ -35,7 +35,7 @@ Guides writing of research manuscripts, reviews, and scientific documents follow
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Literature Search)
+### `mcp__pubmed__pubmed_articles` (Literature Search)
 
 | Method | Manuscript use |
 |--------|---------------|
@@ -43,7 +43,7 @@ Guides writing of research manuscripts, reviews, and scientific documents follow
 | `search_advanced` | Targeted search with journal, date, author filters |
 | `get_article_metadata` | Retrieve citation details for reference list |
 
-### `mcp__biorxiv__biorxiv_data` (Recent Preprints)
+### `mcp__biorxiv__biorxiv_info` (Recent Preprints)
 
 | Method | Manuscript use |
 |--------|---------------|
@@ -843,16 +843,16 @@ See Citation Best Practices section below.
 
 ```
 1. Search for relevant literature:
-   mcp__pubmed__pubmed_data(keywords: "TOPIC", num_results: 30)
+   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TOPIC", num_results: 30)
 
 2. Search for recent preprints:
-   mcp__biorxiv__biorxiv_data(query: "TOPIC", limit: 20)
+   mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "TOPIC", limit: 20)
 
 3. Verify trial registrations if clinical:
    mcp__ctgov__ctgov_data(condition: "CONDITION", intervention: "INTERVENTION")
 
 4. Retrieve metadata for key references:
-   mcp__pubmed__pubmed_data(pmid: "PMID")
+   mcp__pubmed__pubmed_articles(method: "get_article_metadata", pmid: "PMID")
 ```
 
 ### Step 4: Draft Sections

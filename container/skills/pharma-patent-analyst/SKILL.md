@@ -62,7 +62,7 @@ Drug patent landscape and IP strategy specialist. Maps composition of matter, fo
 |------|-------------------|
 | `mcp__chembl__chembl_info` | Compound structure for composition of matter scope |
 | `mcp__drugbank__drugbank_info` | Drug formulations and delivery for formulation patents |
-| `mcp__pubmed__pubmed_data` | Prior art publications |
+| `mcp__pubmed__pubmed_articles` | Prior art publications |
 
 ---
 

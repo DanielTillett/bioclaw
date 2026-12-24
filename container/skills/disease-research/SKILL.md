@@ -107,17 +107,17 @@ Generates comprehensive disease intelligence reports by systematically investiga
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `icd-10-cm` | ICD-10-CM diagnosis codes | `query` |
-| `icd-11` | ICD-11 classification codes | `query` |
-| `hcpcs-LII` | Healthcare procedure codes | `query` |
-| `npi-organizations` | Healthcare organization lookup | `query` |
-| `npi-individuals` | Healthcare provider lookup | `query` |
-| `hpo-vocabulary` | Human Phenotype Ontology terms | `query` |
-| `conditions` | Disease/condition terminology | `query` |
-| `rx-terms` | Drug/prescription terminology | `query` |
-| `loinc-questions` | Lab test codes | `query` |
-| `ncbi-genes` | Gene information from NCBI | `query` |
-| `major-surgeries-implants` | Surgical procedure codes | `query` |
+| `icd-10-cm` | ICD-10-CM diagnosis codes | `terms` |
+| `icd-11` | ICD-11 classification codes | `terms` |
+| `hcpcs-LII` | Healthcare procedure codes | `terms` |
+| `npi-organizations` | Healthcare organization lookup | `terms` |
+| `npi-individuals` | Healthcare provider lookup | `terms` |
+| `hpo-vocabulary` | Human Phenotype Ontology terms | `terms` |
+| `conditions` | Disease/condition terminology | `terms` |
+| `rx-terms` | Drug/prescription terminology | `terms` |
+| `loinc-questions` | Lab test codes | `terms` |
+| `ncbi-genes` | Gene information from NCBI | `terms` |
+| `major-surgeries-implants` | Surgical procedure codes | `terms` |
 
 ### `mcp__cdc__cdc_health_data` (Epidemiology & Public Health)
 
@@ -173,8 +173,8 @@ Generates comprehensive disease intelligence reports by systematically investiga
 |--------|-------------|----------------|
 | `search_preprints` | Search bioRxiv/medRxiv preprints | `query`, `server`, `limit` |
 | `get_preprint_details` | Full preprint metadata | `doi` |
-| `get_recent_preprints` | Latest preprints by topic | `topic`, `days`, `limit` |
-| `get_published_version` | Find journal-published version | `doi` |
+| `search_preprints` | Latest preprints by topic | `query`, `date_from`, `limit` |
+| `get_preprint_details` | Find journal-published version | `doi` |
 
 ### `mcp__openalex__openalex_data` (Literature Landscape & Expertise Mapping)
 
@@ -220,13 +220,13 @@ Generates comprehensive disease intelligence reports by systematically investiga
 2. mcp__opentargets__opentargets_info(method: "get_disease_details", id: "EFO_xxxxxxx")
    → Full ontology tree, phenotypes, cross-references (MONDO, Orphanet, OMIM)
 
-3. mcp__nlm__nlm_ct_codes(method: "icd-10-cm", query: "DISEASE_NAME")
+3. mcp__nlm__nlm_ct_codes(method: "icd-10-cm", terms: "DISEASE_NAME")
    → ICD-10-CM code for billing, epidemiological tracking
 
-4. mcp__nlm__nlm_ct_codes(method: "icd-11", query: "DISEASE_NAME")
+4. mcp__nlm__nlm_ct_codes(method: "icd-11", terms: "DISEASE_NAME")
    → ICD-11 classification (WHO standard)
 
-5. mcp__nlm__nlm_ct_codes(method: "conditions", query: "DISEASE_NAME")
+5. mcp__nlm__nlm_ct_codes(method: "conditions", terms: "DISEASE_NAME")
    → Standardized condition terminology and synonyms
 
 6. mcp__kegg__kegg_data(method: "search_diseases", query: "DISEASE_NAME")
@@ -252,7 +252,7 @@ Generates comprehensive disease intelligence reports by systematically investiga
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DISEASE_NAME clinical presentation diagnosis criteria", num_results: 15)
    → Published diagnostic criteria and clinical phenotype descriptions
 
-5. mcp__nlm__nlm_ct_codes(method: "loinc-questions", query: "DISEASE_NAME")
+5. mcp__nlm__nlm_ct_codes(method: "loinc-questions", terms: "DISEASE_NAME")
    → Laboratory tests used for diagnosis and monitoring
 ```
 
@@ -266,7 +266,7 @@ Generates comprehensive disease intelligence reports by systematically investiga
    mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    → Gene function, pathways, protein structure, tractability
 
-3. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "GENE_SYMBOL")
+3. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    → NCBI gene details, genomic location, function summary
 
 4. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "DISEASE_NAME GWAS genetics", num_results: 10)
@@ -295,7 +295,7 @@ Generates comprehensive disease intelligence reports by systematically investiga
 5. mcp__fda__fda_info(method: "get_approval_history", query: "DRUG_NAME")
    → Approval timeline, supplemental approvals, indication expansions
 
-6. mcp__nlm__nlm_ct_codes(method: "rx-terms", query: "DRUG_NAME")
+6. mcp__nlm__nlm_ct_codes(method: "rx-terms", terms: "DRUG_NAME")
    → Standardized drug terminology, formulations
 ```
 
@@ -509,12 +509,12 @@ Every factual claim must include its source inline:
    → Cross-references to MONDO, Orphanet, OMIM, MESH, DOID
 
 3. Resolve clinical codes
-   mcp__nlm__nlm_ct_codes(method: "icd-10-cm", query: "DISEASE_NAME")
-   mcp__nlm__nlm_ct_codes(method: "icd-11", query: "DISEASE_NAME")
+   mcp__nlm__nlm_ct_codes(method: "icd-10-cm", terms: "DISEASE_NAME")
+   mcp__nlm__nlm_ct_codes(method: "icd-11", terms: "DISEASE_NAME")
    → Codes needed for CDC epidemiological queries
 
 4. Resolve phenotype terms
-   mcp__nlm__nlm_ct_codes(method: "hpo-vocabulary", query: "DISEASE_NAME")
+   mcp__nlm__nlm_ct_codes(method: "hpo-vocabulary", terms: "DISEASE_NAME")
    → HPO terms for phenotype-based analysis
 ```
 

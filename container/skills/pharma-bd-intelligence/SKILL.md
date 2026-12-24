@@ -167,12 +167,12 @@ When a workflow below says "use competitive-intelligence patterns" or "use marke
 
 ### Literature & Research
 
-#### `mcp__pubmed__pubmed_data` (Scientific Evidence & Deal Press Releases)
+#### `mcp__pubmed__pubmed_articles` (Scientific Evidence & Deal Press Releases)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords | `query`, `num_results` |
-| `fetch_details` | Full article metadata | `pmid` |
+| `search_keywords` | Search PubMed by keywords | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata | `pmid` |
 
 **BD usage:** Scientific evidence supporting asset value, deal announcement search, KOL publications.
 
@@ -184,11 +184,11 @@ When a workflow below says "use competitive-intelligence patterns" or "use marke
 | `search_advanced` | Date-filtered search | `term`, `start_date`, `end_date`, `num_results` |
 | `get_article_metadata` | Full article details | `pmid` |
 
-#### `mcp__biorxiv__biorxiv_data` (Preprint Intelligence)
+#### `mcp__biorxiv__biorxiv_info` (Preprint Intelligence)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search bioRxiv/medRxiv preprints | `query`, `limit` |
+| `search_preprints` | Search bioRxiv/medRxiv preprints | `query`, `limit` |
 
 **BD usage:** Early data disclosures that affect asset valuation.
 

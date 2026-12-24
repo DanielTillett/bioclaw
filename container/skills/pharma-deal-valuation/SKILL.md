@@ -58,7 +58,7 @@ M&A and licensing deal valuation specialist for pharma/biotech. Extracts deal te
 | `mcp__ctgov__ctgov_data` | Pipeline phase/status for rNPV probability |
 | `mcp__fda__fda_data` | Regulatory designations (BTD, Fast Track = higher PoS) |
 | `mcp__opentargets__opentargets_info` | Target-disease validation evidence |
-| `mcp__pubmed__pubmed_data` | Clinical evidence supporting asset value |
+| `mcp__pubmed__pubmed_articles` | Clinical evidence supporting asset value |
 
 ---
 

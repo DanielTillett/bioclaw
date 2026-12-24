@@ -49,17 +49,10 @@ Builds and interprets polygenic risk scores for complex diseases using GWAS summ
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `ncbi_genes` | Gene info by symbol or ID (aliases, chromosome, summary) | `query`, `limit` |
-| `ncbi_snps` | SNP details by rsID (alleles, position, MAF, clinical significance) | `query`, `limit` |
-| `ncbi_clinvar` | ClinVar variant-disease annotations | `query`, `limit` |
-| `conditions` | Search conditions/diseases | `query`, `limit` |
-| `hpo_vocabulary` | Human Phenotype Ontology terms | `query`, `limit` |
-| `rxnorm_drugs` | Drug names and RxNorm codes | `query`, `limit` |
-| `icd10_codes` | ICD-10 diagnosis codes | `query`, `limit` |
-| `icd10pcs_codes` | ICD-10-PCS procedure codes | `query`, `limit` |
-| `snomed_codes` | SNOMED CT concept lookup | `query`, `limit` |
-| `loinc_codes` | LOINC laboratory test codes | `query`, `limit` |
-| `cpt_codes` | CPT procedure codes | `query`, `limit` |
+| `ncbi-genes` | Gene info by symbol or ID (aliases, chromosome, summary) | `terms`, `maxList` |
+| `conditions` | Search conditions/diseases | `terms`, `maxList` |
+| `hpo-vocabulary` | Human Phenotype Ontology terms | `terms`, `maxList` |
+| `icd-10-cm` | ICD-10 diagnosis codes | `terms`, `maxList` |
 
 ### `mcp__drugbank__drugbank_info` (Pharmacogenomic Context)
 
@@ -205,7 +198,7 @@ Where:
 2. mcp__opentargets__opentargets_info(method: "get_disease_details", id: "EFO_xxxxxxx")
    -> Full disease profile: phenotypes, therapeutic areas, ontology hierarchy
 
-3. mcp__nlm__nlm_ct_codes(method: "conditions", query: "disease_name")
+3. mcp__nlm__nlm_ct_codes(method: "conditions", terms: "disease_name")
    -> Standardized condition names, synonyms
 
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "disease_name polygenic risk score GWAS heritability", num_results: 15)
@@ -239,7 +232,7 @@ For each genome-wide significant variant:
    - Binary traits: use ln(OR) — natural log of odds ratio
    - Confirm effect allele orientation (risk allele = allele increasing trait/risk)
 
-2. mcp__nlm__nlm_ct_codes(method: "ncbi_snps", query: "rs12345678")
+2. External lookup required (ncbi snps, query: "rs12345678"). This operation is unavailable in NLM Clinical Tables.
    -> Verify variant position, alleles, strand orientation
    -> Confirm reference vs alternate allele to align effect direction
 
@@ -253,7 +246,7 @@ For each genome-wide significant variant:
 Apply inclusion/exclusion criteria:
 
 1. Minor Allele Frequency (MAF):
-   mcp__nlm__nlm_ct_codes(method: "ncbi_snps", query: "rs12345678")
+   External lookup required (ncbi snps, query: "rs12345678"). This operation is unavailable in NLM Clinical Tables.
    -> Retain variants with MAF > 0.01 (exclude rare variants with unstable effect estimates)
 
 2. Hardy-Weinberg Equilibrium (HWE):
@@ -301,10 +294,10 @@ Apply inclusion/exclusion criteria:
    -> Contextualize relative risk within population prevalence
 
 4. Integrate clinical context:
-   mcp__nlm__nlm_ct_codes(method: "icd10_codes", query: "disease_name")
+   mcp__nlm__nlm_ct_codes(method: "icd-10-cm", terms: "disease_name")
    -> ICD-10 code for clinical documentation
 
-   mcp__nlm__nlm_ct_codes(method: "hpo_vocabulary", query: "disease_phenotype")
+   mcp__nlm__nlm_ct_codes(method: "hpo-vocabulary", terms: "disease_phenotype")
    -> HPO terms for phenotype-genotype correlation
 ```
 
@@ -446,7 +439,7 @@ Key distinction:
 1. Calculate PRS percentile and risk category
 
 2. Layer clinical risk factors:
-   mcp__nlm__nlm_ct_codes(method: "conditions", query: "comorbid_condition")
+   mcp__nlm__nlm_ct_codes(method: "conditions", terms: "comorbid_condition")
    -> Identify comorbidities that modify baseline risk
 
 3. Layer pharmacogenomic context:
@@ -468,13 +461,13 @@ Key distinction:
 ### Characterizing Individual PRS Variants
 
 ```
-1. mcp__nlm__nlm_ct_codes(method: "ncbi_snps", query: "rs12345678")
+1. External lookup required (ncbi snps, query: "rs12345678"). This operation is unavailable in NLM Clinical Tables.
    -> Alleles, position, MAF, functional consequence, clinical significance
 
-2. mcp__nlm__nlm_ct_codes(method: "ncbi_genes", query: "NEAREST_GENE")
+2. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "NEAREST_GENE")
    -> Gene context, function, pathway involvement
 
-3. mcp__nlm__nlm_ct_codes(method: "ncbi_clinvar", query: "rs12345678")
+3. External lookup required (ncbi clinvar, query: "rs12345678"). This operation is unavailable in NLM Clinical Tables.
    -> ClinVar pathogenicity (if annotated); most PRS variants are common and benign individually
 
 4. mcp__opentargets__opentargets_info(method: "search_targets", query: "GENE_SYMBOL")

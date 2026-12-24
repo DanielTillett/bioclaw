@@ -140,12 +140,12 @@ On each delta scan, compare current results against this state to identify new o
 - Search by TA and competitor for new EU marketing authorizations
 - Track conditional approvals and CHMP opinions
 
-### `mcp__pubmed__pubmed_data` (Publication Monitoring)
+### `mcp__pubmed__pubmed_articles` (Publication Monitoring)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms | `query`, `num_results` |
-| `fetch_details` | Full article metadata | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata | `pmid` |
 
 **Monitoring queries:**
 - Search for competitor drug names + TA keywords, filter by date since last scan
@@ -163,11 +163,11 @@ On each delta scan, compare current results against this state to identify new o
 **Monitoring queries:**
 - Use `search_advanced` with `start_date` = last scan date for new publications only
 
-### `mcp__biorxiv__biorxiv_data` (Preprint Early Signals)
+### `mcp__biorxiv__biorxiv_info` (Preprint Early Signals)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search bioRxiv/medRxiv preprints | `query`, `limit` |
+| `search_preprints` | Search bioRxiv/medRxiv preprints | `query`, `limit` |
 
 **Monitoring queries:**
 - Search for competitor names + mechanism keywords

@@ -53,12 +53,12 @@ CNS drug development has the highest failure rate of any therapeutic area (~90% 
 | `get_activities` | Binding affinity data (Ki, IC50, EC50) against CNS targets | `chembl_id`, `target_id`, `limit` |
 | `search_target` | Search CNS targets (receptors, ion channels, enzymes) | `query`, `limit` |
 
-### `mcp__pubmed__pubmed_data` (Neuroscience Literature)
+### `mcp__pubmed__pubmed_articles` (Neuroscience Literature)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search biomedical literature for neuroscience topics | `query`, `num_results` |
-| `fetch_details` | Full article metadata, abstract, MeSH terms | `pmid` |
+| `search_keywords` | Search biomedical literature for neuroscience topics | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata, abstract, MeSH terms | `pmid` |
 
 ### `mcp__clinicaltrials__ct_data` (CNS Clinical Trials)
 
@@ -148,7 +148,7 @@ Evaluate whether a compound achieves adequate brain exposure. The BBB is formed 
 4. mcp__drugbank__drugbank_data(method: "search_drugs", query: "THERAPEUTIC_CLASS CNS")
    → Benchmark candidate against approved CNS drug property space
 
-5. mcp__pubmed__pubmed_data(method: "search", query: "COMPOUND blood-brain barrier penetration brain exposure")
+5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "COMPOUND blood-brain barrier penetration brain exposure")
    → Published brain-to-plasma ratios, CSF/plasma ratios, PET data
 
 6. mcp__kegg__kegg_data(method: "find_pathway", query: "ABC transporters")
@@ -226,7 +226,7 @@ RO is the gold standard for CNS target engagement. Fundamental equation: `RO(%) 
 2. mcp__drugbank__drugbank_data(method: "get_drug", drugbank_id: "DBxxxxx")
    → Cmax, protein binding, half-life → calculate fu = 1 - protein_binding
 
-3. mcp__pubmed__pubmed_data(method: "search", query: "COMPOUND PET receptor occupancy human")
+3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "COMPOUND PET receptor occupancy human")
    → Published PET RO data at clinical doses
 
 4. Model dose-RO using Emax equation (see Python template)
@@ -274,7 +274,7 @@ Multi-evidence framework: human genetics (strongest), brain expression, pharmaco
    → Known ligands, affinities, selectivity data
 
 5. mcp__ensembl__ensembl_data(method: "get_variants", gene_id: "ENSG...")
-   mcp__pubmed__pubmed_data(method: "search", query: "TARGET_GENE GWAS CNS_DISEASE")
+   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TARGET_GENE GWAS CNS_DISEASE")
    → Genetic risk variants, GWAS publications
 
 6. mcp__kegg__kegg_data(method: "find_pathway", query: "NEUROTRANSMITTER_SYSTEM")
@@ -315,7 +315,7 @@ For each liability:
 2. mcp__fda__fda_data(method: "get_drug_label", drug_name: "CLASS_REFERENCE")
    → Warnings, boxed warnings, clinical safety data
 
-3. mcp__pubmed__pubmed_data(method: "search", query: "DRUG_NAME SAFETY_CONCERN")
+3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME SAFETY_CONCERN")
    → Published safety studies
 ```
 
@@ -339,13 +339,13 @@ For each liability:
 **EEG/digital biomarkers:** qEEG (pharmaco-EEG signatures), P300 ERP (cognitive processing), MMN (sensory gating in schizophrenia), sleep PSG (hypnotics), actigraphy (circadian), digital speech analysis (motor/cognitive).
 
 ```
-1. mcp__pubmed__pubmed_data(method: "search", query: "CNS_DISEASE biomarker CSF")
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "CNS_DISEASE biomarker CSF")
    → Published biomarker studies
 
 2. mcp__fda__fda_data(method: "search_drugs", query: "biomarker CNS_DISEASE")
    → FDA-qualified biomarkers
 
-3. mcp__pubmed__pubmed_data(method: "search", query: "DRUG_TARGET target engagement biomarker CSF PET")
+3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_TARGET target engagement biomarker CSF PET")
    → Target-specific TE biomarker strategies
 ```
 
@@ -374,7 +374,7 @@ For each liability:
 1. mcp__clinicaltrials__ct_data(method: "search_studies", query: "CNS_DISEASE phase 3", phase: "3", limit: 20)
    → Endpoints used in approved drug trials
 
-2. mcp__pubmed__pubmed_data(method: "search", query: "CNS_DISEASE placebo response clinical trial meta-analysis")
+2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "CNS_DISEASE placebo response clinical trial meta-analysis")
    → Historical placebo response rates
 
 3. mcp__clinicaltrials__ct_data(method: "search_studies", query: "CNS_DISEASE enrichment biomarker")

@@ -199,7 +199,7 @@ NLM strategy:
    → Confirm publication year, authoring body, journal
 
 2. Search for updates or superseding guidelines:
-   mcp__pubmed__pubmed_articles(method: "search_advanced", term: "condition_name guideline update", start_date: "last_2_years", num_results: 10)
+   mcp__pubmed__pubmed_articles(method: "search_advanced", term: "condition_name guideline update", start_date: "[YYYY/MM/DD — last 2 years]", num_results: 10)
 
 3. Cross-check with active clinical trials (guideline-changing evidence):
    mcp__ctgov__ctgov_info(method: "search_by_condition", condition: "condition_name", limit: 20)

@@ -36,7 +36,7 @@ Provides structured manuscript and grant proposal review following journal revie
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data`
+### `mcp__pubmed__pubmed_articles`
 
 | Method | Review use |
 |--------|-----------|
@@ -44,7 +44,7 @@ Provides structured manuscript and grant proposal review following journal revie
 | `search_advanced` | Check novelty — search for prior work on same topic |
 | `get_article_metadata` | Retrieve full citation details for cross-checking |
 
-### `mcp__biorxiv__biorxiv_data`
+### `mcp__biorxiv__biorxiv_info`
 
 | Method | Review use |
 |--------|-----------|
@@ -97,12 +97,12 @@ Evaluate the manuscript at a high level before diving into sections.
 
 ```
 Novelty verification:
-  mcp__pubmed__pubmed_data(method: "search_advanced",
+  mcp__pubmed__pubmed_articles(method: "search_advanced",
     term: "[key findings from manuscript]",
     start_date: "[5 years prior]",
     num_results: 20)
 
-  mcp__biorxiv__biorxiv_data(method: "search_preprints",
+  mcp__biorxiv__biorxiv_info(method: "search_preprints",
     query: "[manuscript topic and key claims]",
     date_from: "[2 years prior]",
     limit: 20)
@@ -141,7 +141,7 @@ Common deficiencies:
 ```
 Reference verification:
   For each key claim in the introduction, verify the cited reference:
-  mcp__pubmed__pubmed_data(method: "get_article_metadata", pmid: "[PMID]")
+  mcp__pubmed__pubmed_articles(method: "get_article_metadata", pmid: "[PMID]")
   → Does the cited paper actually support the claim made?
 ```
 

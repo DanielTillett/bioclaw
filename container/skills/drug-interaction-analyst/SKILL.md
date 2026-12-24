@@ -106,17 +106,8 @@ Evaluates drug-drug interactions through CYP450 enzyme metabolism, transporter e
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_rxterms` | Search RxNorm drug terms | `query`, `limit` |
-| `get_rxterm_details` | RxNorm concept details | `rxcui` |
-| `get_drug_interactions_rxnorm` | RxNorm-based interaction lookup | `rxcui` |
-| `get_ndc_properties` | NDC code properties | `ndc` |
-| `search_icd10` | Search ICD-10 codes | `query`, `limit` |
-| `search_snomed` | Search SNOMED CT concepts | `query`, `limit` |
-| `get_snomed_details` | SNOMED concept details | `sctid` |
-| `search_loinc` | Search LOINC codes | `query`, `limit` |
-| `get_loinc_details` | LOINC code details | `loinc_num` |
-| `search_cpt` | Search CPT codes | `query`, `limit` |
-| `get_rxclass_members` | Drug class members from RxClass | `class_id`, `relation`, `limit` |
+| `rx-terms` | Search RxNorm drug terms | `terms`, `maxList` |
+| `icd-10-cm` | Search ICD-10 codes | `terms`, `maxList` |
 
 ### `mcp__kegg__kegg_data` (Pathway & Enzyme Data)
 
@@ -208,10 +199,10 @@ Always analyze both directions: Drug A's effect on Drug B **AND** Drug B's effec
 2. mcp__drugbank__drugbank_info(method: "get_drug_interactions", drugbank_id: "DB_B")
    -> Check if Drug A appears in Drug B's interaction list (may have different description)
 
-3. mcp__nlm__nlm_ct_codes(method: "search_rxterms", query: "DRUG_A_NAME")
+3. mcp__nlm__nlm_ct_codes(method: "rx-terms", terms: "DRUG_A_NAME")
    -> Get RxCUI for Drug A
 
-4. mcp__nlm__nlm_ct_codes(method: "get_drug_interactions_rxnorm", rxcui: "RXCUI_A")
+4. External lookup required (get drug interactions rxnorm, rxcui: "RXCUI_A"). This operation is unavailable in NLM Clinical Tables.
    -> Cross-validate with RxNorm interaction data
 
 5. mcp__pubchem__pubchem_info(method: "get_compound_drug_interactions", cid: "CID_A")

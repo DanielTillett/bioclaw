@@ -85,10 +85,10 @@ Anti-infective drug development research. Analyzes published literature and publ
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_preprints` | Search BioRxiv/MedRxiv preprints | `query`, `num_results` |
+| `search_preprints` | Search BioRxiv/MedRxiv preprints | `query`, `limit` |
 | `get_preprint_details` | Full preprint metadata | `doi` |
 | `get_categories` | List available categories | — |
-| `search_published_preprints` | Preprints that became peer-reviewed | `query`, `num_results` |
+| `search_published_preprints` | Preprints that became peer-reviewed | `query`, `limit` |
 
 ### `mcp__ctgov__ctgov_info` (Clinical Trials)
 
@@ -151,7 +151,7 @@ Anti-infective drug development research. Analyzes published literature and publ
 3. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "disease_name epidemiology treatment landscape review", num_results: 20)
    → Recent reviews and epidemiological data
 
-4. mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "disease_name therapeutics", num_results: 15)
+4. mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "disease_name therapeutics", limit: 15)
    → Latest preprint research
 
 5. mcp__kegg__kegg_data(method: "search_diseases", query: "disease_name")
@@ -219,13 +219,13 @@ Anti-infective drug development research. Analyzes published literature and publ
 ### Phase 5: Preprint Literature Monitoring
 
 ```
-1. mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "disease_name novel therapeutic target", num_results: 20)
+1. mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "disease_name novel therapeutic target", limit: 20)
    → Emerging targets from preprint literature
 
-2. mcp__biorxiv__biorxiv_info(method: "search_published_preprints", query: "disease_name drug development", num_results: 15)
+2. mcp__biorxiv__biorxiv_info(method: "search_published_preprints", query: "disease_name drug development", limit: 15)
    → Preprints that became peer-reviewed (validated findings)
 
-3. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "disease_name therapeutic target", start_date: "last_6_months", num_results: 20)
+3. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "disease_name therapeutic target", start_date: "[YYYY/MM/DD — last 6 months]", num_results: 20)
    → Recent peer-reviewed publications
 ```
 
@@ -358,7 +358,7 @@ For each disease indication:
    → Validated preprints (now peer-reviewed)
 
 3. Cross-reference with PubMed:
-   mcp__pubmed__pubmed_articles(method: "search_advanced", term: "same_topic", start_date: "recent")
+   mcp__pubmed__pubmed_articles(method: "search_advanced", term: "same_topic", start_date: "[YYYY/MM/DD — recent]")
    → Compare preprint claims with peer-reviewed evidence
 
 4. Quality assessment:

@@ -43,7 +43,7 @@ Distinct from **peer-review** (which evaluates overall paper quality including n
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Replication Evidence)
+### `mcp__pubmed__pubmed_articles` (Replication Evidence)
 
 | Method | Reproducibility use |
 |--------|-------------------|
@@ -51,13 +51,13 @@ Distinct from **peer-review** (which evaluates overall paper quality including n
 | `search_advanced` | Search for methodology papers, reproducibility assessments in field |
 | `get_article_metadata` | Verify cited references, check retraction status |
 
-### `mcp__biorxiv__biorxiv_data` (Preprint Verification)
+### `mcp__biorxiv__biorxiv_info` (Preprint Verification)
 
 | Method | Reproducibility use |
 |--------|-------------------|
 | `search_preprints` | Find preprint versions for comparison with published |
 | `get_preprint_details` | Check for protocol changes between preprint and publication |
-| `get_published_version` | Trace preprint-to-publication changes |
+| `get_preprint_details` | Trace preprint-to-publication changes |
 
 ### `mcp__ctgov__ctgov_data` (Protocol Verification)
 
@@ -439,17 +439,17 @@ Assess generalizability and replication status.
 Search for replication evidence using MCP tools:
 
 1. PubMed search for direct replications:
-   mcp__pubmed__pubmed_data(method: "search_advanced",
+   mcp__pubmed__pubmed_articles(method: "search_advanced",
      term: "[key finding] AND (replication OR replicate OR reproduce OR confirm)",
      start_date: "[publication date of original]")
 
 2. Search for contradictory findings:
-   mcp__pubmed__pubmed_data(method: "search_advanced",
+   mcp__pubmed__pubmed_articles(method: "search_advanced",
      term: "[key finding] AND (failed OR negative OR contradict OR inconsistent)",
      start_date: "[publication date of original]")
 
 3. Check preprints for recent replication attempts:
-   mcp__biorxiv__biorxiv_data(method: "search_preprints",
+   mcp__biorxiv__biorxiv_info(method: "search_preprints",
      query: "[key finding] replication")
 ```
 

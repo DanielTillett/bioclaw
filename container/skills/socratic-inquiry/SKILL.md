@@ -42,7 +42,7 @@ The core principle: the questioner does not possess "the answer" and lead toward
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Evidence to Ground Questions)
+### `mcp__pubmed__pubmed_articles` (Evidence to Ground Questions)
 
 | Method | Inquiry use | Key parameters |
 |--------|------------|----------------|
@@ -50,7 +50,7 @@ The core principle: the questioner does not possess "the answer" and lead toward
 | `search_advanced` | Locate contradictory evidence or alternative viewpoints | `term`, `journal`, `start_date`, `end_date` |
 | `get_article_metadata` | Retrieve specific study details to formulate evidence-based questions | `pmid` |
 
-### `mcp__biorxiv__biorxiv_data` (Emerging Perspectives)
+### `mcp__biorxiv__biorxiv_info` (Emerging Perspectives)
 
 | Method | Inquiry use | Key parameters |
 |--------|------------|----------------|

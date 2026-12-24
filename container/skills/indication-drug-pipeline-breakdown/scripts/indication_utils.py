@@ -99,7 +99,6 @@ def resolve_indication_synonyms(indication: str, mcp_funcs: Dict[str, Any] = Non
         list: Deduplicated list of synonyms including original term
     """
     synonyms = {indication.lower()}  # Always include original
-    indication_words = set(w.lower() for w in indication.split() if len(w) > 2)
 
     if not mcp_funcs:
         return [indication]
@@ -110,16 +109,10 @@ def resolve_indication_synonyms(indication: str, mcp_funcs: Dict[str, Any] = Non
 
     def query_nlm(terms: str) -> list:
         """Query NLM and normalize response to list."""
-        results = search_conditions(method='search_codes', terms=terms, maxList=5)
+        results = search_conditions(method='conditions', terms=terms, maxList=5)
         if isinstance(results, dict):
             return results.get('results', [])
         return results if isinstance(results, list) else []
-
-    def is_relevant(entry: dict, query_word: str) -> bool:
-        """Check if NLM result is relevant to original query."""
-        display = (entry.get('display', '') or '').lower()
-        # Result must contain the query word we searched for
-        return query_word.lower() in display
 
     try:
         # Try 1: Full query as-is
@@ -154,7 +147,9 @@ def resolve_indication_synonyms(indication: str, mcp_funcs: Dict[str, Any] = Non
         indication_lower = indication.lower()
         word_pattern = re.compile(r'\b' + re.escape(indication_lower) + r'\b', re.IGNORECASE)
         relevant_results = [r for r in results if word_pattern.search(r.get('display', '') or '')]
-        # If no exact matches, use first result only (most relevant by NLM ranking)
+        # A partial match such as MSUD is not a synonym for MS.
+        if not relevant_results and len(indication) <= 4:
+            return [indication]
         if not relevant_results:
             relevant_results = results[:1]
 
@@ -455,7 +450,7 @@ def get_company_pipeline(company_name: str, progress_callback=None, approved_dru
                                             for cond in trial_conditions:
                                                 drug_indications[drug][cond] += 1
 
-                    except Exception as e:
+                    except Exception:
                         # Skip failed trials silently
                         continue
 

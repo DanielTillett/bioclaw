@@ -58,12 +58,12 @@ Specialist in pharmaceutical formulation and drug delivery system design. Covers
 | `get_compound` | Full compound record: structure, identifiers, synonyms | `cid` |
 | `get_properties` | Physicochemical properties critical for formulation: MW, LogP, TPSA, H-bond donors/acceptors, rotatable bonds, exact mass | `cid` |
 
-### `mcp__pubmed__pubmed_data` (Formulation Literature)
+### `mcp__pubmed__pubmed_articles` (Formulation Literature)
 
 | Method | Formulation use | Key parameters |
 |--------|----------------|----------------|
-| `search` | Literature on formulation strategies, excipient studies, dissolution methods, stability data, bioavailability enhancement | `keywords`, `num_results` |
-| `fetch_details` | Full article metadata and abstract for formulation studies | `pmid` |
+| `search_keywords` | Literature on formulation strategies, excipient studies, dissolution methods, stability data, bioavailability enhancement | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata and abstract for formulation studies | `pmid` |
 
 ### `mcp__chembl__chembl_data` (Compound Properties)
 
@@ -131,7 +131,7 @@ Low Solubility    ┌─────────────────┐     
    -> Check Clinical Pharmacology section for: food effect data, dissolution specs
    -> Food effect magnitude suggests solubility-limited absorption (BCS II/IV)
 
-5. mcp__pubmed__pubmed_data(method: "search", keywords: "DRUG_NAME BCS classification solubility permeability", num_results: 10)
+5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME BCS classification solubility permeability", num_results: 10)
    -> Published BCS classification data, equilibrium solubility studies
 
 6. mcp__chembl__chembl_data(method: "get_molecule", chembl_id: "CHEMBLxxxxx")
@@ -341,7 +341,7 @@ Purpose: Demonstrate specificity of stability-indicating method, identify degrad
    -> Highly polar (TPSA > 140): hydrolysis risk
    -> Low LogP with many HBDs: moisture sensitivity
 
-4. mcp__pubmed__pubmed_data(method: "search", keywords: "DRUG_NAME stability degradation forced ICH", num_results: 15)
+4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME stability degradation forced ICH", num_results: 15)
    -> Published degradation pathways, impurity profiles, stability-indicating methods
    -> Arrhenius activation energy data for shelf-life prediction
 
@@ -437,7 +437,7 @@ Phase 3: Ternary/multicomponent screening
    -> Functional groups: primary amine (Maillard risk with lactose),
       thiol (oxidation risk), ester (hydrolysis risk with alkaline excipients)
 
-4. mcp__pubmed__pubmed_data(method: "search", keywords: "DRUG_NAME excipient compatibility preformulation", num_results: 10)
+4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME excipient compatibility preformulation", num_results: 10)
    -> Published compatibility data, DSC thermograms, accelerated stability with excipients
 ```
 
@@ -615,7 +615,7 @@ Fine particle fraction (FPF): percentage of emitted dose < 5 um; target > 30-40%
    -> Molecular descriptors for formulation design
    -> Cross-reference LogP, PSA with PubChem values
 
-5. mcp__pubmed__pubmed_data(method: "search", keywords: "DRUG_NAME bioavailability enhancement formulation", num_results: 15)
+5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME bioavailability enhancement formulation", num_results: 15)
    -> Published BA studies, formulation comparisons, food effect investigations
 ```
 

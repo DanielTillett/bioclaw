@@ -39,12 +39,12 @@ Distinct from **peer-review** (which evaluates existing proposals from a reviewe
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Literature for Significance & Innovation)
+### `mcp__pubmed__pubmed_articles` (Literature for Significance & Innovation)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms, author, journal | `query`, `num_results` |
-| `fetch_details` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms, author, journal | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
 
 **Grant-specific uses:**
 - Build significance section with recent high-impact publications
@@ -80,11 +80,11 @@ Distinct from **peer-review** (which evaluates existing proposals from a reviewe
 - Identify druggable targets for translational aims
 - Support significance by showing disease-gene association scores
 
-### `mcp__biorxiv__biorxiv_data` (Recent Advances & Preprints)
+### `mcp__biorxiv__biorxiv_info` (Recent Advances & Preprints)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search bioRxiv/medRxiv preprints by keyword | `query`, `limit` |
+| `search_preprints` | Search bioRxiv/medRxiv preprints by keyword | `query`, `limit` |
 
 **Grant-specific uses:**
 - Identify cutting-edge findings not yet in PubMed
@@ -636,10 +636,10 @@ When a resubmission requires significant revision:
 3. Survey the literature for recent advances and gaps
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "TOPIC review OR meta-analysis", num_results: 20)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TOPIC review OR meta-analysis", num_results: 20)
    -> Identify state of the art and unresolved questions
 
-mcp__biorxiv__biorxiv_data(method: "search", query: "TOPIC novel approach", limit: 10)
+mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "TOPIC novel approach", limit: 10)
    -> Find cutting-edge work not yet peer-reviewed
 ```
 
@@ -663,7 +663,7 @@ mcp__biorxiv__biorxiv_data(method: "search", query: "TOPIC novel approach", limi
 6. Begin budget preparation with grants office
 
 ```
-mcp__pubmed__pubmed_data(method: "search", query: "PI_NAME TOPIC", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "PI_NAME TOPIC", num_results: 10)
    -> Compile PI's relevant publications for biosketch and preliminary data citations
 
 mcp__ctgov__ctgov_data(method: "search_studies", query: "TOPIC", status: "RECRUITING", limit: 20)

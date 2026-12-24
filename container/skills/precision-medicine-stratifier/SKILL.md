@@ -98,17 +98,17 @@ Patient-level genomic-clinical integration with disease-specific routing. Produc
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `icd-10-cm` | ICD-10-CM diagnosis codes | `query` |
-| `icd-11` | ICD-11 diagnosis codes | `query` |
-| `hcpcs-LII` | HCPCS Level II procedure codes | `query` |
-| `npi-organizations` | NPI lookup for organizations | `query` |
-| `npi-individuals` | NPI lookup for individual providers | `query` |
-| `hpo-vocabulary` | Human Phenotype Ontology terms | `query` |
-| `conditions` | Standardized condition names | `query` |
-| `rx-terms` | RxNorm drug terminology | `query` |
-| `loinc-questions` | LOINC laboratory test codes | `query` |
-| `ncbi-genes` | NCBI gene annotations and identifiers | `query` |
-| `major-surgeries-implants` | Surgical procedure classification | `query` |
+| `icd-10-cm` | ICD-10-CM diagnosis codes | `terms` |
+| `icd-11` | ICD-11 diagnosis codes | `terms` |
+| `hcpcs-LII` | HCPCS Level II procedure codes | `terms` |
+| `npi-organizations` | NPI lookup for organizations | `terms` |
+| `npi-individuals` | NPI lookup for individual providers | `terms` |
+| `hpo-vocabulary` | Human Phenotype Ontology terms | `terms` |
+| `conditions` | Standardized condition names | `terms` |
+| `rx-terms` | RxNorm drug terminology | `terms` |
+| `loinc-questions` | LOINC laboratory test codes | `terms` |
+| `ncbi-genes` | NCBI gene annotations and identifiers | `terms` |
+| `major-surgeries-implants` | Surgical procedure classification | `terms` |
 
 ### `mcp__gwas__gwas_data` (GWAS Catalog — Genetic Risk & Trait Associations)
 
@@ -226,10 +226,10 @@ Use COSMIC for somatic mutation stratification when computing the Molecular Feat
 1. mcp__opentargets__opentargets_info(method: "search_diseases", query: "patient_diagnosis")
    → Get EFO disease ID, confirm disease ontology placement
 
-2. mcp__nlm__nlm_ct_codes(method: "icd-10-cm", query: "diagnosis")
+2. mcp__nlm__nlm_ct_codes(method: "icd-10-cm", terms: "diagnosis")
    → Standardize to ICD-10-CM code
 
-3. mcp__nlm__nlm_ct_codes(method: "conditions", query: "diagnosis")
+3. mcp__nlm__nlm_ct_codes(method: "conditions", terms: "diagnosis")
    → Map to standardized condition name
 
 4. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "patient_phenotype", max: 10)
@@ -244,7 +244,7 @@ Use COSMIC for somatic mutation stratification when computing the Molecular Feat
 ### Phase 2: Germline Risk Assessment
 
 ```
-1. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "GENE_SYMBOL")
+1. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    → Gene annotation, chromosomal location, known disease associations
 
 2. mcp__opentargets__opentargets_info(method: "search_targets", query: "GENE_SYMBOL")
@@ -306,7 +306,7 @@ Apply disease-category-specific scoring (see Disease-Specific Routing below):
 ### Phase 5: Comorbidity Screening
 
 ```
-1. mcp__nlm__nlm_ct_codes(method: "icd-10-cm", query: "comorbidity_name")
+1. mcp__nlm__nlm_ct_codes(method: "icd-10-cm", terms: "comorbidity_name")
    → Standardize each comorbidity
 
 2. mcp__fda__fda_info(method: "get_drug_interactions", drug_name: "current_medication")
@@ -358,10 +358,10 @@ Apply disease-category-specific scoring (see Disease-Specific Routing below):
 3. mcp__fda__fda_info(method: "search_devices", query: "companion diagnostic disease_name")
    → FDA-approved companion diagnostics for biomarker testing
 
-4. mcp__nlm__nlm_ct_codes(method: "hcpcs-LII", query: "genetic_test_name")
+4. mcp__nlm__nlm_ct_codes(method: "hcpcs-LII", terms: "genetic_test_name")
    → Billing codes for recommended genomic tests
 
-5. mcp__nlm__nlm_ct_codes(method: "loinc-questions", query: "biomarker_name")
+5. mcp__nlm__nlm_ct_codes(method: "loinc-questions", terms: "biomarker_name")
    → LOINC codes for laboratory tests in the guideline
 ```
 
@@ -476,7 +476,7 @@ Molecular subtypes: Luminal A, Luminal B, HER2+, Triple-negative (TNBC)
 Biomarkers: ER/PR/HER2 status, Ki-67, Oncotype DX score, TMB, PD-L1
 
 1. mcp__opentargets__opentargets_info(method: "search_diseases", query: "breast carcinoma")
-2. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "BRCA1")
+2. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "BRCA1")
 3. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "breast cancer", limit: 30)
 4. mcp__fda__fda_info(method: "search_devices", query: "companion diagnostic breast cancer")
 5. mcp__ctgov__ctgov_info(method: "search_by_condition", condition: "triple negative breast cancer", status: "RECRUITING")
@@ -648,8 +648,8 @@ Stratification: GBA1 variant → faster progression, ambroxol trial eligible
 Key gene: FBN1
 Biomarkers: Aortic root diameter, ectopia lentis, systemic score
 
-1. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "FBN1")
-2. mcp__nlm__nlm_ct_codes(method: "hpo-vocabulary", query: "aortic root dilatation")
+1. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "FBN1")
+2. mcp__nlm__nlm_ct_codes(method: "hpo-vocabulary", terms: "aortic root dilatation")
 3. mcp__opentargets__opentargets_info(method: "get_target_disease_associations", targetId: "ENSG00000166147", diseaseId: "Orphanet_558")
 
 Stratification: FBN1 pathogenic variant + aortic root > 45mm → surgical threshold

@@ -161,8 +161,7 @@ Generates comprehensive drug research reports with compound disambiguation, evid
 |--------|-------------|----------------|
 | `search_preprints` | Search bioRxiv/medRxiv preprints | `query`, `limit` |
 | `get_preprint_details` | Full preprint metadata and abstract | `doi` |
-| `get_recent_preprints` | Latest preprints by subject area | `subject`, `limit` |
-| `search_by_author` | Find preprints by author | `author`, `limit` |
+| `search_preprints` | Latest preprints by subject area | `query`, `category`, `limit` |
 
 ### `mcp__openalex__openalex_data` (Publication Evidence & Competitive Landscape)
 

@@ -45,12 +45,12 @@ Distinct from **first-principles** (which decomposes problems to fundamental tru
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Evidence for System Components)
+### `mcp__pubmed__pubmed_articles` (Evidence for System Components)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms, author, journal | `query`, `num_results` |
-| `fetch_details` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms, author, journal | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata: abstract, authors, journal, DOI, MeSH | `pmid` |
 
 **Systems-specific uses:** Find evidence for feedback loop existence, validate causal relationships between system components, identify published system dynamics models, find evidence for delay magnitudes and stock sizes.
 
@@ -147,7 +147,7 @@ BOUNDARY CRITIQUE:
 **MCP tool usage:**
 ```
 # Find published system boundaries for comparison
-mcp__pubmed__pubmed_data(method: "search", query: "systems dynamics model [SYSTEM TOPIC]", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "systems dynamics model [SYSTEM TOPIC]", num_results: 10)
 
 # Map biological system boundaries using pathway data
 mcp__reactome__reactome_data(method: "search", query: "[PATHWAY]")
@@ -291,8 +291,8 @@ Evidence:
 **MCP tool usage:**
 ```
 # Find evidence of emergent behavior in biological systems
-mcp__pubmed__pubmed_data(method: "search", query: "drug resistance feedback loop [DISEASE]", num_results: 10)
-mcp__pubmed__pubmed_data(method: "search", query: "systems dynamics emergent [PHENOMENON]", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "drug resistance feedback loop [DISEASE]", num_results: 10)
+mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "systems dynamics emergent [PHENOMENON]", num_results: 10)
 ```
 
 ---

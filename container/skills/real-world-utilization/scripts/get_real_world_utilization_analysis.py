@@ -9,17 +9,9 @@ import sys
 import os
 from datetime import datetime
 from collections import defaultdict
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any
 
-# Path setup for imports
-_this_file = os.path.abspath(__file__)
-_scripts_dir = os.path.dirname(_this_file)
-_skill_dir = os.path.dirname(_scripts_dir)
-_skills_dir = os.path.dirname(_skill_dir)
-_claude_dir = os.path.dirname(_skills_dir)
-
-# Add scripts directory for local imports
-sys.path.insert(0, _scripts_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # BioClaw adaptation
 from mcp_client import McpClient
@@ -27,9 +19,6 @@ from mcp_client import McpClient
 # Local imports
 from progress_tracker import create_progress_tracker
 from constants import (
-    US_STATES,
-    TOP_STATES_BY_POPULATION,
-    MEDICAID_FORMULARY_STATES,
     normalize_drug_name,
     get_brand_names,
     normalize_specialty,
@@ -96,6 +85,9 @@ def get_real_world_utilization_analysis(
             }),
             'medicaid': ('medicaid_info', {
                 'medicaid_info': {},
+            }),
+            'pubmed': ('pubmed_articles', {
+                'pubmed_search': {'method': 'search_keywords'},
             }),
             'nlm': ('nlm_ct_codes', {
                 'nlm_search_codes': {},
@@ -352,7 +344,7 @@ def get_real_world_utilization_analysis(
             # Since drug-level dataset doesn't have demographics, we fetch from
             # the top prescribing specialties to get a representative sample
             if total_prescribers > 0 and specialty_aggregates:
-                print(f"\n  Fetching patient demographics...")
+                print("\n  Fetching patient demographics...")
                 try:
                     # Get top specialties for this drug (sorted by claims)
                     top_specialties_for_demo = [spec for spec, data in sorted(
@@ -400,7 +392,7 @@ def get_real_world_utilization_analysis(
 
             # Show top specialties
             if prescriber_data:
-                print(f"\n  Top Prescribing Specialties:")
+                print("\n  Top Prescribing Specialties:")
                 for i, item in enumerate(prescriber_data[:5], 1):
                     print(f"    {i}. {item['specialty']}: {item['pct_of_claims']:.1f}% ({format_number(item['total_claims'])} claims)")
 
@@ -451,7 +443,7 @@ def get_real_world_utilization_analysis(
 
     # Print demographics summary if available
     if patient_demographics['has_data']:
-        print(f"\n  Patient Demographics:")
+        print("\n  Patient Demographics:")
         if total_gender > 0:
             print(f"    Gender: {patient_demographics['gender_distribution']['female_pct']:.1f}% Female, {patient_demographics['gender_distribution']['male_pct']:.1f}% Male")
         if total_age > 0:
@@ -460,7 +452,7 @@ def get_real_world_utilization_analysis(
             print(f"    Dual-Eligible (Medicare+Medicaid): {patient_demographics['coverage_status']['dual_eligible_pct']:.1f}%")
     else:
         # Demographics not available in current API response
-        print(f"\n  Patient Demographics: Not available (API limitation)")
+        print("\n  Patient Demographics: Not available (API limitation)")
 
     # Calculate prescriber concentration metrics (Phase 2 improvement)
     prescriber_concentration = {
@@ -527,7 +519,7 @@ def get_real_world_utilization_analysis(
         prescriber_concentration['has_data'] = True
         prescriber_concentration['total_prescribers_analyzed'] = len(sorted_prescribers)
 
-        print(f"\n  Prescriber Concentration:")
+        print("\n  Prescriber Concentration:")
         print(f"    CR10 (Top 10): {prescriber_concentration['cr10']:.1f}% of claims ({prescriber_concentration['cr10_interpretation']})")
         print(f"    Top 20 prescribers: {prescriber_concentration['top_20_concentration']:.1f}% of claims")
         print(f"    HHI: {prescriber_concentration['hhi']:.0f} ({prescriber_concentration['hhi_interpretation']})")
@@ -638,7 +630,7 @@ def get_real_world_utilization_analysis(
             total_medicare_claims = spending_by_year[latest_year]['claims']
             total_medicare_beneficiaries = spending_by_year[latest_year]['beneficiaries']
 
-            print(f"\n  Spending Trends (Medicare Part D):")
+            print("\n  Spending Trends (Medicare Part D):")
             for year in years_sorted:
                 data = spending_by_year[year]
                 yoy = f" (+{data['yoy_spending_growth']:.0f}% YoY)" if data['yoy_spending_growth'] else ""
@@ -763,7 +755,7 @@ def get_real_world_utilization_analysis(
             part_b_latest_year = years_sorted_b[-1]
             total_part_b_spending = part_b_spending_by_year[part_b_latest_year]['spending']
 
-            print(f"\n  Spending Trends (Medicare Part B - Physician-Administered):")
+            print("\n  Spending Trends (Medicare Part B - Physician-Administered):")
             for year in years_sorted_b:
                 data = part_b_spending_by_year[year]
                 yoy = f" (+{data['yoy_spending_growth']:.0f}% YoY)" if data['yoy_spending_growth'] else ""
@@ -906,7 +898,7 @@ def get_real_world_utilization_analysis(
 
         # Fallback message if no population data
         if not population_data_available:
-            print(f"\n  Note: Population data unavailable, per-capita calculation will use spending ratios")
+            print("\n  Note: Population data unavailable, per-capita calculation will use spending ratios")
 
         # Calculate national totals for per-capita
         total_national_population = sum(state_populations.values()) if state_populations else 0
@@ -951,7 +943,7 @@ def get_real_world_utilization_analysis(
         geographic_data.sort(key=lambda x: x['total_spending'], reverse=True)
 
         if geographic_data:
-            print(f"\n  Top States by Spending:")
+            print("\n  Top States by Spending:")
             for item in geographic_data[:5]:
                 print(f"    {item['state']}: {format_currency(item['total_spending'])} ({item['pct_of_total']:.1f}%)")
         else:
@@ -1148,7 +1140,7 @@ def get_real_world_utilization_analysis(
 
             for search_name in search_names:
                 try:
-                    hcpcs_result = nlm_search_codes(method='search_codes', 
+                    hcpcs_result = nlm_search_codes(method='hcpcs-LII',
                         terms=search_name,
                         maxList=20,
                         extraFields="short_desc,long_desc"
@@ -1162,7 +1154,7 @@ def get_real_world_utilization_analysis(
                                 seen_codes.add(code)
                                 hcpcs_codes.append({
                                     'code': code,
-                                    'description': item.get('display', item.get('short_desc', '')),
+                                    'description': item.get('display') or item.get('shortDescription', ''),
                                 })
 
                 except Exception as e:
@@ -1305,7 +1297,7 @@ def get_real_world_utilization_analysis(
                         print(f"  Severity breakdown: {severity_counts}")
 
                     if interactions_data:
-                        print(f"\n  Top Drug Interactions:")
+                        print("\n  Top Drug Interactions:")
                         for item in interactions_data[:3]:
                             print(f"    - [{item['severity']}] {item['drug']}: {item['description'][:50]}...")
             else:
@@ -1427,7 +1419,6 @@ def get_real_world_utilization_analysis(
 
             if fda_adverse_events:
                 print(f"  Found {len(fda_adverse_events)} adverse event types (FAERS)")
-                total_ae = sum(ae.get('count', 0) for ae in fda_adverse_events)
                 print(f"    Top: {fda_adverse_events[0]['reaction']} ({fda_adverse_events[0]['count']:,} reports)")
             else:
                 print("  No adverse events found")

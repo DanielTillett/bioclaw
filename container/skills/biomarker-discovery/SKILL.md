@@ -36,12 +36,12 @@ Identifies, characterizes, and validates biomarkers across the full translationa
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Biomarker Literature)
+### `mcp__pubmed__pubmed_articles` (Biomarker Literature)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed for biomarker publications by keyword, MeSH terms, or structured queries | `query`, `num_results`, `sort_order` |
-| `fetch_details` | Retrieve full article metadata including abstract, authors, journal, MeSH headings, and publication type | `pmid` |
+| `search_keywords` | Search PubMed for biomarker publications by keyword, MeSH terms, or structured queries | `keywords`, `num_results` |
+| `get_article_metadata` | Retrieve full article metadata including abstract, authors, journal, MeSH headings, and publication type | `pmid` |
 
 ### `mcp__clinicaltrials__ct_data` (Biomarker Validation Studies)
 
@@ -175,7 +175,7 @@ A structured five-stage pipeline from omics screening through clinical utility d
 ### Stage 1: Omics Screening and Candidate Identification
 
 ```
-1. mcp__pubmed__pubmed_data(method: "search", query: "DISEASE biomarker discovery omics profiling", num_results: 20)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DISEASE biomarker discovery omics profiling", num_results: 20)
    -> Landscape of published biomarker discovery efforts for the disease
 
 2. mcp__opentargets__ot_data(method: "search_target", query: "CANDIDATE_GENE")
@@ -248,7 +248,7 @@ Key parameters to assess:
 - Specificity: interference from hemolysis, lipemia, bilirubin, common medications
 - Stability: specimen stability (freeze-thaw cycles, room temperature, long-term storage)
 
-1. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER_NAME assay validation analytical performance LOD precision", num_results: 15)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER_NAME assay validation analytical performance LOD precision", num_results: 15)
    -> Published analytical validation data for existing assays
 
 2. mcp__fda__fda_data(method: "search_drugs", query: "BIOMARKER_NAME diagnostic")
@@ -271,7 +271,7 @@ Clinical validation establishes the biomarker's ability to detect or predict the
 1. mcp__clinicaltrials__ct_data(method: "search_studies", query: "BIOMARKER_NAME validation diagnostic", limit: 20)
    -> Existing or ongoing clinical validation studies
 
-2. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER_NAME sensitivity specificity ROC clinical validation", num_results: 20)
+2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER_NAME sensitivity specificity ROC clinical validation", num_results: 20)
    -> Published clinical performance data
 
 Performance metrics to extract or calculate:
@@ -300,7 +300,7 @@ Clinical utility proves that using the biomarker improves patient outcomes.
 1. mcp__clinicaltrials__ct_data(method: "search_studies", query: "BIOMARKER_NAME guided therapy randomized", limit: 15)
    -> Prospective-retrospective or randomized biomarker-strategy trials
 
-2. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER_NAME clinical utility outcome improvement decision impact", num_results: 15)
+2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER_NAME clinical utility outcome improvement decision impact", num_results: 15)
    -> Published clinical utility evidence
 
 Study designs for utility demonstration:
@@ -352,7 +352,7 @@ Examples:
 3. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "DISEASE_PHENOTYPE")
    -> Phenotype spectrum associated with the risk marker
 
-4. mcp__pubmed__pubmed_data(method: "search", query: "GENE risk biomarker penetrance population screening", num_results: 15)
+4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE risk biomarker penetrance population screening", num_results: 15)
    -> Population-level risk quantification literature
 
 Validation requirements:
@@ -379,7 +379,7 @@ Examples:
 1. mcp__fda__fda_data(method: "search_drugs", query: "BIOMARKER companion diagnostic")
    -> FDA-approved companion diagnostics using this biomarker
 
-2. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER diagnostic accuracy sensitivity specificity meta-analysis", num_results: 20)
+2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER diagnostic accuracy sensitivity specificity meta-analysis", num_results: 20)
    -> Published diagnostic performance studies and meta-analyses
 
 3. mcp__uniprot__uniprot_data(method: "get_protein", accession: "BIOMARKER_UNIPROT")
@@ -410,7 +410,7 @@ Examples:
 - BCR-ABL1 transcript level -> CML molecular response (MR4 = BCR-ABL1 <=0.01% IS)
 - CA-125 -> ovarian cancer treatment response and recurrence
 
-1. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER serial monitoring disease progression treatment response kinetics", num_results: 15)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER serial monitoring disease progression treatment response kinetics", num_results: 15)
    -> Evidence for serial measurement utility and optimal monitoring intervals
 
 2. mcp__clinicaltrials__ct_data(method: "search_studies", query: "BIOMARKER monitoring serial measurement guided therapy", limit: 15)
@@ -444,7 +444,7 @@ Examples:
 - Gleason score -> prostate cancer prognosis
 - FLIPI -> follicular lymphoma prognosis
 
-1. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER prognostic survival outcome hazard ratio independent predictor", num_results: 20)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER prognostic survival outcome hazard ratio independent predictor", num_results: 20)
    -> Prognostic association studies with multivariate analysis
 
 2. mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
@@ -492,7 +492,7 @@ Examples:
 2. mcp__clinicaltrials__ct_data(method: "search_studies", query: "BIOMARKER predictive enrichment randomized controlled", limit: 20)
    -> Trials demonstrating treatment-by-biomarker interaction
 
-3. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER predictive treatment interaction subgroup analysis biomarker-positive negative", num_results: 20)
+3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER predictive treatment interaction subgroup analysis biomarker-positive negative", num_results: 20)
    -> Published subgroup analyses showing differential treatment effect
 
 4. mcp__fda__fda_data(method: "search_drugs", query: "companion diagnostic BIOMARKER", limit: 10)
@@ -523,7 +523,7 @@ Examples:
 - Serum cholesterol reduction -> statin pharmacodynamic response
 - INR -> warfarin anticoagulant effect
 
-1. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER pharmacodynamic response drug exposure target engagement dose-response", num_results: 15)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER pharmacodynamic response drug exposure target engagement dose-response", num_results: 15)
    -> PD biomarker literature and dose-response relationships
 
 2. mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "PATHWAY_ID")
@@ -564,7 +564,7 @@ Examples:
 1. mcp__fda__fda_data(method: "get_drug_label", drug_name: "DRUG")
    -> Label warnings, boxed warnings, monitoring requirements, dose modification rules
 
-2. mcp__pubmed__pubmed_data(method: "search", query: "DRUG safety biomarker toxicity monitoring early detection predictive", num_results: 15)
+2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG safety biomarker toxicity monitoring early detection predictive", num_results: 15)
    -> Published safety biomarker evidence for specific drug classes
 
 3. mcp__clinicaltrials__ct_data(method: "search_studies", query: "DRUG toxicity biomarker safety monitoring", limit: 10)
@@ -673,7 +673,7 @@ Regulatory and technical pathway for developing a companion diagnostic (CDx) tie
 1. mcp__fda__fda_data(method: "search_drugs", query: "companion diagnostic", limit: 30)
    -> Landscape of FDA-approved CDx devices
 
-2. mcp__pubmed__pubmed_data(method: "search", query: "companion diagnostic development FDA PMA regulatory pathway co-development", num_results: 15)
+2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "companion diagnostic development FDA PMA regulatory pathway co-development", num_results: 15)
    -> CDx development literature and regulatory guidance documents
 
 FDA CDx regulatory framework:
@@ -786,7 +786,7 @@ Approaches:
 - Genomics: GWAS (p <5e-8 genome-wide significance), WES/WGS (recurrent mutations)
 - Epigenomics: methylation arrays (450K/EPIC), ATAC-seq, ChIP-seq
 
-1. mcp__pubmed__pubmed_data(method: "search", query: "DISEASE biomarker discovery proteomics transcriptomics screening", num_results: 20)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DISEASE biomarker discovery proteomics transcriptomics screening", num_results: 20)
    -> Published discovery studies for the disease area
 
 2. mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
@@ -812,7 +812,7 @@ Approaches:
 - Sanger sequencing or targeted NGS for genomic candidates (replace WES/WGS)
 - Pyrosequencing or targeted bisulfite for methylation candidates
 
-1. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER verification independent cohort targeted assay ELISA qPCR", num_results: 15)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER verification independent cohort targeted assay ELISA qPCR", num_results: 15)
    -> Verification study results from independent groups
 
 2. mcp__uniprot__uniprot_data(method: "get_protein", accession: "CANDIDATE_UNIPROT")
@@ -881,7 +881,7 @@ Non-invasive biomarkers detected in blood and other biofluids, enabling serial m
 ### Circulating Tumor DNA (ctDNA)
 
 ```
-1. mcp__pubmed__pubmed_data(method: "search", query: "ctDNA circulating tumor DNA CANCER_TYPE detection sensitivity clinical validation", num_results: 20)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "ctDNA circulating tumor DNA CANCER_TYPE detection sensitivity clinical validation", num_results: 20)
    -> ctDNA literature for the specific cancer type
 
 2. mcp__clinicaltrials__ct_data(method: "search_studies", query: "ctDNA liquid biopsy CANCER_TYPE minimal residual disease", limit: 15)
@@ -917,7 +917,7 @@ Technical considerations:
 ### Circulating Tumor Cells (CTCs)
 
 ```
-1. mcp__pubmed__pubmed_data(method: "search", query: "circulating tumor cells CTC enumeration prognosis predictive", num_results: 15)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "circulating tumor cells CTC enumeration prognosis predictive", num_results: 15)
    -> CTC prognostic and predictive evidence across cancer types
 
 2. mcp__clinicaltrials__ct_data(method: "search_studies", query: "circulating tumor cells CTC guided therapy", limit: 10)
@@ -941,7 +941,7 @@ Challenges and limitations:
 ### Exosomes and Extracellular Vesicles
 
 ```
-1. mcp__pubmed__pubmed_data(method: "search", query: "exosome extracellular vesicle biomarker cancer diagnostic liquid biopsy", num_results: 15)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "exosome extracellular vesicle biomarker cancer diagnostic liquid biopsy", num_results: 15)
    -> Exosome biomarker literature and clinical applications
 
 Applications:
@@ -965,7 +965,7 @@ Challenges:
 ### Cell-Free RNA (cfRNA)
 
 ```
-1. mcp__pubmed__pubmed_data(method: "search", query: "cell-free RNA cfRNA liquid biopsy cancer detection tissue deconvolution", num_results: 15)
+1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "cell-free RNA cfRNA liquid biopsy cancer detection tissue deconvolution", num_results: 15)
    -> Emerging cfRNA biomarker research
 
 Applications:
@@ -1005,7 +1005,7 @@ Use Open Targets and PubMed to establish biological rationale:
 1. mcp__opentargets__ot_data(method: "search_target", query: "TARGET_GENE")
    -> Resolve target identity and get Ensembl ID
 
-2. mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER_GENE TARGET_GENE synthetic lethal dependency cancer", num_results: 15)
+2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER_GENE TARGET_GENE synthetic lethal dependency cancer", num_results: 15)
    -> Prior evidence for biomarker-target relationship
 
 3. mcp__kegg__kegg_data(method: "find_pathway", query: "RELEVANT_PATHWAY")
@@ -1526,18 +1526,18 @@ Assign an evidence tier to every biomarker claim based on the strength and prove
 For each biomarker assessed, follow this systematic grading procedure:
 
 1. Search for prospective clinical validation:
-   mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER prospective validation clinical trial randomized", num_results: 10)
+   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER prospective validation clinical trial randomized", num_results: 10)
    mcp__fda__fda_data(method: "get_drug_label", drug_name: "ASSOCIATED_DRUG")
    -> If biomarker appears in FDA label as required CDx: automatically T1
    -> If validated prospectively with pre-specified analysis in adequate sample: T1
 
 2. Search for retrospective validation:
-   mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER retrospective validation independent cohort multi-center", num_results: 10)
+   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER retrospective validation independent cohort multi-center", num_results: 10)
    -> If validated in >=2 independent cohorts with consistent performance: T2
    -> If meta-analysis available with >=3 studies: T2
 
 3. Search for analytical validation or discovery studies:
-   mcp__pubmed__pubmed_data(method: "search", query: "BIOMARKER analytical validation assay performance discovery omics", num_results: 10)
+   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER analytical validation assay performance discovery omics", num_results: 10)
    -> If only discovery data or analytical validation without clinical correlation: T3
 
 4. Check computational and database evidence only:

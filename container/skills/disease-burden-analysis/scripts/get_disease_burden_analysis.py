@@ -13,12 +13,10 @@ Usage:
 import sys
 import os
 import re
-import traceback
 from typing import Dict, Any, Optional, List
 
 # Add script directory to path for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from progress_tracker import create_progress_tracker
 from visualization_utils import generate_report
@@ -357,7 +355,6 @@ def _fetch_epidemiology(
                                 for rec in values_list[:5]:
                                     num_val = rec.get('numeric_value', rec.get('NumericValue'))
                                     year = rec.get('time_dim', rec.get('TimeDim'))
-                                    country = rec.get('spatial_dim', rec.get('SpatialDim', ''))
                                     if num_val is not None:
                                         if not section[who_field].get('value'):
                                             section[who_field] = {
@@ -509,7 +506,7 @@ def _fetch_demographics(
             # Use focused query to avoid tangential papers
             pm_resp = _safe_call(
                 pubmed_search,
-                query=f'"{disease}" risk factors prevalence epidemiology review',
+                keywords=f'"{disease}" risk factors prevalence epidemiology review',
                 num_results=5,
             )
             if pm_resp:
@@ -886,7 +883,7 @@ def _fetch_treatment_landscape(
             tracker.update_step(0.5, "Searching PubMed for treatment guidelines...")
             pm_resp = _safe_call(
                 pubmed_search,
-                query=f"{disease} treatment guidelines standard of care review",
+                keywords=f"{disease} treatment guidelines standard of care review",
                 num_results=5,
             )
 
@@ -1158,7 +1155,7 @@ def _fetch_unmet_need(
             tracker.update_step(0.6, "Searching PubMed for unmet need literature...")
             pm_resp = _safe_call(
                 pubmed_search,
-                query=f"{disease} unmet need treatment gap 2024 2025",
+                keywords=f"{disease} unmet need treatment gap 2024 2025",
                 num_results=3,
             )
 
@@ -1362,7 +1359,7 @@ def _fetch_economic_burden(
             tracker.update_step(0.6, "Searching PubMed for economic burden...")
             pm_resp = _safe_call(
                 pubmed_search,
-                query=f'"{disease}" economic burden cost United States',
+                keywords=f'"{disease}" economic burden cost United States',
                 num_results=5,
             )
 
@@ -1853,13 +1850,16 @@ def _build_bioclaw_mcp_funcs():
         ('opentargets', 'opentargets_info', {'opentargets_search': {'method': 'search_diseases'}}),
     ]:
         try:
-            c = McpClient(srv); c.connect(); clients[srv] = c
+            c = McpClient(srv)
+            c.connect()
+            clients[srv] = c
             for k, d in funcs.items():
                 def make_fn(cl, t, df):
                     def fn(**kw): return cl.call(t, **{**df, **kw})
                     return fn
                 mcp_funcs[k] = make_fn(c, tool, d)
-        except Exception: pass
+        except Exception as exc:
+            print(f"  Warning: {srv}: {exc}")
     print(f"BioClaw MCP: {len(mcp_funcs)} functions")
     return mcp_funcs, clients
 
@@ -1868,7 +1868,7 @@ def _build_cli_mcp_funcs_UNUSED():
     """REPLACED by _build_bioclaw_mcp_funcs."""
     import importlib.util
 
-    _abs_script_dir = os.path.abspath(_script_dir)
+    _abs_script_dir = os.path.dirname(os.path.abspath(__file__))
     _claude_dir = os.path.dirname(os.path.dirname(os.path.dirname(_abs_script_dir)))
     mcp_path = os.path.join(_claude_dir, "mcp")
 
@@ -1995,7 +1995,8 @@ if __name__ == "__main__":
         progress_callback=progress_cb,
     )
 
-    for c in _clients.values(): c.close()
+    for c in _clients.values():
+        c.close()
 
     print("\n" + result.get('visualization', 'No visualization generated'))
 

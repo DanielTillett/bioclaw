@@ -56,17 +56,8 @@ Systematically discovers genes linked to diseases and traits by querying GWAS da
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_mesh` | Search MeSH terms for disease/gene concepts | `query`, `limit` |
-| `get_mesh_details` | Full MeSH descriptor with tree numbers | `mesh_id` |
-| `search_snomed` | Search SNOMED CT codes | `query`, `limit` |
-| `get_snomed_details` | SNOMED concept details and hierarchy | `concept_id` |
-| `search_icd10` | Search ICD-10 codes | `query`, `limit` |
-| `search_rxnorm` | Search drug codes in RxNorm | `query`, `limit` |
-| `get_rxnorm_details` | RxNorm concept details and relationships | `rxcui` |
-| `search_gene` | Search gene information by symbol/name | `query`, `limit` |
-| `get_gene_details` | Full gene record (aliases, location, function) | `gene_id` |
-| `map_codes` | Cross-map between coding systems (MeSH, SNOMED, ICD-10) | `source_code`, `source_system`, `target_system` |
-| `search_omim` | Search OMIM for Mendelian disease-gene links | `query`, `limit` |
+| `icd-10-cm` | Search ICD-10 codes | `terms`, `maxList` |
+| `ncbi-genes` | Search gene information by symbol/name | `terms`, `maxList` |
 
 ### `mcp__drugbank__drugbank_info` (Pharmacological Context)
 
@@ -228,13 +219,13 @@ Identify the trait or disease of interest and resolve it to standardized identif
 1. mcp__opentargets__opentargets_info(method: "search_diseases", query: "TRAIT_OR_DISEASE_NAME")
    -> Get EFO disease ID, synonyms, ontology placement
 
-2. mcp__nlm__nlm_ct_codes(method: "search_mesh", query: "TRAIT_OR_DISEASE_NAME")
+2. External lookup required (search mesh, query: "TRAIT_OR_DISEASE_NAME"). This operation is unavailable in NLM Clinical Tables.
    -> MeSH descriptor for literature searches and cross-referencing
 
-3. mcp__nlm__nlm_ct_codes(method: "search_icd10", query: "TRAIT_OR_DISEASE_NAME")
+3. mcp__nlm__nlm_ct_codes(method: "icd-10-cm", terms: "TRAIT_OR_DISEASE_NAME")
    -> ICD-10 code for clinical coding context
 
-4. mcp__nlm__nlm_ct_codes(method: "search_snomed", query: "TRAIT_OR_DISEASE_NAME")
+4. External lookup required (search snomed, query: "TRAIT_OR_DISEASE_NAME"). This operation is unavailable in NLM Clinical Tables.
    -> SNOMED CT code for precise clinical concept mapping
 
 5. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "TRAIT_NAME GWAS genome-wide association study", journal: "", start_date: "", end_date: "", num_results: 20)
@@ -288,13 +279,13 @@ Map each genome-wide significant locus to candidate causal genes using multiple 
 2. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    -> Full gene profile: function, subcellular location, pathways, genetic constraint
 
-3. mcp__nlm__nlm_ct_codes(method: "search_gene", query: "GENE_SYMBOL")
+3. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", terms: "GENE_SYMBOL")
    -> Gene aliases, chromosomal location, functional annotation
 
-4. mcp__nlm__nlm_ct_codes(method: "get_gene_details", gene_id: "GENE_ID")
+4. External lookup required (get gene details, gene_id: "GENE_ID"). This operation is unavailable in NLM Clinical Tables.
    -> Detailed gene record: expression, orthologs, known phenotypes
 
-5. mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+5. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Mendelian disease associations (strongest form of gene-disease evidence)
 
 6. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
@@ -336,7 +327,7 @@ Rank candidate genes by strength of evidence linking them to the trait.
 2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL TRAIT_NAME functional validation", num_results: 15)
    -> Published functional studies supporting causal role
 
-3. mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+3. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Mendelian disease concordance (e.g., rare mutations in same gene cause related phenotype)
 
 4. mcp__drugbank__drugbank_info(method: "search_by_target", target: "GENE_SYMBOL", limit: 10)
@@ -369,7 +360,7 @@ Apply Locus-to-Gene (L2G) predictions to assign confidence scores to gene-locus 
 3. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "GENE_SYMBOL locus-to-gene fine-mapping colocalization", journal: "", start_date: "", end_date: "", num_results: 10)
    -> Published fine-mapping and colocalization studies refining gene assignment
 
-4. mcp__nlm__nlm_ct_codes(method: "get_gene_details", gene_id: "GENE_ID")
+4. External lookup required (get gene details, gene_id: "GENE_ID"). This operation is unavailable in NLM Clinical Tables.
    -> Gene function and expression context to evaluate biological plausibility
 ```
 
@@ -440,7 +431,7 @@ Identify genes associated with multiple traits to detect pleiotropic effects.
 3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL pleiotropic pleiotropy GWAS multiple traits", num_results: 15)
    -> Published pleiotropy analyses
 
-4. mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+4. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Mendelian pleiotropic effects (single gene, multiple phenotypes)
 
 5. mcp__drugbank__drugbank_info(method: "search_by_target", target: "GENE_SYMBOL", limit: 20)
@@ -550,7 +541,7 @@ Context for interpretation:
    -> Extract L2G score from genetic evidence
 
 2. Cross-validate with independent evidence:
-   mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+   External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Does a Mendelian disease in the same gene cause a related phenotype?
 
 3. Check for coding variants in the gene:
@@ -607,10 +598,10 @@ For traits where GWAS loci overlap with known Mendelian disease genes:
    -> Genetically associated targets
 
 2. For each candidate gene:
-   mcp__nlm__nlm_ct_codes(method: "search_omim", query: "GENE_SYMBOL")
+   External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Check for Mendelian disease in the same phenotypic spectrum
 
-3. mcp__nlm__nlm_ct_codes(method: "get_gene_details", gene_id: "GENE_ID")
+3. External lookup required (get gene details, gene_id: "GENE_ID"). This operation is unavailable in NLM Clinical Tables.
    -> Gene function, known disease associations
 
 4. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")

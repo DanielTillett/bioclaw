@@ -43,7 +43,7 @@ Distinct from **adversarial-collaboration** (which structures debate between two
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Evidence for Expert Assessments)
+### `mcp__pubmed__pubmed_articles` (Evidence for Expert Assessments)
 
 | Method | Delphi use |
 |--------|-----------|
@@ -51,7 +51,7 @@ Distinct from **adversarial-collaboration** (which structures debate between two
 | `search_advanced` | Find systematic reviews, meta-analyses for probability anchoring |
 | `get_article_metadata` | Retrieve specific studies cited in expert reasoning |
 
-### `mcp__biorxiv__biorxiv_data` (Emerging Evidence)
+### `mcp__biorxiv__biorxiv_info` (Emerging Evidence)
 
 | Method | Delphi use |
 |--------|-----------|

@@ -15,7 +15,7 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | Category | Servers |
 |----------|---------|
 | **Drug & Regulatory** | [FDA](https://github.com/DanielTillett/fda-mcp), [EMA](https://github.com/DanielTillett/ema-mcp), [DrugBank](https://github.com/DanielTillett/drugbank-mcp-server), [ChEMBL](https://github.com/DanielTillett/chembl-mcp), [PubChem](https://github.com/DanielTillett/pubchem-mcp), [OpenTargets](https://github.com/DanielTillett/opentargets-mcp), [ClinicalTrials.gov](https://github.com/DanielTillett/ct-gov-mcp) |
-| **Literature** | [PubMed](https://github.com/openpharma-org/pubmed-mcp), [bioRxiv](https://github.com/openpharma-org/biorxiv-mcp), [OpenAlex](https://github.com/openpharma-org/openalex-mcp-server), [NLM](https://github.com/openpharma-org/nlm-codes-mcp) |
+| **Literature** | [PubMed](https://github.com/DanielTillett/pubmed-mcp), [bioRxiv](https://github.com/DanielTillett/biorxiv-mcp), [OpenAlex](https://github.com/DanielTillett/openalex-mcp-server), [NLM](https://github.com/DanielTillett/nlm-codes-mcp) |
 | **Genomics & Variants** | [ClinVar](https://github.com/openpharma-org/clinvar-mcp-server), [COSMIC](https://github.com/openpharma-org/cosmic-mcp-server), [GWAS Catalog](https://github.com/openpharma-org/gwas-mcp-server), [gnomAD](https://github.com/openpharma-org/gnomad-mcp-server), [Ensembl](https://github.com/openpharma-org/ensembl-mcp-server), [GTEx](https://github.com/openpharma-org/gtex-mcp-server), [GEO](https://github.com/openpharma-org/geo-mcp-server), [JASPAR](https://github.com/openpharma-org/jaspar-mcp-server) |
 | **Proteomics & Structure** | [UniProt](https://github.com/openpharma-org/uniprot-mcp-server), [AlphaFold](https://github.com/openpharma-org/alphafold-mcp-server), [PDB](https://github.com/openpharma-org/pdb-mcp-server), [STRING-db](https://github.com/openpharma-org/stringdb-mcp-server), [BindingDB](https://github.com/openpharma-org/bindingdb-mcp-server) |
 | **NCBI** | [NCBI](https://github.com/openpharma-org/ncbi-mcp-server) (Gene, Protein, Nucleotide, OMIM) |
@@ -27,6 +27,8 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | **Metabolomics** | [HMDB](https://github.com/openpharma-org/hmdb-mcp-server) |
 | **Pharmacogenomics** | [ClinPGx](https://github.com/openpharma-org/clinpgx-mcp-server) |
 | **Healthcare** | [Medicare](https://github.com/openpharma-org/medicare-mcp), [Medicaid](https://github.com/openpharma-org/medicaid-mcp-server), [CDC](https://github.com/openpharma-org/cdc-mcp), [EU Filings](https://github.com/openpharma-org/eu-filings-mcp-server) |
+
+For local Literature checks, clone the four linked servers alongside BioClaw and run `npm ci && npm test` in each with Node.js 26. Run `npm run test:literature` in BioClaw to check the built servers and skills offline. For other layouts export the matching server paths from `.env.example`.
 
 ## Agent Skills (157 domain + 32 tooling) + Recipes (110) + Scripts (47K lines)
 

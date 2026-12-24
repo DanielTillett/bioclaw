@@ -20,10 +20,10 @@ const MCP_SERVERS: Record<string, string> = {
   medicare: process.env.MEDICARE_MCP_SERVER_PATH || path.join(HOME, "code", "medicare-mcp-server"),
   medicaid: process.env.MEDICAID_MCP_SERVER_PATH || path.join(HOME, "code", "medicaid-mcp-server"),
   ctgov: process.env.CTGOV_MCP_SERVER_PATH || path.join(HOME, "code", "ctgov-mcp-server"),
-  pubmed: process.env.PUBMED_MCP_SERVER_PATH || path.join(HOME, "code", "pubmed-mcp-server"),
+  pubmed: process.env.PUBMED_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../../pubmed-mcp"),
   opentargets: process.env.OPENTARGETS_MCP_SERVER_PATH || path.join(HOME, "code", "opentargets-mcp-server"),
   drugbank: process.env.DRUGBANK_MCP_SERVER_PATH || path.join(HOME, "code", "drugbank-mcp-server"),
-  openalex: process.env.OPENALEX_MCP_SERVER_PATH || path.join(HOME, "code", "openalex-mcp-server"),
+  openalex: process.env.OPENALEX_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../../openalex-mcp-server"),
 };
 
 interface McpClient { proc: ChildProcess; rl: readline.Interface; msgId: number; name: string; }
@@ -210,8 +210,9 @@ async function testMarketAccess(c: Record<string, McpClient>): Promise<void> {
   });
 
   await test("pharma-access", "PubMed HEOR evidence: cost-effectiveness pembrolizumab", async () => {
-    const r = (await callTool(c.pubmed, "pubmed_articles", { method: "search_keywords", keywords: "pembrolizumab cost-effectiveness QALY", max_results: 5 })) as unknown;
-    if (!r) throw new Error("No PubMed results");
+    const r = (await callTool(c.pubmed, "pubmed_articles", { method: "search_keywords", keywords: "pembrolizumab cost-effectiveness QALY", num_results: 5 })) as unknown;
+    if (!Array.isArray(r) || !r.length || r.length > 5 || !r.every(a => a?.pmid && a.title))
+      throw new Error("Expected 1–5 PubMed articles with PMIDs and titles");
     return `Pembrolizumab CE literature — HEOR evidence for HTA value dossier`;
   });
 
@@ -238,8 +239,10 @@ async function testLaunchStrategy(c: Record<string, McpClient>): Promise<void> {
   });
 
   await test("pharma-launch", "OpenAlex: top authors in GLP-1 obesity space", async () => {
-    const r = (await callTool(c.openalex, "openalex_data", { method: "search_works", query: "GLP-1 receptor agonist obesity", max_results: 5 })) as unknown;
-    if (!r) throw new Error("No OpenAlex data");
+    const r = (await callTool(c.openalex, "openalex_data", { method: "search_works", query: "GLP-1 receptor agonist obesity", max_results: 5 })) as { results?: { id?: string; authorships?: unknown[] }[] };
+    if (!Array.isArray(r?.results) || !r.results.length || r.results.length > 5 ||
+        !r.results.some(work => work.id && work.authorships?.length))
+      throw new Error("Expected 1–5 OpenAlex works including authorship data");
     return `GLP-1 obesity publications — KOL identification by publication volume`;
   });
 

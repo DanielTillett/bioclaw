@@ -106,24 +106,24 @@ mcp__clinicaltrials__ct_data({
 })
 ```
 
-### `mcp__pubmed__pubmed_data` (PK/PD Literature)
+### `mcp__pubmed__pubmed_articles` (PK/PD Literature)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed for PK/PD publications | `keywords`, `num_results` |
-| `fetch_details` | Full article metadata including abstract | `pmid` |
+| `search_keywords` | Search PubMed for PK/PD publications | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata including abstract | `pmid` |
 
 **Example: Find population PK publications**
 
 ```
-mcp__pubmed__pubmed_data({
-  method: "search",
+mcp__pubmed__pubmed_articles({
+  method: "search_keywords",
   keywords: "population pharmacokinetics osimertinib nonlinear mixed effects",
   num_results: 15
 })
 
-mcp__pubmed__pubmed_data({
-  method: "fetch_details",
+mcp__pubmed__pubmed_articles({
+  method: "get_article_metadata",
   pmid: "29876543"
 })
 ```
@@ -272,8 +272,8 @@ mcp__drugbank__drugbank_data({ method: "get_pharmacology", drugbank_id: "<ID>" }
 
 3. Search PubMed for dedicated PK studies:
 ```
-mcp__pubmed__pubmed_data({
-  method: "search",
+mcp__pubmed__pubmed_articles({
+  method: "search_keywords",
   keywords: "pharmacokinetics <DRUG> healthy volunteers single dose",
   num_results: 10
 })
@@ -493,7 +493,7 @@ If the CL exponent deviates significantly from 0.75, consider:
 
 ```
 Retrieve FIH context:
-  mcp__pubmed__pubmed_data(method: "search", keywords: "DRUG_NAME toxicology NOAEL preclinical", num_results: 10)
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME toxicology NOAEL preclinical", num_results: 10)
   mcp__clinicaltrials__ct_data(method: "search_studies", query: "DRUG_NAME first-in-human phase 1", limit: 10)
   mcp__chembl__chembl_data(method: "get_activities", chembl_id: "CHEMBLxxxxx", limit: 30)
 ```
@@ -759,8 +759,8 @@ def phenytoin_dose_adjustment(current_dose_mg_day, measured_css, target_css, Km=
 
 7. Search literature for Bayesian TDM approaches:
 ```
-mcp__pubmed__pubmed_data({
-  method: "search",
+mcp__pubmed__pubmed_articles({
+  method: "search_keywords",
   keywords: "Bayesian therapeutic drug monitoring <DRUG> population pharmacokinetics",
   num_results: 10
 })
@@ -949,7 +949,7 @@ IBW (female) = 45.5 + 2.3 * (height_inches - 60)
 Retrieve special population data:
   mcp__fda__fda_data(method: "get_drug_label", drug_name: "DRUG_NAME")
   -> Parse "USE IN SPECIFIC POPULATIONS" section
-  mcp__pubmed__pubmed_data(method: "search", keywords: "DRUG_NAME renal impairment pharmacokinetics", num_results: 10)
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME renal impairment pharmacokinetics", num_results: 10)
 ```
 
 ---
@@ -1038,7 +1038,7 @@ def bioequivalence_assessment(ln_auc_test, ln_auc_ref, ln_cmax_test, ln_cmax_ref
 Retrieve BE context:
   mcp__fda__fda_data(method: "search_drugs", query: "DRUG_NAME")
   mcp__clinicaltrials__ct_data(method: "search_studies", query: "DRUG_NAME bioequivalence", limit: 10)
-  mcp__pubmed__pubmed_data(method: "search", keywords: "DRUG_NAME bioequivalence generic 90% confidence interval", num_results: 10)
+  mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DRUG_NAME bioequivalence generic 90% confidence interval", num_results: 10)
 ```
 
 ---

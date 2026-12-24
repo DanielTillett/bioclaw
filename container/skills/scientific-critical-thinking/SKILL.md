@@ -35,7 +35,7 @@ Systematic frameworks for evaluating scientific evidence, detecting biases, and 
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data`
+### `mcp__pubmed__pubmed_articles`
 
 | Method | Critical thinking use |
 |--------|----------------------|
@@ -43,7 +43,7 @@ Systematic frameworks for evaluating scientific evidence, detecting biases, and 
 | `search_advanced` | Targeted search for replication studies, methodology papers |
 | `get_article_metadata` | Full study details for methodology critique |
 
-### `mcp__biorxiv__biorxiv_data`
+### `mcp__biorxiv__biorxiv_info`
 
 | Method | Critical thinking use |
 |--------|----------------------|
@@ -671,7 +671,7 @@ For each causal claim:
 
 3. CONSISTENCY
    → Search for replication:
-     mcp__pubmed__pubmed_data(method: "search_keywords",
+     mcp__pubmed__pubmed_articles(method: "search_keywords",
        keywords: "[exposure] [outcome] replication OR meta-analysis")
    → How many independent studies confirm the finding?
 

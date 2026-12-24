@@ -21,8 +21,7 @@ from typing import Dict, Any, Optional, List
 from statistics import median
 
 # Add script directory to path for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from progress_tracker import create_progress_tracker
 from visualization_utils import generate_report
@@ -796,7 +795,7 @@ def _build_endpoints(overview_data: Dict, ctgov_get_study, pubmed_search, query:
         else:
             pm_query = f"{query} clinical endpoints primary outcome"
 
-        pm_resp = _safe_call(pubmed_search, query=pm_query, num_results=10)
+        pm_resp = _safe_call(pubmed_search, keywords=pm_query, num_results=10)
         if pm_resp:
             articles = []
             if isinstance(pm_resp, dict) and 'articles' in pm_resp:
@@ -1322,7 +1321,7 @@ def _build_cli_mcp_funcs_UNUSED():
     """REPLACED by _build_bioclaw_mcp_funcs — kept for reference only."""
     import importlib.util
 
-    _abs_script_dir = os.path.abspath(_script_dir)
+    _abs_script_dir = os.path.dirname(os.path.abspath(__file__))
     _claude_dir = os.path.dirname(os.path.dirname(os.path.dirname(_abs_script_dir)))
     mcp_path = os.path.join(_claude_dir, "mcp")
 

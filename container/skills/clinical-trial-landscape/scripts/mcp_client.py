@@ -13,7 +13,6 @@ Usage:
 import subprocess
 import json
 import os
-import sys
 from typing import Any, Optional
 
 
@@ -41,6 +40,11 @@ class McpClient:
         if env_path and os.path.exists(os.path.join(env_path, "build", "index.js")):
             return env_path
 
+        if name == 'fda':
+            included = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../fda-mcp'))
+            if os.path.isfile(os.path.join(included, 'build', 'index.js')):
+                return included
+
         # Local dev path (~/code/{name}-mcp-server)
         home = os.environ.get("HOME", os.path.expanduser("~"))
         local_path = os.path.join(home, "code", f"{name}-mcp-server")
@@ -67,10 +71,17 @@ class McpClient:
             cwd=self.server_dir,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
         )
 
+        try:
+            self._initialize()
+        except Exception:
+            self.close()
+            raise
+
+    def _initialize(self):
         # Initialize
         self.msg_id += 1
         self._send({
@@ -94,10 +105,12 @@ class McpClient:
         self.msg_id += 1
         self._send({"jsonrpc": "2.0", "id": self.msg_id, "method": "tools/list", "params": {}})
         tools_resp = self._recv()
-        if tools_resp and "result" in tools_resp:
-            tools = tools_resp["result"].get("tools", [])
-            if tools:
-                self._tool_name = tools[0]["name"]
+        tools = (tools_resp or {}).get('result', {}).get('tools', [])
+        expected = {'ema': 'ema_info', 'fda': 'fda_info'}.get(self.server_name)
+        if expected and not any(t['name'] == expected for t in tools):
+            raise ConnectionError(f'{self.server_name} server does not advertise {expected}')
+        if tools:
+            self._tool_name = expected or tools[0]['name']
 
     def call(self, tool_name: str = None, **kwargs) -> Any:
         """Call a tool on the MCP server. Returns parsed result or raw text."""
@@ -123,6 +136,8 @@ class McpClient:
         result = resp.get("result", {})
         if result.get("isError"):
             text = result.get("content", [{}])[0].get("text", "Unknown error")
+            if self.server_name in {"pubmed", "biorxiv", "openalex", "nlm"}:
+                raise RuntimeError(f"{self.server_name} error: {text}")
             return {"error": text}
 
         content = result.get("content", [])
@@ -138,13 +153,14 @@ class McpClient:
     def close(self):
         """Terminate the MCP server process."""
         if self.proc:
-            try:
-                self.proc.stdin.close()
-                self.proc.terminate()
-                self.proc.wait(timeout=5)
-            except Exception:
-                if self.proc.poll() is None:
-                    self.proc.kill()
+            with self.proc as proc:
+                if proc.poll() is None:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            self.proc = None
 
     def _send(self, msg: dict):
         if self.proc and self.proc.stdin:

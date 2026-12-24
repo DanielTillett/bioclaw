@@ -43,7 +43,7 @@ Covers the full spectrum: from in vitro assay optimization and animal model sele
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Literature Evidence for Design Decisions)
+### `mcp__pubmed__pubmed_articles` (Literature Evidence for Design Decisions)
 
 | Method | Design use | Key parameters |
 |--------|-----------|----------------|
@@ -51,7 +51,7 @@ Covers the full spectrum: from in vitro assay optimization and animal model sele
 | `search_advanced` | Search for methodology papers, power analyses, pilot data | `term`, `journal`, `start_date`, `end_date`, `num_results` |
 | `get_article_metadata` | Extract sample sizes, effect sizes, endpoints from published studies | `pmid` |
 
-### `mcp__biorxiv__biorxiv_data` (Emerging Methods & Preprints)
+### `mcp__biorxiv__biorxiv_info` (Emerging Methods & Preprints)
 
 | Method | Design use | Key parameters |
 |--------|-----------|----------------|

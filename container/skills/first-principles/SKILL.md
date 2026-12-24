@@ -43,12 +43,12 @@ Distinct from **systems-thinking** (which maps interconnections and feedback loo
 
 ## Available MCP Tools
 
-### `mcp__pubmed__pubmed_data` (Evidence for Foundational Claims)
+### `mcp__pubmed__pubmed_articles` (Evidence for Foundational Claims)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search` | Search PubMed by keywords, MeSH terms | `query`, `num_results` |
-| `fetch_details` | Full article metadata: abstract, authors, DOI, MeSH | `pmid` |
+| `search_keywords` | Search PubMed by keywords, MeSH terms | `keywords`, `num_results` |
+| `get_article_metadata` | Full article metadata: abstract, authors, DOI, MeSH | `pmid` |
 
 **First-principles uses:** Verify whether claimed "laws" or "fundamental truths" are actually supported by evidence. Find counterexamples that challenge assumptions. Locate original papers establishing foundational principles.
 
@@ -167,8 +167,8 @@ REPLACEMENT: [First-principles reasoning to use instead]
 
 ```
 Verify assumption evidence:
-  mcp__pubmed__pubmed_data(method: "search",
-    query: "[assumption] evidence review",
+  mcp__pubmed__pubmed_articles(method: "search_keywords",
+    keywords: "[assumption] evidence review",
     num_results: 10)
   -> Is there actual evidence, or is this belief self-reinforcing?
 ```

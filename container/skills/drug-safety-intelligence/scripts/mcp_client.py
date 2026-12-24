@@ -136,6 +136,8 @@ class McpClient:
         result = resp.get("result", {})
         if result.get("isError"):
             text = result.get("content", [{}])[0].get("text", "Unknown error")
+            if self.server_name in {"pubmed", "biorxiv", "openalex", "nlm"}:
+                raise RuntimeError(f"{self.server_name} error: {text}")
             return {"error": text}
 
         content = result.get("content", [])
