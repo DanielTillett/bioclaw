@@ -1044,7 +1044,7 @@ TPD advantages for "undruggable" targets:
 3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TARGET_NAME PROTAC degrader molecular glue")
    → Published TPD efforts for this target
 
-4. mcp__chembl__chembl_info(method: "drug_search", query: "TARGET_NAME", limit: 20)
+4. mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "TARGET_NAME", limit: 20)
    → Approved/clinical drugs — is conventional modality failing? (TPD opportunity)
 ```
 

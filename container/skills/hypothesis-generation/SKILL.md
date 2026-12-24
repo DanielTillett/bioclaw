@@ -210,7 +210,7 @@ Gather existing evidence using MCP tools to understand the current state of know
    -> Conservation, regulatory elements, model organism data
 
 8. Compound and pharmacological data (if drug-related):
-   mcp__chembl__chembl_info(method: "drug_search", query: "DRUG_OR_INDICATION", limit: 20)
+   mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "INDICATION", limit: 20)
    mcp__chembl__chembl_info(method: "get_mechanism", chembl_id: "CHEMBL_ID")
    -> Known pharmacology, mechanism of action, bioactivity data
 ```
@@ -654,7 +654,7 @@ Analogies to explore:
      -> Which off-targets are known cardiotoxic kinases?
 
 MCP workflow:
-  mcp__chembl__chembl_info(method: "drug_search", query: "kinase inhibitor cardiotoxicity", limit: 20)
+  mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "kinase inhibitor cardiotoxicity", limit: 20)
   mcp__uniprot__uniprot_data(method: "search_proteins", query: "TARGET_KINASE", limit: 5)
   -> Check tissue expression, especially cardiac
   mcp__stringdb__stringdb_data(method: "get_interactions", identifiers: "TARGET_KINASE", species: 9606)

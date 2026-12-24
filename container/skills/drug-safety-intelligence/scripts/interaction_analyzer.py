@@ -7,7 +7,7 @@ Uses DrugBank to analyze:
 - Polypharmacy risk scoring
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 
 
 def _infer_severity(description: str) -> str:
@@ -64,7 +64,7 @@ def _analyze_via_chembl(
     for drug_name in drug_names[:5]:
         try:
             # Find drug in ChEMBL
-            result = chembl_drug_search_func(method='drug_search', query=drug_name, limit=3)
+            result = chembl_drug_search_func(method='drug_search', search_type='molecule_name', query=drug_name, limit=3)
             if not result or not result.get('results'):
                 continue
 
@@ -205,11 +205,13 @@ def analyze_interactions(
                     cyps = _extract_cyp_interactions(desc)
                     cyp_enzymes.update(cyps)
 
-                    db_ids = interaction.get('drugbank_id', [])
+                    db_id = interaction.get('drugbank_id') or ''
+                    if isinstance(db_id, list):
+                        db_id = db_id[0]
                     all_interactions.append({
                         'source_drug': drug_name,
                         'interacting_drug': interaction.get('name', 'Unknown'),
-                        'drugbank_id': db_ids[0] if db_ids else '',
+                        'drugbank_id': db_id,
                         'description': desc[:200],
                         'severity': severity,
                         'cyp_enzymes': cyps,

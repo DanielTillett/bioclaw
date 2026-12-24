@@ -60,7 +60,7 @@ Pricing, reimbursement, and payer strategy specialist for drug commercialization
 | `get_adverse_events` | FAERS safety data (payer safety concerns) |
 | `search_orange_book` | Patent/exclusivity status (generic entry timing) |
 
-### `mcp__ema__ema_data` (EMA — EU Market Authorization)
+### `mcp__ema__ema_info` (EMA — EU Market Authorization)
 
 | Method | Market access use |
 |--------|-----------------|

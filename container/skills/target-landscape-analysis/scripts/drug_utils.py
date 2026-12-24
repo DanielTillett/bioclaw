@@ -158,7 +158,7 @@ def search_drugs_by_target(search_by_target_func, gene_symbol: str, target_name:
                                         if any(keyword in target_name_db for keyword in target_keywords):
                                             validated_drugs.append(drug)
                                             break  # Found match, add drug once
-                            except:
+                            except Exception:
                                 continue  # Skip if validation fails
 
             if validated_drugs:
@@ -252,7 +252,7 @@ def get_drug_details_batch(
                         try:
                             modality_result = classify_modality(drug_details)
                             drug_dict.update(modality_result)  # Adds modality, modality_category, chart_symbol, route
-                        except Exception as e:
+                        except Exception:
                             # Fallback if classification fails
                             drug_dict.update({
                                 'modality': 'Unknown',
@@ -274,7 +274,7 @@ def get_drug_details_batch(
                                 'sector': mechanism_result['sector'],
                                 'mechanism_detail': mechanism_result['mechanism_detail']
                             })
-                        except Exception as e:
+                        except Exception:
                             # Fallback
                             drug_dict.update({
                                 'mechanism_summary': 'Unknown',
@@ -301,7 +301,7 @@ def get_drug_details_batch(
                                 'selectivity_description': selectivity_result['description'],
                                 'color_code': selectivity_result['color_code']
                             })
-                        except Exception as e:
+                        except Exception:
                             # Fallback
                             drug_dict.update({
                                 'selectivity': 'Unknown',
@@ -459,13 +459,13 @@ def extract_drugs_from_opentargets(get_target_details_func, target_id: str) -> D
                 continue
 
             # Convert phase to groups (map phase number to DrugBank-like groups)
-            phase = row.get('phase', 0)
+            phase = row.get('phase')
             groups = []
             if phase == 4:
                 groups = ['approved']
             elif phase == 3:
                 groups = ['investigational']
-            elif phase in [1, 2]:
+            elif phase in [0, 1, 2]:
                 groups = ['experimental']
             else:
                 groups = ['other']
@@ -630,7 +630,7 @@ def extract_drugs_from_clinical_trials(search_func, get_study_func, gene_symbol:
                     if phase_num > all_drugs[base_name]['phase']:
                         all_drugs[base_name]['phase'] = phase_num
 
-            except Exception as e:
+            except Exception:
                 # Skip trials that fail to parse
                 continue
 

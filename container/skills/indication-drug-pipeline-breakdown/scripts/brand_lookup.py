@@ -1,6 +1,11 @@
 """Brand name lookup utilities using FDA, EMA, DrugBank, and PubChem APIs."""
+import sys
+from pathlib import Path
 import re
 from typing import Optional, Dict, Any
+
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from _shared.ema_identity import matches_ema_substance
 
 # All MCP functions are now accessed via mcp_funcs parameter
 # No direct imports from mcp.servers.* allowed
@@ -48,7 +53,7 @@ def get_drug_synonyms(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> list:
                                     syn_clean = syn.lower().strip()
                                     if syn_clean not in [s.lower() for s in synonyms]:
                                         synonyms.append(syn)
-    except:
+    except Exception:
         pass
 
     return synonyms
@@ -409,14 +414,13 @@ def verify_fda_approval(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> boo
         if ema_search:
             for name in drug_names_to_try[:3]:
                 try:
-                    ema_result = ema_search(method='search_medicines', active_substance=name, limit=3)
+                    ema_result = ema_search(method='search_medicines', active_substance=name, status='Authorised', limit=10000)
                     results = ema_result.get('results', [])
                     for result in results:
                         status = (result.get('medicine_status', '') or '').lower()
-                        if status in ('authorised', 'authorized'):
+                        if (status == 'authorised' and result.get('category', 'Human') == 'Human'
+                                and matches_ema_substance(result, name)):
                             return True
-                    if results:
-                        break
                 except Exception:
                     pass
 
@@ -454,26 +458,16 @@ def get_brand_name_from_ema(generic_name: str, mcp_funcs: Dict[str, Any] = None)
         drug_names_to_try = get_drug_synonyms(generic_name, mcp_funcs)
 
         for drug_name in drug_names_to_try[:5]:
-            ema_result = ema_search(method='search_medicines', active_substance=drug_name, limit=5)
+            ema_result = ema_search(method='search_medicines', active_substance=drug_name, status='Authorised', limit=10000)
             results = ema_result.get('results', [])
 
             for result in results:
                 # Skip non-authorised medicines
                 status = (result.get('medicine_status', '') or '').lower()
-                if status not in ('authorised', 'authorized', ''):
+                if status != 'authorised':
                     continue
 
-                # CRITICAL: Verify the active_substance actually matches our search term
-                # EMA search is fuzzy, so "interferon beta-1a" can return "peginterferon beta-1a"
-                active_substance = (result.get('active_substance', '') or '').lower()
-                search_term_lower = drug_name.lower()
-
-                # Check for exact match or close match (allowing for minor variations)
-                if not (active_substance == search_term_lower or
-                        search_term_lower in active_substance.split(';') or
-                        active_substance.startswith(search_term_lower + ' ') or
-                        active_substance.endswith(' ' + search_term_lower)):
-                    # Not a match - skip this result
+                if result.get('category', 'Human') != 'Human' or not matches_ema_substance(result, drug_name):
                     continue
 
                 # Get brand name (name_of_medicine field)
@@ -482,9 +476,6 @@ def get_brand_name_from_ema(generic_name: str, mcp_funcs: Dict[str, Any] = None)
                     # Skip if brand is same as generic
                     if brand.lower() != generic_name.lower():
                         return brand
-
-            if results:
-                break  # Found results, no need to try more synonyms
 
     except Exception:
         pass
@@ -515,7 +506,7 @@ def get_brand_name_from_drugbank(drugbank_id: str, country: str = 'US', mcp_func
         if not products:
             return None
 
-        results = products.get('results', [])
+        results = products.get('products', [])
         if not results:
             return None
 
@@ -615,7 +606,7 @@ def get_all_fda_approved_for_indication(indication_synonyms: list, mcp_funcs: Di
                             brand_name = get_brand_name_from_fda(drug_name, mcp_funcs)
                         approved_drugs[drug_name] = brand_name
 
-    except Exception as e:
+    except Exception:
         pass
 
     return approved_drugs
@@ -637,57 +628,49 @@ def get_all_ema_approved_for_indication(indication_synonyms: list, mcp_funcs: Di
     approved_drugs = {}  # {generic_name: brand_name}
     seen_drugs = set()
 
-    if not mcp_funcs:
-        return approved_drugs
+    ema_search = (mcp_funcs or {}).get('ema_search')
+    if not ema_search:
+        raise RuntimeError('EMA unavailable')
 
-    try:
-        ema_search = mcp_funcs.get('ema_search')
-        if not ema_search:
-            return approved_drugs
+    # Try each synonym as a therapeutic area search
+    for synonym in indication_synonyms[:3]:
+        if len(synonym) < 4:
+            continue
 
-        # Try each synonym as a therapeutic area search
-        for synonym in indication_synonyms[:3]:
-            if len(synonym) < 4:
+        # Search EMA by therapeutic area
+        ema_result = ema_search(method='search_medicines', therapeutic_area=synonym, status='Authorised', limit=10000)
+
+        if not isinstance(ema_result, dict) or not isinstance(ema_result.get('results'), list):
+            raise RuntimeError('EMA search failed')
+
+        results = ema_result.get('results', [])
+
+        for result in results:
+            # Skip suspended/withdrawn/revoked medicines
+            status = (result.get('medicine_status', '') or '').lower()
+            if status != 'authorised' or result.get('category', 'Human') != 'Human':
                 continue
 
-            # Search EMA by therapeutic area
-            ema_result = ema_search(method='search_medicines', therapeutic_area=synonym, limit=30)
+            # Get the active substance (generic name) and medicine name (brand)
+            active_substance = result.get('active_substance', '') or result.get('international_non_proprietary_name_common_name', '')
+            brand_name = result.get('name_of_medicine', '')
 
-            if not ema_result:
-                continue
+            # Verify indication matches
+            indication_text = (result.get('therapeutic_indication', '') or '').lower()
+            combined_text = indication_text
 
-            results = ema_result.get('results', [])
+            indication_matches = False
+            for syn in indication_synonyms:
+                pattern = r'\b' + re.escape(syn.lower()) + r'\b'
+                if re.search(pattern, combined_text):
+                    indication_matches = True
+                    break
 
-            for result in results:
-                # Skip suspended/withdrawn/revoked medicines
-                status = (result.get('medicine_status', '') or '').lower()
-                if status in ('suspended', 'withdrawn', 'refused', 'revoked'):
-                    continue
-
-                # Get the active substance (generic name) and medicine name (brand)
-                active_substance = result.get('active_substance', '') or result.get('international_non_proprietary_name_common_name', '')
-                brand_name = result.get('medicine_name', '')
-
-                # Verify indication matches
-                indication_text = (result.get('therapeutic_indication', '') or '').lower()
-                therapeutic_area = (result.get('therapeutic_area_mesh', '') or '').lower()
-                combined_text = indication_text + ' ' + therapeutic_area
-
-                indication_matches = False
-                for syn in indication_synonyms:
-                    pattern = r'\b' + re.escape(syn.lower()) + r'\b'
-                    if re.search(pattern, combined_text):
-                        indication_matches = True
-                        break
-
-                if indication_matches and active_substance:
-                    drug_key = active_substance.lower()
-                    if drug_key not in seen_drugs:
-                        seen_drugs.add(drug_key)
-                        approved_drugs[active_substance] = brand_name
-
-    except Exception as e:
-        pass
+            if indication_matches and active_substance:
+                drug_key = active_substance.lower()
+                if drug_key not in seen_drugs:
+                    seen_drugs.add(drug_key)
+                    approved_drugs[active_substance] = brand_name
 
     return approved_drugs
 

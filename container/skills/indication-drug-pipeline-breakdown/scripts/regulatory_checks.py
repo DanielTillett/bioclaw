@@ -1,10 +1,15 @@
 """Regulatory approval checking utilities for FDA and EMA."""
+import sys
+from pathlib import Path
 import re
 import json
 import urllib.request
 import urllib.parse
 import urllib.error
 from typing import Dict, Any
+
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from _shared.ema_identity import matches_ema_substance
 
 # All MCP functions are now accessed via mcp_funcs parameter
 # No direct imports from mcp.servers.* allowed
@@ -83,7 +88,7 @@ def check_fda_approval_for_indication(normalized_name: str, indication_synonyms:
 
         return {'name': normalized_name, 'approved': False, 'indication_match': None}
 
-    except Exception as e:
+    except Exception:
         return {'name': normalized_name, 'approved': False, 'indication_match': None}
 
 
@@ -127,96 +132,38 @@ def check_fda_approval(normalized_name: str, mcp_funcs: Dict[str, Any] = None) -
             return {'name': normalized_name, 'approved': True}
 
         return {'name': normalized_name, 'approved': False}
-    except:
+    except Exception:
         return {'name': normalized_name, 'approved': False}
 
 
 def check_ema_approval(normalized_name: str, mcp_funcs: Dict[str, Any] = None) -> dict:
-    """
-    Check EMA approval for a drug name. Used for parallel processing.
-    DEPRECATED: Use check_ema_approval_for_indication for indication-specific checks.
-
-    Returns:
-        dict with drug name and approval status
-    """
-    if not mcp_funcs:
-        return {'name': normalized_name, 'approved': False}
-
-    try:
-        ema_search = mcp_funcs.get('ema_search')
-        if not ema_search:
-            return {'name': normalized_name, 'approved': False}
-
-        ema_result = ema_search(method='search_medicines', active_substance=normalized_name, status="Authorised", limit=1)
-        # EMA API returns 'results' not 'data'
-        results = ema_result.get('results', [])
-        if results and len(results) > 0:
-            return {'name': normalized_name, 'approved': True}
-        return {'name': normalized_name, 'approved': False}
-    except:
-        return {'name': normalized_name, 'approved': False}
+    return check_ema_approval_for_indication(normalized_name, None, mcp_funcs)
 
 
 def check_ema_approval_for_indication(normalized_name: str, indication_synonyms: list, mcp_funcs: Dict[str, Any] = None) -> dict:
-    """
-    Check if a drug is EMA approved for a SPECIFIC indication.
-
-    Queries EMA medicines API and checks if any indication synonym appears
-    in the therapeutic_indication field.
-
-    Args:
-        normalized_name: Drug name to check
-        indication_synonyms: List of indication terms to match (e.g., ['als', 'amyotrophic lateral sclerosis'])
-
-    Returns:
-        dict with drug name, approved status, and matched indication (if any)
-    """
-    if not mcp_funcs:
-        return {'name': normalized_name, 'approved': False, 'indication_match': None}
-
+    """Return None for unavailable evidence, distinct from a completed negative search."""
+    outcome = {'name': normalized_name, 'approved': None, 'indication_match': None}
     try:
-        ema_search = mcp_funcs.get('ema_search')
-        if not ema_search:
-            return {'name': normalized_name, 'approved': False, 'indication_match': None}
-
-        # Use just the normalized name - skip slow PubChem synonym expansion
-        ema_result = ema_search(method='search_medicines', active_substance=normalized_name, limit=10)
-        results = ema_result.get('results', [])
-
-        if not results:
-            return {'name': normalized_name, 'approved': False, 'indication_match': None}
-
-        # Check each medicine's therapeutic indication for our indication
-        for result in results:
-            # Skip suspended/withdrawn/refused medicines
-            status = (result.get('medicine_status', '') or '').lower()
-            if status in ('suspended', 'withdrawn', 'refused', 'revoked'):
+        search = (mcp_funcs or {}).get('ema_search')
+        if not search:
+            raise RuntimeError('EMA unavailable')
+        response = search(method='search_medicines', active_substance=normalized_name,
+                          status='Authorised', limit=10000)
+        if not isinstance(response, dict) or not isinstance(response.get('results'), list):
+            raise RuntimeError('EMA lookup failed')
+        for medicine in response['results']:
+            if medicine.get('medicine_status') != 'Authorised' or medicine.get('category', 'Human') != 'Human':
                 continue
-
-            # EMA provides therapeutic_indication field with approved uses
-            indication_text = result.get('therapeutic_indication', '') or ''
-            indication_lower = indication_text.lower()
-
-            # Also check therapeutic_area if available
-            therapeutic_area = result.get('therapeutic_area', '') or ''
-            combined_text = (indication_lower + ' ' + therapeutic_area.lower()).strip()
-
-            if not combined_text:
+            if not matches_ema_substance(medicine, normalized_name):
                 continue
-
-            # Check if any synonym appears in the indication text
-            for synonym in indication_synonyms:
-                # Use word boundary matching to avoid partial matches
-                pattern = r'\b' + re.escape(synonym.lower()) + r'\b'
-                if re.search(pattern, combined_text):
-                    return {
-                        'name': normalized_name,
-                        'approved': True,
-                        'indication_match': synonym
-                    }
-
-        # Drug found in EMA but not approved for this indication
-        return {'name': normalized_name, 'approved': False, 'indication_match': None}
-
-    except Exception as e:
-        return {'name': normalized_name, 'approved': False, 'indication_match': None}
+            if indication_synonyms is None:
+                return dict(outcome, approved=True)
+            text = medicine.get('therapeutic_indication') or ''
+            for term in indication_synonyms:
+                if term and re.search(r'\b' + re.escape(term) + r'\b', text, re.I):
+                    return dict(outcome, approved=True, indication_match=term)
+        if response.get('total_count', 0) > len(response['results']):
+            raise RuntimeError('EMA results truncated')
+        return dict(outcome, approved=False)
+    except Exception as exc:
+        return dict(outcome, error=str(exc))

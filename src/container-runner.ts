@@ -12,6 +12,7 @@ import {
   CONTAINER_TIMEOUT,
   CTGOV_MCP_SERVER_PATH,
   DATA_DIR,
+  DRUGBANK_DATA_PATH,
   DRUGBANK_MCP_SERVER_PATH,
   BIORXIV_MCP_SERVER_PATH,
   CDC_MCP_SERVER_PATH,
@@ -322,6 +323,18 @@ function buildVolumeMounts(
         readonly: true,
       });
     }
+  }
+
+  // The bundled image contains code only. Keep the licensed database local.
+  if (DRUGBANK_DATA_PATH) {
+    if (!fs.existsSync(path.join(DRUGBANK_DATA_PATH, 'drugbank.db'))) {
+      throw new Error('DRUGBANK_DATA_PATH must contain drugbank.db');
+    }
+    mounts.push({
+      hostPath: DRUGBANK_DATA_PATH,
+      containerPath: '/opt/drugbank-data',
+      readonly: true,
+    });
   }
 
   // Additional mounts validated against external allowlist (tamper-proof from containers)

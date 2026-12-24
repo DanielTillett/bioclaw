@@ -14,6 +14,7 @@ Usage:
     python3 get_company_pipeline_breakdown.py "Medtronic" --include-devices --no-drugs
 """
 
+from pathlib import Path
 import sys
 import os
 import re
@@ -21,8 +22,7 @@ from collections import defaultdict
 from typing import Dict, List, Optional, Callable
 
 # Add script directory to path for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Local imports
 from constants import (
@@ -31,18 +31,16 @@ from constants import (
 )
 from company_resolution import (
     resolve_company_names,
-    attribute_company,
-    classify_sponsor_type,
-    normalize_company_name,
 )
 from therapeutic_area_mapping import (
-    classify_therapeutic_area,
     classify_trial_therapeutic_area,
     extract_conditions_from_trial,
-    get_primary_therapeutic_area,
 )
-from progress_tracker import create_progress_tracker
+from progress_tracker import ProgressTracker, create_progress_tracker
 from mcp_client import McpClient
+
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from _shared.ema_identity import matches_ema_substance
 
 
 def get_company_pipeline_breakdown(
@@ -129,7 +127,7 @@ def get_company_pipeline_breakdown(
 
     def ema_search(**kwargs):
         method = kwargs.pop("method", "search_medicines")
-        return _ema_client.call("ema_data", method=method, **kwargs)
+        return _ema_client.call("ema_info", method=method, **kwargs)
 
     # Create progress tracker with mode awareness
     progress = create_progress_tracker(
@@ -203,6 +201,7 @@ def get_company_pipeline_breakdown(
     })
     fda_approved_drugs = set()
     ema_approved_drugs = set()
+    ema_checked = set()
 
     # Search CT.gov by lead sponsor using partial match (if include_drugs=True)
     nct_id_list = []
@@ -227,7 +226,7 @@ def get_company_pipeline_breakdown(
             )
 
             result_text = result if isinstance(result, str) else result.get('text', str(result))
-            nct_ids = re.findall(r'NCT\d{8}', result_text)
+            nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
             all_nct_ids.update(nct_ids)
 
             if nct_ids:
@@ -248,7 +247,7 @@ def get_company_pipeline_breakdown(
                     pageToken=page_token
                 )
                 result_text = result if isinstance(result, str) else result.get('text', str(result))
-                nct_ids = re.findall(r'NCT\d{8}', result_text)
+                nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
                 all_nct_ids.update(nct_ids)
                 page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
 
@@ -273,7 +272,7 @@ def get_company_pipeline_breakdown(
                         pageSize=1000
                     )
                     result_text = result if isinstance(result, str) else result.get('text', str(result))
-                    nct_ids = re.findall(r'NCT\d{8}', result_text)
+                    nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
                     all_nct_ids.update(nct_ids)
                     if nct_ids:
                         search_results[lead_name] = len(nct_ids)
@@ -298,7 +297,7 @@ def get_company_pipeline_breakdown(
                             pageSize=1000
                         )
                         result_text = result if isinstance(result, str) else result.get('text', str(result))
-                        nct_ids = re.findall(r'NCT\d{8}', result_text)
+                        nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
                         all_nct_ids.update(nct_ids)
                         if nct_ids:
                             search_results[sub] = len(nct_ids)
@@ -413,7 +412,7 @@ def get_company_pipeline_breakdown(
 
                 processed_trials += 1
 
-            except Exception as e:
+            except Exception:
                 continue
 
         print(f"\n✓ Processed {processed_trials} trials with drug interventions")
@@ -471,18 +470,24 @@ def get_company_pipeline_breakdown(
 
                 # EMA check
                 try:
-                    ema_result = ema_search(method="search_medicines", active_substance=normalized, limit=1)
-                    if ema_result and ema_result.get('results'):
+                    ema_result = ema_search(active_substance=normalized, status='Authorised', limit=10000)
+                    if not isinstance(ema_result, dict) or not isinstance(ema_result.get('results'), list):
+                        raise RuntimeError('Invalid EMA response')
+                    if any(m.get('medicine_status') == 'Authorised'
+                           and m.get('category', 'Human') == 'Human'
+                           and matches_ema_substance(m, normalized)
+                           for m in ema_result['results']):
                         ema_approved_drugs.add(drug_name)
-                except Exception:
-                    pass
+                    ema_checked.add(drug_name)
+                except Exception as exc:
+                    print(f"EMA lookup unavailable for {drug_name} ({exc})")
 
             print(f"✓ FDA approved: {len(fda_approved_drugs)} drugs")
             print(f"✓ EMA approved: {len(ema_approved_drugs)} drugs")
             progress.complete_step(f"Regulatory complete: {len(fda_approved_drugs)} FDA, {len(ema_approved_drugs)} EMA")
     else:
         # include_drugs=False: skip drug pipeline entirely
-        print(f"\n📊 Skipping drug pipeline (include_drugs=False)")
+        print("\n📊 Skipping drug pipeline (include_drugs=False)")
 
     # Device pipeline (if enabled)
     device_pipeline_result = None
@@ -564,7 +569,7 @@ def get_company_pipeline_breakdown(
                 'trials': drug_data['total_trials'],
                 'enrollment': drug_data['total_enrollment'],
                 'fda_approved': drug_name in fda_approved_drugs,
-                'ema_approved': drug_name in ema_approved_drugs,
+                'ema_approved': drug_name in ema_approved_drugs if drug_name in ema_checked else None,
             })
 
     # Sort by enrollment (proxy for investment)
@@ -595,7 +600,7 @@ def get_company_pipeline_breakdown(
             'total_trials': drug_data['total_trials'],
             'total_enrollment': drug_data['total_enrollment'],
             'fda_approved': drug_name in fda_approved_drugs,
-            'ema_approved': drug_name in ema_approved_drugs,
+            'ema_approved': drug_name in ema_approved_drugs if drug_name in ema_checked else None,
         }
 
     progress.update_step(0.9, "Building collaboration details...")
@@ -732,7 +737,7 @@ def _get_marketed_products(
             if marketed_drugs:
                 break  # Found results, no need to try other names
 
-        except Exception as e:
+        except Exception:
             continue
 
     # Deduplicate and clean up drug names (handle formulation variants)
@@ -770,7 +775,7 @@ def _get_marketed_products(
             if marketed_devices_510k:
                 break
 
-        except Exception as e:
+        except Exception:
             continue
 
     print(f"  ✓ Found {len(marketed_devices_510k)} 510(k)-cleared devices")
@@ -812,7 +817,7 @@ def _get_marketed_products(
             if marketed_devices_pma:
                 break
 
-        except Exception as e:
+        except Exception:
             continue
 
     print(f"  ✓ Found {len(marketed_devices_pma)} PMA-approved devices")
@@ -1082,7 +1087,7 @@ def _get_device_pipeline(
         )
 
         result_text = result if isinstance(result, str) else result.get('text', str(result))
-        nct_ids = re.findall(r'NCT\d{8}', result_text)
+        nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
         all_device_nct_ids.update(nct_ids)
 
         if nct_ids:
@@ -1103,7 +1108,7 @@ def _get_device_pipeline(
                 pageToken=page_token
             )
             result_text = result if isinstance(result, str) else result.get('text', str(result))
-            nct_ids = re.findall(r'NCT\d{8}', result_text)
+            nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
             all_device_nct_ids.update(nct_ids)
             page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
 
@@ -1120,11 +1125,11 @@ def _get_device_pipeline(
                     pageSize=1000
                 )
                 result_text = result if isinstance(result, str) else result.get('text', str(result))
-                nct_ids = re.findall(r'NCT\d{8}', result_text)
+                nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
                 all_device_nct_ids.update(nct_ids)
                 if nct_ids:
                     device_search_results[lead_name] = len(nct_ids)
-            except Exception as e2:
+            except Exception:
                 continue
 
     total_device_trials = len(all_device_nct_ids)
@@ -1241,7 +1246,7 @@ def _get_device_pipeline(
 
             processed_device_trials += 1
 
-        except Exception as e:
+        except Exception:
             continue
 
     print(f"✓ Processed {processed_device_trials} device trials, {len(devices)} unique devices")

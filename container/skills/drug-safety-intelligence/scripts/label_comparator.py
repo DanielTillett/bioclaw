@@ -9,9 +9,14 @@ Compares safety sections across drugs in the same class to identify:
 All term lists are dynamic — no hardcoded drug names, brand names, or AE terms.
 """
 
-from typing import Dict, Any, List, Optional, Set
+import sys
+from pathlib import Path
+from typing import Dict, Any, List, Set
 import re
 from collections import defaultdict
+
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from _shared.ema_identity import matches_ema_substance
 
 from dynamic_vocabulary import build_noise_set_from_label
 
@@ -327,7 +332,7 @@ def compare_labels(
             'contraindications': [],
             'has_bbw': False,
             'fda_found': False,
-            'ema_found': False,
+            'ema_found': None,
         }
 
         # FDA label lookup
@@ -370,14 +375,17 @@ def compare_labels(
         except Exception as e:
             print(f"  Warning: FDA label lookup failed for {drug_name}: {e}")
 
-        # EMA lookup (graceful - often returns 0)
         if ema_search_func:
             try:
-                ema_result = ema_search_func(method='search_medicines', query=drug_name)
-                if ema_result and isinstance(ema_result, str) and drug_name.lower() in ema_result.lower():
-                    drug_label['ema_found'] = True
-            except Exception:
-                pass  # EMA often returns 0 results - graceful fallback
+                ema_result = ema_search_func(method='search_medicines', active_substance=drug_name,
+                                             status='Authorised', limit=10000)
+                drug_label['ema_found'] = any(
+                    m.get('medicine_status') == 'Authorised' and m.get('category', 'Human') == 'Human'
+                    and matches_ema_substance(m, drug_name)
+                    for m in ema_result['results']
+                )
+            except Exception as exc:
+                drug_label['ema_error'] = str(exc)
 
         drug_labels.append(drug_label)
 

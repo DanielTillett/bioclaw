@@ -3,7 +3,6 @@ UI utilities for generating rich HTML visualization of target landscape analysis
 """
 
 from typing import Dict, Any
-import json
 
 
 def generate_html_ui(result: Dict[str, Any]) -> str:
@@ -304,7 +303,7 @@ def generate_html_ui(result: Dict[str, Any]) -> str:
             <div class="metrics-grid">
                 <div class="metric-card">
                     <div class="label">Druggability</div>
-                    <div class="value">{target_summary['druggability_assessment']['score']}/1.0</div>
+                    <div class="value">{'Unavailable' if target_summary['druggability_assessment']['score'] is None else str(target_summary['druggability_assessment']['score']) + '/1.0'}</div>
                 </div>
                 <div class="metric-card">
                     <div class="label">Genetic Validation</div>

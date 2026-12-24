@@ -79,37 +79,31 @@ def search_phase_trials(condition_query: str, phase: str, status: str = "recruit
     if not ct_search:
         return []
 
-    all_nct_ids = []
-    result = ct_search(
-        method='search',
-        condition=condition_query,
-        phase=phase,
-        studyType="interventional",
-        interventionType="drug",
-        status=status,
-        pageSize=1000
-    )
-    result_text = result if isinstance(result, str) else result.get('text', str(result))
-    all_nct_ids.extend(re.findall(r'NCT\d{8}', result_text))
-
-    # Handle pagination
-    page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
-    while page_token_match:
-        page_token = page_token_match.group(1)
-        result = ct_search(
-            method='search',
-            condition=condition_query,
-            phase=phase,
-            studyType="interventional",
-            interventionType="drug",
-            status=status,
-            pageSize=1000,
-            pageToken=page_token
-        )
-        result_text = result if isinstance(result, str) else result.get('text', str(result))
-        all_nct_ids.extend(re.findall(r'NCT\d{8}', result_text))
-        page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
-    return all_nct_ids
+    ids = {}
+    tokens = set()
+    params = dict(method='search', condition=condition_query, phase=phase,
+                  studyType='interventional', interventionType='drug',
+                  status=status, pageSize=1000)
+    while True:
+        result = ct_search(**params)
+        if isinstance(result, dict) and 'studies' in result:
+            for study in result['studies']:
+                ids[study['protocolSection']['identificationModule']['nctId']] = None
+            token = result.get('nextPageToken')
+        else:
+            text = result if isinstance(result, str) else (result or {}).get('text', '')
+            if not text:
+                raise RuntimeError(f'ClinicalTrials.gov search failed for {phase}')
+            for nct_id in re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', text, re.MULTILINE):
+                ids[nct_id] = None
+            match = re.search(r'`pageToken:\s*"([^"]+)"', text)
+            token = match.group(1) if match else None
+        if not token:
+            return list(ids)
+        if token in tokens:
+            raise RuntimeError('ClinicalTrials.gov repeated a page token')
+        tokens.add(token)
+        params['pageToken'] = token
 
 
 def get_trial_detail(nct_id: str, mcp_funcs: Dict[str, Any] = None):

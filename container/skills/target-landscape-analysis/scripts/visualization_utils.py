@@ -32,7 +32,7 @@ def generate_ascii_visualization(
     lines.append(f"TARGET LANDSCAPE: {target_summary['official_name'].upper()} ({target_summary['gene_symbol']})")
     lines.append("=" * 80)
     lines.append(f"Target Class: {target_summary['target_class']}")
-    lines.append(f"Druggability Score: {target_summary['druggability_assessment']['score']}/1.0")
+    lines.append(f"Druggability Score: {'Unavailable' if target_summary['druggability_assessment']['score'] is None else str(target_summary['druggability_assessment']['score']) + '/1.0'}")
 
     # Handle optional genetic validation
     if genetic_validation:
@@ -161,7 +161,7 @@ def format_summary_stats(result: Dict) -> str:
 
     lines.append("\nKEY STATISTICS:")
     lines.append(f"  Target: {target['official_name']} ({target['gene_symbol']})")
-    lines.append(f"  Druggability: {target['druggability_assessment']['score']}/1.0")
+    lines.append(f"  Druggability: {'Unavailable' if target['druggability_assessment']['score'] is None else str(target['druggability_assessment']['score']) + '/1.0'}")
     lines.append(f"  Genetic Validation: {validation['overall_score']}/1.0 ({validation['evidence_strength']})")
     lines.append(f"  Total Drugs Found: {competitive['total_drugs']}")
     lines.append(f"  Approved Drugs: {competitive['approved']}")
@@ -209,7 +209,6 @@ def generate_radial_chart_data(
             - layout: Plotly layout configuration
             - metadata: Summary statistics (sector counts, modality distribution, etc.)
     """
-    import math
     from collections import defaultdict
 
     # Filter drugs with classification data
@@ -238,14 +237,6 @@ def generate_radial_chart_data(
         # Check trials if available
         if trials_by_drug and drug_name in trials_by_drug:
             trials = trials_by_drug[drug_name].get('trials', [])
-            # Inverted phase values (lower = more advanced)
-            phase_values = {
-                'Phase 4': 1.5,
-                'Phase 3': 2.0,
-                'Phase 2': 2.5,
-                'Phase 1': 3.0,
-                'Early Phase 1': 3.0
-            }
             max_phase = 3.0  # Default to Phase 1 if no match
             for trial in trials:
                 phase_str = trial.get('phase', '')

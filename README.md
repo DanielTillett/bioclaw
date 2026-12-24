@@ -14,7 +14,7 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 
 | Category | Servers |
 |----------|---------|
-| **Drug & Regulatory** | [FDA](https://github.com/openpharma-org/fda-mcp), [EMA](https://github.com/openpharma-org/ema-mcp), [DrugBank](https://github.com/openpharma-org/drugbank-mcp-server), [ChEMBL](https://github.com/openpharma-org/chembl-mcp), [PubChem](https://github.com/openpharma-org/pubchem-mcp), [OpenTargets](https://github.com/openpharma-org/opentargets-mcp), [ClinicalTrials.gov](https://github.com/openpharma-org/ct-gov-mcp) |
+| **Drug & Regulatory** | [FDA](https://github.com/DanielTillett/fda-mcp), [EMA](https://github.com/DanielTillett/ema-mcp), [DrugBank](https://github.com/DanielTillett/drugbank-mcp-server), [ChEMBL](https://github.com/DanielTillett/chembl-mcp), [PubChem](https://github.com/DanielTillett/pubchem-mcp), [OpenTargets](https://github.com/DanielTillett/opentargets-mcp), [ClinicalTrials.gov](https://github.com/DanielTillett/ct-gov-mcp) |
 | **Literature** | [PubMed](https://github.com/openpharma-org/pubmed-mcp), [bioRxiv](https://github.com/openpharma-org/biorxiv-mcp), [OpenAlex](https://github.com/openpharma-org/openalex-mcp-server), [NLM](https://github.com/openpharma-org/nlm-codes-mcp) |
 | **Genomics & Variants** | [ClinVar](https://github.com/openpharma-org/clinvar-mcp-server), [COSMIC](https://github.com/openpharma-org/cosmic-mcp-server), [GWAS Catalog](https://github.com/openpharma-org/gwas-mcp-server), [gnomAD](https://github.com/openpharma-org/gnomad-mcp-server), [Ensembl](https://github.com/openpharma-org/ensembl-mcp-server), [GTEx](https://github.com/openpharma-org/gtex-mcp-server), [GEO](https://github.com/openpharma-org/geo-mcp-server), [JASPAR](https://github.com/openpharma-org/jaspar-mcp-server) |
 | **Proteomics & Structure** | [UniProt](https://github.com/openpharma-org/uniprot-mcp-server), [AlphaFold](https://github.com/openpharma-org/alphafold-mcp-server), [PDB](https://github.com/openpharma-org/pdb-mcp-server), [STRING-db](https://github.com/openpharma-org/stringdb-mcp-server), [BindingDB](https://github.com/openpharma-org/bindingdb-mcp-server) |
@@ -74,7 +74,7 @@ Then run `/setup`. Claude Code handles dependencies, authentication, container s
 ## Building the Container
 
 ```bash
-# Build the MCP-bundled image (stages all 37 servers, then builds)
+# Build the MCP-bundled image (stages configured builds and compiles FDA)
 ./container/build-mcp-bundled.sh
 ```
 
@@ -83,7 +83,7 @@ Set in `.env`:
 CONTAINER_IMAGE=nanoclaw-agent-mcp:latest
 ```
 
-All MCP servers are pre-built inside the image. No `*_MCP_SERVER_PATH` env vars needed.
+Both images build the [included FDA server](container/fda-mcp) from source. The bundled image also includes servers configured when you build it. See [Drug and Regulatory setup](docs/drug-regulatory.md) for the six external builds, the DrugBank data mount and local tests.
 
 ### Dev Override
 
@@ -91,7 +91,8 @@ To iterate on a specific MCP server locally, set its path in `.env`:
 
 ```bash
 # This overrides the bundled version (host mount takes priority)
-FDA_MCP_SERVER_PATH=/path/to/my/fda-mcp-server
+# FDA is built into both images. Only set this to override it.
+# FDA_MCP_SERVER_PATH=/path/to/my/fda-mcp
 ```
 
 ## Architecture
@@ -147,7 +148,7 @@ Or run `/customize` for guided changes.
 ## Requirements
 
 - macOS or Linux
-- Node.js 20+
+- Node.js 26+
 - [Claude Code](https://claude.ai/download)
 - [Docker](https://docker.com/products/docker-desktop) (or [Apple Container](https://github.com/apple/container) on macOS)
 

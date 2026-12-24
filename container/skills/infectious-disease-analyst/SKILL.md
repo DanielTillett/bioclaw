@@ -193,7 +193,7 @@ Anti-infective drug development research. Analyzes published literature and publ
    mcp__drugbank__drugbank_info(method: "get_drug_details", drugbank_id: "DBxxxxx")
    → Mechanism, pharmacodynamics, targets
 
-4. mcp__chembl__chembl_info(method: "drug_search", query: "disease_indication", limit: 30)
+4. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "disease_indication", limit: 30)
    → All drugs with activity data in ChEMBL
 ```
 

@@ -388,7 +388,7 @@ Comprehensive survey of all therapeutic agents targeting or related to this targ
 2. mcp__chembl__chembl_info(method: "get_bioactivity", target_id: "CHEMBLxxxxx", limit: 100)
    -> Complete bioactivity dataset (IC50, Ki, EC50, Kd values)
 
-3. mcp__chembl__chembl_info(method: "drug_search", query: "GENE_SYMBOL", limit: 30)
+3. mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "GENE_SYMBOL", limit: 30)
    -> Drugs in ChEMBL database linked to target
 
 4. For each approved drug found:

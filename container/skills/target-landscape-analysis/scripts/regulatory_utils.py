@@ -8,9 +8,13 @@ Provides functions to:
 - Classify drugs by regulatory status
 """
 
-from typing import Dict, Any, List, Optional
-from datetime import datetime
+import sys
+from pathlib import Path
+from typing import Dict, Any, List
 from brand_name_utils import get_brand_or_generic
+
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from _shared.ema_identity import matches_ema_substance
 
 
 def get_fda_approval_status(fda_lookup_func, drug_name: str) -> Dict[str, Any]:
@@ -114,7 +118,7 @@ def get_fda_approval_status(fda_lookup_func, drug_name: str) -> Dict[str, Any]:
                         # Update application number if not found
                         if not application_number and label_first.get('application_number'):
                             application_number = label_first.get('application_number')
-            except:
+            except Exception:
                 pass  # Fallback failed, continue with what we have
 
         return {
@@ -151,23 +155,12 @@ def get_ema_approval_status(ema_search_func, drug_name: str) -> Dict[str, Any]:
     """
     try:
         # EMA search
-        result = ema_search_func(
-            active_substance=drug_name,
-            limit=5
-        )
-
-        if not result or 'results' not in result:
-            return {
-                'approved': False,
-                'approval_date': None,
-                'therapeutic_area': None,
-                'company': None,
-                'source': 'EMA',
-                'error': 'Not found in EMA database'
-            }
-
-        # Get first result
-        first_result = result['results'][0] if result['results'] else None
+        result = ema_search_func(active_substance=drug_name, status='Authorised', limit=10000)
+        if not isinstance(result, dict) or not isinstance(result.get('results'), list):
+            raise RuntimeError('EMA lookup unavailable')
+        first_result = next((m for m in result['results'] if m.get('medicine_status') == 'Authorised'
+                             and m.get('category', 'Human') == 'Human'
+                             and matches_ema_substance(m, drug_name)), None)
         if not first_result:
             return {
                 'approved': False,
@@ -179,7 +172,7 @@ def get_ema_approval_status(ema_search_func, drug_name: str) -> Dict[str, Any]:
 
         # Extract approval info
         status = first_result.get('medicine_status', '')
-        approved = 'authorised' in status.lower()
+        approved = status == 'Authorised'
 
         return {
             'approved': approved,
@@ -194,7 +187,7 @@ def get_ema_approval_status(ema_search_func, drug_name: str) -> Dict[str, Any]:
 
     except Exception as e:
         return {
-            'approved': False,
+            'approved': None,
             'approval_date': None,
             'therapeutic_area': None,
             'company': None,
@@ -235,8 +228,8 @@ def get_regulatory_status_batch(
         drug_regulatory = {
             'drug_name': drug_name,
             'drugbank_id': drug.get('drugbank_id'),
-            'fda_status': None,
-            'ema_status': None
+            'fda_status': {'approved': None},
+            'ema_status': {'approved': None}
         }
 
         # Check FDA
@@ -266,7 +259,9 @@ def get_regulatory_status_batch(
             'fda_approved': fda_approved,
             'ema_approved': ema_approved,
             'both_markets': both_approved,
-            'us_only': fda_approved - both_approved,
+            'ema_unavailable': sum(d.get('ema_status', {}).get('approved') is None for d in regulatory_data),
+            'us_only': sum(bool(d.get('fda_status', {}).get('approved')) and
+                           d.get('ema_status', {}).get('approved') is False for d in regulatory_data),
             'eu_only': ema_approved - both_approved
         }
     }
@@ -286,12 +281,15 @@ def classify_by_regulatory_status(regulatory_batch: Dict) -> Dict[str, List[Dict
     us_only = []
     eu_only = []
     neither = []
+    unknown = []
 
     for drug_reg in regulatory_batch['regulatory_data']:
         fda_approved = drug_reg.get('fda_status', {}).get('approved', False)
         ema_approved = drug_reg.get('ema_status', {}).get('approved', False)
 
-        if fda_approved and ema_approved:
+        if ema_approved is None:
+            unknown.append(drug_reg)
+        elif fda_approved and ema_approved:
             both_markets.append(drug_reg)
         elif fda_approved:
             us_only.append(drug_reg)
@@ -304,6 +302,7 @@ def classify_by_regulatory_status(regulatory_batch: Dict) -> Dict[str, List[Dict
         'both_markets': both_markets,
         'us_only': us_only,
         'eu_only': eu_only,
+        'unknown': unknown,
         'neither': neither
     }
 

@@ -127,12 +127,12 @@ When a workflow below says "use competitive-intelligence patterns" or "use marke
 
 **BD usage:** Label analysis for competitive positioning, safety profile comparison for differentiation narrative, applicant field for partner identification.
 
-#### `mcp__ema__ema_data` (EU Regulatory)
+#### `mcp__ema__ema_info` (EU Regulatory)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_medicines` | Search EMA-authorized medicines | `query`, `limit` |
-| `get_medicine` | Full EMA product information | `product_id` |
+| `search_medicines` | Search authorised medicines | `active_substance` or `therapeutic_area`, `status="Authorised"`, `limit` |
+| `get_medicine_by_name` | Check trade name and product number | `name`, optional `ema_product_number` |
 
 ### Drug & Target
 
@@ -285,7 +285,7 @@ Identify and evaluate potential partners for a therapeutic area or asset.
 
 **Step 3: Regulatory track record**
 - FDA: `search_drugs(query: "[candidate company]")` → have they successfully brought products to market?
-- EMA: `search_medicines(query: "[candidate company]")` → EU track record
+- EMA: `search_medicines(active_substance: "[drug]", status: "Authorised")` and verify the authorisation holder → EU track record
 
 **Step 4: Deal history**
 - Run Deal Landscape (Workflow 1) filtered for each candidate → assess deal-making activity

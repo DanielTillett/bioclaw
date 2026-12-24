@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
+import re
 import sys
-import os
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List
 
-# Determine the .claude directory path (works from any working directory)
-_this_file = os.path.abspath(__file__)
-_scripts_dir = os.path.dirname(_this_file)
-_skill_dir = os.path.dirname(_scripts_dir)
-_skills_dir = os.path.dirname(_skill_dir)
-_claude_dir = os.path.dirname(_skills_dir)
-
-# Add current scripts directory for local imports
-sys.path.insert(0, _scripts_dir)
-
-# Add company pipeline skill scripts to path (BioClaw container layout)
-_company_pipeline_scripts = os.path.join(_skills_dir, "company-pipeline-breakdown", "scripts")
-if os.path.isdir(_company_pipeline_scripts):
-    sys.path.insert(0, _company_pipeline_scripts)
+# Resolve the sibling skill even when launched outside the checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'company-pipeline-breakdown' / 'scripts'))
 
 # BioClaw adaptation: MCP functions via McpClient
 from mcp_client import McpClient
@@ -23,49 +15,18 @@ from mcp_client import McpClient
 # Import comprehensive pipeline skill
 from get_company_pipeline_breakdown import get_company_pipeline_breakdown
 
-import re
-from datetime import datetime
-from collections import Counter, defaultdict
-from typing import Dict, List, Any, Optional, Tuple
-
 from progress_tracker import create_progress_tracker
 
 # Import constants and utilities from refactored modules
 from swot_constants import (
     NON_DRUG_ITEMS,
-    FORMULATION_TERMS,
-    CURRENCY_TO_USD_FALLBACK,
-    CURRENCY_TO_USD,
-    COMPANY_SUFFIXES,
-)
-from ticker_utils import generate_ticker_guesses, find_ticker
-from sec_lookup import (
-    get_sec_company_tickers,
-    normalize_company_name,
-    lookup_company_in_sec_tickers,
-)
-from financial_parser import (
-    get_historical_exchange_rate,
-    convert_to_usd,
-    parse_xbrl_units,
-    detect_reporting_currency,
-    parse_xbrl_contexts,
-    normalize_xbrl_segment_name,
-    normalize_xbrl_geography_name,
-    extract_xbrl_segment_revenue,
-    parse_yahoo_value,
-    is_annual_period,
-    extract_year,
 )
 from market_collector import (
     get_market_performance,
     get_peer_comparison,
 )
 from financial_collector import (
-    detect_company_region,
     get_financial_data,
-    get_financial_data_from_yahoo,
-    get_segment_revenue_from_xbrl,
 )
 from regulatory_products import (
     get_approved_products,
@@ -341,8 +302,6 @@ def generate_company_swot_analysis(
                 segment_revenue = filtered_segments
                 segment_drug_names = list(segment_revenue.keys())
             print(f"   Keeping {len(filtered_segments)} FDA-verified products")
-    # Combine both for matching - pipeline drugs use generic names (e.g., "Semaglutide" not "Ozempic")
-    approved_drugs = fda_product_names + fda_generic_names
     print(f"   Found {len(fda_product_names)} FDA products, {len(fda_generic_names)} generic names")
     if fda_generic_names:
         print(f"   Generic names: {fda_generic_names[:5]}...")
@@ -487,8 +446,6 @@ def generate_company_swot_analysis(
             for ta, count in fda_data_2.get('therapeutic_areas', {}).items():
                 fda_data.setdefault('therapeutic_areas', {})[ta] = count
             fda_product_names = fda_data.get('product_names', [])
-            fda_generic_names = fda_data.get('generic_names', [])
-            approved_drugs = fda_product_names + fda_generic_names
             print(f"   Second pass found {fda_data_2['total_products']} products → total {fda_data['total_products']}")
 
     # Get Orange Book patent data for FDA products (small molecules only)
@@ -584,7 +541,7 @@ def _build_bioclaw_mcp_funcs():
             'fda_lookup': {'method': 'lookup_drug'},
             'fda_get_patent_exclusivity': {'method': 'get_patent_exclusivity'},
         }),
-        'ema': ('ema_data', {
+        'ema': ('ema_info', {
             'ema_search': {'method': 'search_medicines'},
         }),
         'ctgov': ('ct_gov_studies', {
@@ -634,7 +591,7 @@ if __name__ == "__main__":
     market = result['data_sources']['market_performance']
     financial = result['data_sources']['financial_data']
 
-    print(f"\nData Collection:")
+    print("\nData Collection:")
     print(f"  Clinical Trials: {pipeline['total_trials']}")
 
     # Show lead drugs
@@ -655,7 +612,7 @@ if __name__ == "__main__":
         yoy_str = f" ({'+' if yoy >= 0 else ''}{yoy*100:.0f}% YoY)" if yoy else ""
         print(f"  Revenue: ${rev['current']/1e9:.1f}B{yoy_str}")
 
-    print(f"\nSWOT Framework:")
+    print("\nSWOT Framework:")
     print(f"  Strengths: {len(result['swot_analysis']['strengths'])} points")
     print(f"  Weaknesses: {len(result['swot_analysis']['weaknesses'])} points")
     print(f"  Opportunities: {len(result['swot_analysis']['opportunities'])} points")

@@ -3,7 +3,7 @@
 Generates ASCII tables, risk matrix displays, and formatted summaries.
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict
 from datetime import datetime
 
 
@@ -88,7 +88,7 @@ def generate_label_comparison_table(label_data: Dict) -> str:
             wp_count = str(len(dl.get('warnings_precautions', [])))
             ar_count = str(len(dl.get('adverse_reactions', [])))
             fda = 'Y' if dl.get('fda_found') else 'N'
-            ema = 'Y' if dl.get('ema_found') else 'N'
+            ema = {True: 'Y', False: 'N'}.get(dl.get('ema_found'), '?')
             lines.append(f"{name:<25} {bbw:<6} {wp_count:<10} {ar_count:<10} {fda:<5} {ema:<5}")
         lines.append("")
 
@@ -349,7 +349,7 @@ def generate_full_report(
     date = datetime.now().strftime('%Y-%m-%d')
 
     lines.append("=" * 100)
-    lines.append(f"DRUG SAFETY INTELLIGENCE REPORT")
+    lines.append("DRUG SAFETY INTELLIGENCE REPORT")
     lines.append(f"Query: {query_desc} | Drugs: {drug_count} | Date: {date}")
     lines.append("=" * 100)
 

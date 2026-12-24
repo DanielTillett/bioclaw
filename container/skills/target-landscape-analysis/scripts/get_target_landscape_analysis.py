@@ -17,11 +17,10 @@ Future Phases:
 
 import sys
 import os
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 
 # Add script directory for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mcp_client import McpClient
 
@@ -32,7 +31,6 @@ from target_utils import (
     get_genetic_validation
 )
 from drug_utils import (
-    search_drugs_by_target,
     search_drugs_hybrid,
     get_drug_details_batch,
     classify_drugs_by_status,
@@ -45,19 +43,13 @@ from trial_utils import (
     generate_trial_intelligence_summary
 )
 from regulatory_utils import (
-    get_regulatory_status_batch,
-    classify_by_regulatory_status,
-    get_regulatory_timeline
+    get_regulatory_status_batch
 )
 from company_utils import (
-    aggregate_by_company,
-    get_top_companies,
-    generate_company_summary
+    aggregate_by_company
 )
 from safety_utils import (
     get_safety_profile_batch,
-    classify_by_safety_risk,
-    calculate_safety_risk_score,
     aggregate_class_wide_safety
 )
 from visualization_utils import (
@@ -130,7 +122,7 @@ def get_target_landscape_analysis(
             'fda': ('fda_info', {
                 'fda_lookup': {'method': 'lookup_drug'},
             }),
-            'ema': ('ema_data', {
+            'ema': ('ema_info', {
                 'ema_search': {'method': 'search_medicines'},
             }),
         }
@@ -255,7 +247,6 @@ def get_target_landscape_analysis(
     strategy_used = drugs_search.get('strategy', 'unknown')
 
     if progress_callback:
-        tier_label = f"Tier {tier}" if tier else "No data"
         progress_callback(30, f"Found {drugs_search['total']} drugs (strategy: {strategy_used})")
 
     # Step 5: Get drug details
@@ -552,7 +543,7 @@ Examples:
     target_input = " ".join(args.target)
 
     print(f"\n{'='*80}")
-    print(f"TARGET LANDSCAPE ANALYSIS - COMPLETE (Phases 1-3)")
+    print("TARGET LANDSCAPE ANALYSIS - COMPLETE (Phases 1-3)")
     print(f"{'='*80}\n")
 
     result = get_target_landscape_analysis(

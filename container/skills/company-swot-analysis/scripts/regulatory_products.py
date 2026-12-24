@@ -8,10 +8,15 @@ This module provides functions for:
 - Getting EMA (European) approved products
 """
 
+import sys
+from pathlib import Path
 import re
 from collections import Counter
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from _shared.ema_identity import matches_ema_substance
 
 # All MCP functions are now accessed via mcp_funcs parameter
 # No direct imports from mcp.servers.* allowed
@@ -49,7 +54,6 @@ def get_approved_products(company_name: str, drug_names: List[str] = None, mcp_f
     validated_products = {}  # Products validated to belong to this company
 
     # Normalize company name for matching
-    company_lower = company_name.lower()
     # Extract key identifying words (skip common suffixes)
     company_words = [w.lower() for w in company_name.split()
                      if len(w) >= 3 and w.lower() not in ('inc', 'inc.', 'corp', 'ltd', 'llc', 'co', 'company', 'pharmaceuticals', 'pharma', 'the')]
@@ -207,7 +211,7 @@ def get_approved_products(company_name: str, drug_names: List[str] = None, mcp_f
                     except Exception:
                         pass
 
-            except Exception as e:
+            except Exception:
                 # Drug not found in FDA - that's okay, might be investigational
                 continue
 
@@ -264,7 +268,7 @@ def get_approved_products(company_name: str, drug_names: List[str] = None, mcp_f
         # STEP 2: Search by manufacturer name ONLY if we have few results from drug search
         # Use validated matching to avoid false positives
         if len(all_products) < 3 and company_words:
-            print(f"   Few products found, trying manufacturer search with validation...")
+            print("   Few products found, trying manufacturer search with validation...")
 
             # Build search with the most distinctive company word
             # Prefer longer words as they're more specific
@@ -497,7 +501,6 @@ def get_patent_data(product_names: List[str], mcp_funcs: Dict[str, Any] = None) 
 
             patent_data = patent_result.get('data', {})
             patents = patent_data.get('patents', [])
-            exclusivity = patent_data.get('exclusivity', [])
 
             if not patents:
                 continue
@@ -537,7 +540,7 @@ def get_patent_data(product_names: List[str], mcp_funcs: Dict[str, Any] = None) 
                 all_expiry_dates.extend(expiry_dates)
                 print(f"   ✓ {product_name}: {len(expiry_dates)} patents, expires {earliest.strftime('%b %Y')} - {latest.strftime('%b %Y')}")
 
-        except Exception as e:
+        except Exception:
             # Skip products that fail - likely biologics or API issues
             continue
 
@@ -640,7 +643,6 @@ def get_ema_products(company_name: str, drug_names: List[str] = None, fda_produc
     }
 
     # Normalize company name for MAH validation
-    company_lower = company_name.lower()
     company_words = [w.lower() for w in company_name.split()
                      if len(w) >= 3 and w.lower() not in ('inc', 'inc.', 'corp', 'ltd', 'llc', 'co', 'company', 'pharmaceuticals', 'pharma', 'the', 'gmbh')]
 
@@ -690,7 +692,7 @@ def get_ema_products(company_name: str, drug_names: List[str] = None, fda_produc
 
         # Only include authorized products
         status_lower = status.lower() if status else ''
-        if status and status_lower not in ('authorised', 'authorized', 'approved', 'active', 'valid'):
+        if status_lower != 'authorised' or med.get('category', 'Human') != 'Human':
             return None
 
         # MAH (Marketing Authorization Holder) validation
@@ -716,6 +718,7 @@ def get_ema_products(company_name: str, drug_names: List[str] = None, fda_produc
     try:
         # Combine drug names from pipeline with FDA product names for comprehensive search
         # FDA products are often also approved in EMA under same or similar names
+        errors = []
         all_search_terms = set()
         for name in drug_names[:15]:
             if name and len(name) >= 3:
@@ -741,10 +744,14 @@ def get_ema_products(company_name: str, drug_names: List[str] = None, fda_produc
                     name=drug_name
                 )
 
-                if isinstance(result, dict) and result.get('found'):
+                if not isinstance(result, dict) or 'found' not in result:
+                    raise RuntimeError('EMA name lookup failed')
+                if result.get('ambiguous'):
+                    errors.append(f'Ambiguous product name {drug_name}')
+                if result.get('found'):
                     # EMA returns medicine data in 'medicine' key
                     med_data = result.get('medicine', {})
-                    if isinstance(med_data, dict) and med_data:
+                    if isinstance(med_data, dict) and (med_data.get('name_of_medicine') or '').casefold() == drug_name.casefold():
                         # Validate MAH for exact name matches
                         product = extract_medicine_data(med_data, drug_name, validate_mah=True)
                         if product and product['name'] not in all_products:
@@ -754,7 +761,7 @@ def get_ema_products(company_name: str, drug_names: List[str] = None, fda_produc
                             print(f"   Found via trade name: {product['name']}")
 
             except Exception as e:
-                pass  # Not found by trade name, try active substance
+                errors.append(str(e))
 
             # Strategy 2: Try search_medicines with active_substance (for INN/generic names)
             # This can return multiple products - MUST validate MAH to avoid false positives
@@ -763,27 +770,29 @@ def get_ema_products(company_name: str, drug_names: List[str] = None, fda_produc
                     method='search_medicines',
                     active_substance=drug_name,
                     status='Authorised',
-                    limit=10
+                    limit=10000
                 )
 
-                if isinstance(result, dict):
-                    # EMA returns results in 'results' key (not 'data')
-                    medicines = result.get('results', [])
-                    if isinstance(medicines, list) and medicines:
-                        validated_count = 0
-                        for med in medicines:
-                            # VALIDATE MAH - active substance search can return products from other companies
-                            product = extract_medicine_data(med, drug_name, validate_mah=True)
-                            if product and product['name'] not in all_products:
-                                all_products[product['name']] = product
-                                if product['therapeutic_area']:
-                                    therapeutic_areas[product['therapeutic_area']] += 1
-                                validated_count += 1
-                        if validated_count > 0:
-                            print(f"   EMA active substance search: {validated_count}/{len(medicines)} validated for {drug_name}")
+                if not isinstance(result, dict) or not isinstance(result.get('results'), list):
+                    raise RuntimeError('EMA substance lookup failed')
+                medicines = result['results']
+                if medicines:
+                    validated_count = 0
+                    for med in medicines:
+                        if not matches_ema_substance(med, drug_name):
+                            continue
+                        # VALIDATE MAH - active substance search can return products from other companies
+                        product = extract_medicine_data(med, drug_name, validate_mah=True)
+                        if product and product['name'] not in all_products:
+                            all_products[product['name']] = product
+                            if product['therapeutic_area']:
+                                therapeutic_areas[product['therapeutic_area']] += 1
+                            validated_count += 1
+                    if validated_count > 0:
+                        print(f"   EMA active substance search: {validated_count}/{len(medicines)} validated for {drug_name}")
 
             except Exception as e:
-                pass  # Not found by active substance either
+                errors.append(str(e))
 
         products = list(all_products.values())
 
@@ -797,7 +806,8 @@ def get_ema_products(company_name: str, drug_names: List[str] = None, fda_produc
             'products': products[:20],
             'product_names': [p['name'] for p in products[:20]],
             'therapeutic_areas': dict(therapeutic_areas.most_common(10)),
-            'success': True
+            'success': not errors,
+            'lookup_errors': errors
         }
     except Exception as e:
         import traceback

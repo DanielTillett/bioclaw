@@ -1,12 +1,10 @@
 import sys
 import os
-import re
 import random
 from collections import defaultdict
 
 # Add script directory to path for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Import constants from local module
 from constants import (
@@ -22,13 +20,9 @@ from drug_utils import (
 
 # Import brand name lookup utilities from local module
 from brand_lookup import (
-    get_drug_synonyms,
-    extract_brand_name_from_description,
     get_brand_name_from_pubchem,
     get_brand_name_from_fda,
-    verify_fda_approval,
     get_brand_name_from_ema,
-    get_brand_name_from_drugbank,
     get_all_fda_approved_for_indication,
     get_all_ema_approved_for_indication,
     get_drug_base_name,
@@ -38,8 +32,6 @@ from brand_lookup import (
 # Import regulatory checking utilities from local module
 from regulatory_checks import (
     check_fda_approval_for_indication,
-    check_fda_approval,
-    check_ema_approval,
     check_ema_approval_for_indication,
 )
 
@@ -111,7 +103,7 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
             'fda': ('fda_info', {
                 'fda_lookup': {'method': 'lookup_drug'},
             }),
-            'ema': ('ema_data', {
+            'ema': ('ema_info', {
                 'ema_search': {'method': 'search_medicines'},
             }),
             'pubchem': ('pubchem', {
@@ -119,7 +111,7 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
                 'pubchem_synonyms': {'method': 'get_compound_synonyms'},
             }),
             'drugbank': ('drugbank_info', {
-                'drugbank_get_products': {'method': 'get_drug_details'},
+                'drugbank_get_products': {'method': 'get_products'},
                 'drugbank_search_indication': {'method': 'search_by_indication'},
             }),
             'nlm': ('nlm_ct_codes', {
@@ -150,7 +142,7 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
     progress.start_step('init', f"Analyzing drug pipeline for: {indication}")
 
     # Step 0: Resolve synonyms for comprehensive search
-    print(f"\n📖 Resolving indication synonyms via NLM...")
+    print("\n📖 Resolving indication synonyms via NLM...")
     progress.start_step('synonyms', "Resolving indication synonyms via NLM...")
     synonyms = resolve_indication_synonyms(indication, mcp_funcs)
 
@@ -172,31 +164,30 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
     }
 
     # Step 1: Search each phase separately
-    print(f"\n📊 Step 1: Discovering active drug trials by phase...")
+    print("\n📊 Step 1: Discovering active drug trials by phase...")
     progress.start_step('discovery', "Discovering active drug trials by phase...")
 
     phase_nct_ids = {}
-    total_trials = 0
 
     for i, (phase_name, phase_code) in enumerate(PHASES.items(), 1):
         progress.report_phase_discovery(i, len(PHASES))
         nct_ids = search_phase_trials(condition_query, phase_code, mcp_funcs=mcp_funcs)
         phase_nct_ids[phase_name] = nct_ids
         count = len(nct_ids)
-        total_trials += count
         print(f"  {phase_name}: {count:,} trials")
 
+    total_trials = len(set().union(*phase_nct_ids.values()))
     progress.complete_step("Phase discovery complete")
 
     print(f"✓ Total: {total_trials:,} active drug trials across all phases")
 
     # Step 2: Apply sampling per phase if specified
-    sample_size = 0
     for phase_name in PHASES.keys():
         nct_ids = phase_nct_ids[phase_name]
         if sample_per_phase and len(nct_ids) > sample_per_phase:
             phase_nct_ids[phase_name] = random.sample(nct_ids, sample_per_phase)
-        sample_size += len(phase_nct_ids[phase_name])
+
+    sample_size = len(set().union(*phase_nct_ids.values()))
 
     if sample_per_phase:
         print(f"✓ Sampling up to {sample_per_phase} trials per phase ({sample_size} total)")
@@ -229,11 +220,11 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
     total_enrollment = 0
 
     # Step 3: Fetch detailed trial info SEQUENTIALLY (accurate but slower)
-    print(f"\n💊 Step 2: Fetching detailed trial information by phase...")
+    print("\n💊 Step 2: Fetching detailed trial information by phase...")
     progress.start_step('trial_details', f"Fetching detailed info for {sample_size} trials...")
 
     # Track overall progress across all phases
-    trials_processed_total = 0
+    trial_cache = {}
 
     for phase_name in PHASES.keys():
         nct_ids = phase_nct_ids[phase_name]
@@ -244,17 +235,16 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
         processed_in_phase = 0
 
         for i, nct_id in enumerate(nct_ids):
-            # Report granular progress (every trial matters for accurate progress)
-            trials_processed_total += 1
-            if sample_size > 0:
-                progress.report_trial_progress(trials_processed_total, sample_size, phase_name)
-
             # Console progress indicator
             if (i + 1) % 20 == 0:
                 print(f"    {phase_name}: {i + 1}/{len(nct_ids)} processed...")
 
             try:
-                trial_detail = get_trial_detail(nct_id, mcp_funcs=mcp_funcs)
+                first_visit = nct_id not in trial_cache
+                if first_visit:
+                    trial_cache[nct_id] = get_trial_detail(nct_id, mcp_funcs=mcp_funcs)
+                    progress.report_trial_progress(len(trial_cache), sample_size, phase_name)
+                trial_detail = trial_cache[nct_id]
 
                 # Extract data using helper functions
                 sponsor_original = extract_sponsor_from_trial(trial_detail)
@@ -266,28 +256,23 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
                 if drug_interventions:
                     phase_breakdown[phase_name]['trials'] += 1
                     phase_breakdown[phase_name]['enrollment'] += enrollment
-                    total_enrollment += enrollment
-                    total_processed += 1
                     processed_in_phase += 1
-
-                    # Track sponsor type
-                    sponsor_type_summary[sponsor_type] += 1
-
-                    # Track by company
-                    company_data[sponsor]['trials'] += 1
+                    cleaned = {
+                        name for drug in drug_interventions
+                        for name in clean_drug_name_for_display(drug) if name
+                    }
+                    phase_breakdown[phase_name]['drugs'].update(cleaned)
                     company_data[sponsor]['phases'].add(phase_name)
-                    company_data[sponsor]['type'] = sponsor_type
-                    company_data[sponsor]['enrollment'] += enrollment
-
-                    for drug in drug_interventions:
-                        # Clean drug name for display (handles combinations, strips formulations, filters non-drugs)
-                        cleaned_drugs = clean_drug_name_for_display(drug)
-                        for drug_clean in cleaned_drugs:
-                            if drug_clean:
-                                phase_breakdown[phase_name]['drugs'].add(drug_clean)
-                                all_drugs.add(drug_clean)
-                                company_data[sponsor]['drugs'].add(drug_clean)
-            except Exception as e:
+                    if first_visit:
+                        total_enrollment += enrollment
+                        total_processed += 1
+                        sponsor_type_summary[sponsor_type] += 1
+                        company_data[sponsor]['trials'] += 1
+                        company_data[sponsor]['type'] = sponsor_type
+                        company_data[sponsor]['enrollment'] += enrollment
+                        company_data[sponsor]['drugs'].update(cleaned)
+                        all_drugs.update(cleaned)
+            except Exception:
                 continue  # Skip failed trials
 
         drugs_in_phase = len(phase_breakdown[phase_name]['drugs'])
@@ -304,13 +289,14 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
     # Step 3: Cross-check with FDA and EMA for approved drugs (optional)
     approved_drugs = []
     ema_approved_drugs = []
+    ema_errors = {}
 
     if skip_regulatory:
-        print(f"\n🏛️  Step 3: Skipping regulatory checks (skip_regulatory=True)")
+        print("\n🏛️  Step 3: Skipping regulatory checks (skip_regulatory=True)")
         progress.start_step('regulatory', "Skipping regulatory checks...")
         progress.complete_step()
     else:
-        print(f"\n🏛️  Step 3: Cross-checking FDA & EMA for approved drugs...")
+        print("\n🏛️  Step 3: Cross-checking FDA & EMA for approved drugs...")
         progress.start_step('regulatory', "Preparing regulatory checks...")
 
         # Track normalized name -> original names mapping (for attribution)
@@ -370,7 +356,9 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
 
             # EMA check - indication-specific
             ema_result = check_ema_approval_for_indication(normalized_name, synonyms, mcp_funcs=mcp_funcs)
-            if ema_result['approved']:
+            if ema_result['approved'] is None:
+                ema_errors[normalized_name] = ema_result['error']
+            elif ema_result['approved']:
                 ema_approved_normalized.add(normalized_name)
 
         # Build approved drug lists from normalized matches
@@ -437,7 +425,7 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
         company_data[company]['approved'] = company_approved_count
 
     # Step 4: Create visualization
-    print(f"\n📈 Step 4: Creating pipeline visualization...")
+    print("\n📈 Step 4: Creating pipeline visualization...")
     progress.start_step('visualization', "Creating pipeline visualization...")
 
     # Build phase breakdown dict with counts
@@ -463,7 +451,11 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
 
     # Now returns dict: {generic_name: brand_name}
     all_fda_approved_dict = get_all_fda_approved_for_indication(synonyms, mcp_funcs)
-    all_ema_approved_dict = get_all_ema_approved_for_indication(synonyms, mcp_funcs)
+    try:
+        all_ema_approved_dict = get_all_ema_approved_for_indication(synonyms, mcp_funcs)
+    except Exception as exc:
+        ema_errors['indication_search'] = str(exc)
+        all_ema_approved_dict = {}
 
     progress.update_step(0.5, "Building brand name mappings...")
 
@@ -567,10 +559,18 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
         ema_in_trials_base=ema_in_trials_base,
     )
 
+    if ema_errors:
+        regulatory_data['ema_lookup_errors'] = ema_errors
+        for entry in regulatory_data['drugs']:
+            if not entry['in_ema']:
+                entry['in_ema'] = None
+        regulatory_data['summary']['ema'] = None
+        regulatory_data['summary']['both'] = None
+
     progress.update_step(0.9, "Building pipeline highlights...")
 
     # Build pipeline highlights (unapproved/novel drugs by phase)
-    pipeline_highlights = build_pipeline_highlights(
+    pipeline_highlights = {} if ema_errors else build_pipeline_highlights(
         phase_breakdown=phase_breakdown,
         fda_approved=all_fda_approved_merged,
         ema_approved=all_ema_approved_merged,
@@ -611,6 +611,7 @@ def get_indication_drug_pipeline_breakdown(indication: str, sample_per_phase: in
         'total_enrollment': total_enrollment,
         'approved_drugs': approved_drugs,
         'ema_approved_drugs': ema_approved_drugs,
+        'ema_lookup_errors': ema_errors,
         'regulatory_status': regulatory_data,  # Structured data for HTML rendering
         'pipeline_highlights': pipeline_highlights,  # Unapproved/novel drugs by phase
         'sponsor_breakdown': sponsor_type_summary,
@@ -666,6 +667,8 @@ if __name__ == "__main__":
     print(f"Coverage: {result['sample_size']} of {result['total_trials']:,} trials ({coverage}%)")
     print(f"Identified {result['total_unique_drugs']} unique drug interventions")
     print(f"Target enrollment: {result['total_enrollment']:,} patients")
+    if result["ema_lookup_errors"]:
+        print("EMA results incomplete", result["ema_lookup_errors"])
     print(f"FDA approved: {len(result['approved_drugs'])} | EMA approved: {len(result['ema_approved_drugs'])}")
     sb = result['sponsor_breakdown']
     print(f"Sponsors: Industry={sb['Industry']}, Academic={sb['Academic']}, Government={sb['Government']}")

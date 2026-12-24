@@ -477,7 +477,7 @@ Biomarkers: ER/PR/HER2 status, Ki-67, Oncotype DX score, TMB, PD-L1
 
 1. mcp__opentargets__opentargets_info(method: "search_diseases", query: "breast carcinoma")
 2. mcp__nlm__nlm_ct_codes(method: "ncbi-genes", query: "BRCA1")
-3. mcp__chembl__chembl_info(method: "drug_search", query: "breast cancer", limit: 30)
+3. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "breast cancer", limit: 30)
 4. mcp__fda__fda_info(method: "search_devices", query: "companion diagnostic breast cancer")
 5. mcp__ctgov__ctgov_info(method: "search_by_condition", condition: "triple negative breast cancer", status: "RECRUITING")
 
@@ -581,7 +581,7 @@ Biomarkers: LDL-C, Lp(a), coronary calcium score, hsCRP, polygenic risk score
 
 1. mcp__opentargets__opentargets_info(method: "search_diseases", query: "coronary artery disease")
 2. mcp__drugbank__drugbank_info(method: "search_by_target", target: "PCSK9")
-3. mcp__chembl__chembl_info(method: "drug_search", query: "PCSK9 inhibitor", limit: 10)
+3. mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "PCSK9 inhibitor", limit: 10)
 
 Stratification: Familial hypercholesterolemia (LDLR/APOB/PCSK9) → PCSK9i + high-intensity statin
                 Elevated Lp(a) → emerging Lp(a)-lowering trials

@@ -145,13 +145,13 @@ def _parse_opentargets_text(text: str) -> Dict[str, Any]:
     loc_match = re.search(r'\*\*Subcellular Locations?:\*\*\s*(.+?)(?:\n\n|\n\*\*|$)', text, re.DOTALL)
     if loc_match:
         locations = [loc.strip().strip('- ') for loc in loc_match.group(1).split('\n') if loc.strip()]
-        result['subcellular_locations'] = [l for l in locations if l]
+        result['subcellular_locations'] = [location for location in locations if location]
 
     # Extract safety liabilities section
     safety_match = re.search(r'(?:Safety|Known Safety).*?:(.*?)(?:\n\n|\n#{2,}|$)', text, re.DOTALL | re.IGNORECASE)
     if safety_match:
-        liabilities = [l.strip().strip('- ') for l in safety_match.group(1).split('\n') if l.strip()]
-        result['safety_liabilities'] = [l for l in liabilities if l and len(l) > 3]
+        liabilities = [liability.strip().strip('- ') for liability in safety_match.group(1).split('\n') if liability.strip()]
+        result['safety_liabilities'] = [liability for liability in liabilities if liability and len(liability) > 3]
 
     # Extract tractability
     tract_match = re.search(r'(?:Tractability|Druggability).*?:(.*?)(?:\n\n|\n#{2,}|$)', text, re.DOTALL | re.IGNORECASE)
@@ -172,6 +172,12 @@ def _extract_expression_from_json(details: Dict) -> List[Dict]:
     """
     expressions = []
     target_data = details.get('data', {}).get('target', details)
+    baseline = target_data.get('baselineExpression') or {}
+    for row in baseline.get('rows') or []:
+        tissue = row.get('tissueBiosampleFromSource')
+        if tissue and (row.get('median') or 0) > 0:
+            expressions.append({'tissue': tissue, 'organ_system': _classify_tissue(tissue) or 'Other',
+                                'median': row['median'], 'unit': row.get('unit'), 'datatype': row.get('datatypeId')})
     expression_data = target_data.get('expressions', [])
 
     for expr in expression_data:
@@ -237,7 +243,7 @@ def analyze_target_biology(
 
     # Step 1: Resolve target identity
     try:
-        search_result = opentargets_search_func(method='search_targets', query=target_name, limit=5)
+        search_result = opentargets_search_func(method='search_targets', query=target_name, size=5)
     except Exception as e:
         result['error'] = f"OpenTargets search failed: {e}"
         return result
@@ -251,11 +257,16 @@ def analyze_target_biology(
         if gene_match:
             result['gene_symbol'] = gene_match.group(1)
     elif isinstance(search_result, dict):
-        targets = search_result.get('targets', search_result.get('results', []))
+        if search_result.get('error'):
+            result['error'] = str(search_result['error'])
+            return result
+        targets = search_result.get('data', {}).get('search', {}).get('hits')
+        if targets is None:
+            targets = search_result.get('targets', search_result.get('results', []))
         if targets and isinstance(targets, list) and len(targets) > 0:
             first = targets[0]
             result['ensembl_id'] = first.get('ensembl_id', first.get('id'))
-            result['gene_symbol'] = first.get('gene_symbol', first.get('approvedSymbol'))
+            result['gene_symbol'] = first.get('name') or first.get('gene_symbol') or first.get('approvedSymbol')
 
     if not result['ensembl_id']:
         result['error'] = f"Could not resolve target: {target_name}"
@@ -268,13 +279,16 @@ def analyze_target_biology(
 
     # Step 2: Get detailed target info
     try:
-        details = opentargets_get_target_func(target_id=result['ensembl_id'])
+        details = opentargets_get_target_func(id=result['ensembl_id'])
     except Exception as e:
         result['error'] = f"OpenTargets details failed: {e}"
         if tracker:
             tracker.complete_step(f"Target details error: {e}")
         return result
 
+    if not details:
+        result['error'] = 'Open Targets details unavailable'
+        return result
     if isinstance(details, str):
         parsed = _parse_opentargets_text(details)
         result['target_class'] = parsed.get('target_class')
@@ -285,8 +299,22 @@ def analyze_target_biology(
         if parsed.get('target_name'):
             result['target_name'] = parsed['target_name']
     elif isinstance(details, dict):
-        result['target_class'] = details.get('target_class', details.get('targetClass'))
-        result['safety_liabilities'] = details.get('safety_liabilities', [])
+        target = details.get('data', {}).get('target')
+        if not target or details.get('error') or details.get('errors'):
+            result['error'] = 'Open Targets details unavailable'
+            return result
+        result['target_name'] = target.get('approvedName') or target_name
+        result['gene_symbol'] = target.get('approvedSymbol') or result['gene_symbol']
+        result['target_class'] = ', '.join(c['label'] for c in target.get('targetClass') or [] if c.get('label'))
+        result['safety_liabilities'] = [
+            row['event'] for row in target.get('safetyLiabilities') or [] if row.get('event')
+        ]
+        result['tractability'] = target.get('tractability') or []
+        result['ko_phenotypes'] = [
+            {'phenotype': row['modelPhenotypeLabel'],
+             'severity': _classify_phenotype_severity(row['modelPhenotypeLabel'])}
+            for row in target.get('mousePhenotypes') or [] if row.get('modelPhenotypeLabel')
+        ]
 
         # Use native JSON expression data (with anatomicalSystems/organs)
         expressions = _extract_expression_from_json(details)
@@ -324,7 +352,8 @@ def analyze_target_biology(
                         'tissues': [],
                         'risk_level': 'monitor',
                     }
-                result['organ_toxicity_map'][organ]['tissues'].append(expr['tissue'])
+                if expr['tissue'] not in result['organ_toxicity_map'][organ]['tissues']:
+                    result['organ_toxicity_map'][organ]['tissues'].append(expr['tissue'])
 
     # Step 4: Extract KO phenotypes
     if isinstance(details, str):

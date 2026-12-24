@@ -466,7 +466,7 @@ Unfavorable characteristics:
    mcp__drugbank__drugbank_info(method: "search_by_target", target: "target_name")
    → What's already approved or in development?
 
-3. mcp__chembl__chembl_info(method: "drug_search", query: "disease_name", limit: 30)
+3. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "disease_name", limit: 30)
    → All drugs for this indication in ChEMBL
 
 4. Cross-reference with trials:

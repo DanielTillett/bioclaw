@@ -225,7 +225,7 @@ Interaction categories:
    -> All validated targets for the disease, cross-reference with SVG list
 
 2. Identify therapeutic opportunities per domain:
-   mcp__chembl__chembl_info(method: "drug_search", query: "DISEASE_NAME", limit: 30)
+   mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "DISEASE_NAME", limit: 30)
    -> Approved and investigational drugs
 
 3. Clinical pipeline for spatially identified targets:
@@ -291,7 +291,7 @@ Characterize the spatial immune landscape:
    mcp__drugbank__drugbank_info(method: "search_by_target", target: "PD-L1")
    -> Approved checkpoint inhibitors
 
-   mcp__chembl__chembl_info(method: "drug_search", query: "checkpoint inhibitor", limit: 20)
+   mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "checkpoint inhibitor", limit: 20)
    -> All checkpoint-targeting compounds
 
 3. Spatial immune patterns:

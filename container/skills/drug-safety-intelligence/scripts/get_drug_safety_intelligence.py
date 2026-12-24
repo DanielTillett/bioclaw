@@ -28,8 +28,7 @@ import argparse
 from typing import Dict, Any, List, Optional
 
 # Add script directory to path for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mcp_client import McpClient
 from progress_tracker import create_progress_tracker
@@ -46,7 +45,6 @@ from dynamic_vocabulary import (
     faers_terms_to_warning_vocabulary,
     faers_terms_to_ar_vocabulary,
     build_canonical_map_from_faers,
-    fuzzy_match_to_faers,
 )
 
 
@@ -103,10 +101,9 @@ def _resolve_drugs_via_opentargets(
         drugs = []
         for row in rows:
             name = row.get('prefName', '')
-            phase = row.get('phase', 0)
-            drug_type = row.get('drugType', '')
+            phase = row.get('phase')
 
-            if not name or phase < min_phase:
+            if not name or phase is None or phase < min_phase:
                 continue
 
             # Normalize: skip salt forms / duplicates
@@ -143,7 +140,7 @@ def _resolve_drugs_via_chembl(
     drugs = [drug_name]
     try:
         # Step 1: Find the drug in ChEMBL
-        result = chembl_drug_search_func(method='drug_search', query=drug_name, limit=5)
+        result = chembl_drug_search_func(method='drug_search', search_type='molecule_name', query=drug_name, limit=5)
         if not result or not result.get('results'):
             return drugs
 
@@ -166,18 +163,12 @@ def _resolve_drugs_via_chembl(
             return drugs
 
         target_chembl_id = mech['mechanisms'][0].get('target_chembl_id')
-        moa = mech['mechanisms'][0].get('mechanism_of_action', '')
 
         if not target_chembl_id:
             return drugs
 
         # Step 3: Search for the target to get its name, then search drugs
-        target_result = chembl_target_search_func(
-            method='target_search', query=target_chembl_id, limit=1
-        )
-        target_name = ''
-        if target_result and target_result.get('targets'):
-            target_name = target_result['targets'][0].get('pref_name', '')
+        chembl_target_search_func(method='target_search', query=target_chembl_id, limit=1)
 
         # For now, return what we have — ChEMBL doesn't easily enumerate
         # all drugs by target without heavy API calls
@@ -191,7 +182,7 @@ def _resolve_drugs_via_chembl(
 def _resolve_drugs_from_drugbank(drugbank_search_func, target_name: str) -> List[str]:
     """Resolve target name to list of drug names via DrugBank (legacy fallback)."""
     try:
-        result = drugbank_search_func(method='search_by_target', query=target_name, limit=20)
+        result = drugbank_search_func(method='search_by_target', target=target_name, limit=20)
         if not result:
             return []
 
@@ -310,13 +301,13 @@ def get_drug_safety_intelligence(
             'fda': ('fda_info', {
                 'fda_lookup': {'method': 'lookup_drug'},
             }),
-            'ema': ('ema_data', {
+            'ema': ('ema_info', {
                 'ema_search': {'method': 'search_medicines'},
             }),
             'opentargets': ('opentargets_info', {
                 'opentargets_search': {'method': 'search_targets'},
-                'opentargets_get_target': {'method': 'get_target'},
-                'opentargets_get_associations': {'method': 'get_associations'},
+                'opentargets_get_target': {'method': 'get_target_details'},
+                'opentargets_get_associations': {'method': 'get_target_disease_associations'},
             }),
             'ctgov': ('ct_gov_studies', {
                 'ctgov_search': {'method': 'search'},
@@ -331,10 +322,10 @@ def get_drug_safety_intelligence(
                 'cdc_health_data': {},
             }),
             'chembl': ('chembl_info', {
-                'chembl_drug_search': {'method': 'molecule_search'},
-                'chembl_get_mechanism': {'method': 'mechanism_search'},
+                'chembl_drug_search': {'method': 'drug_search', 'search_type': 'molecule_name'},
+                'chembl_get_mechanism': {'method': 'get_mechanism'},
                 'chembl_target_search': {'method': 'target_search'},
-                'chembl_get_admet': {'method': 'molecule_search'},
+                'chembl_get_admet': {'method': 'get_admet'},
             }),
         }
         for srv_name, (tool_name, funcs) in _server_map.items():
@@ -349,7 +340,7 @@ def get_drug_safety_intelligence(
                             return c.call(t, **merged)
                         return fn
                     mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
-            except Exception as e:
+            except Exception:
                 pass  # Optional servers silently skipped
         print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
 
@@ -437,7 +428,7 @@ def get_drug_safety_intelligence(
             tracker.update_step(0.2, f"Looking up {drug_name} mechanism via ChEMBL...")
             try:
                 # Find ChEMBL ID
-                cresult = chembl_drug_search(method='drug_search', query=drug_name, limit=3)
+                cresult = chembl_drug_search(method='drug_search', search_type='molecule_name', query=drug_name, limit=3)
                 if cresult and cresult.get('results'):
                     chembl_id = None
                     for r in cresult['results']:
@@ -752,7 +743,7 @@ Examples:
         print(f"[{pct:3d}%] {msg}")
 
     print(f"\n{'=' * 80}")
-    print(f"DRUG SAFETY INTELLIGENCE ANALYSIS")
+    print("DRUG SAFETY INTELLIGENCE ANALYSIS")
     print(f"{'=' * 80}\n")
 
     # BioClaw: mcp_funcs=None triggers auto-init via McpClient
@@ -777,7 +768,7 @@ Examples:
     rm = result.get('risk_matrix', {})
     summary = rm.get('summary', {})
     print(f"\n{'=' * 80}")
-    print(f"ANALYSIS COMPLETE")
+    print("ANALYSIS COMPLETE")
     print(f"Risks: {summary.get('total_risks_identified', 0)} total "
           f"({summary.get('high_risk_count', 0)} HIGH, "
           f"{summary.get('moderate_risk_count', 0)} MODERATE, "

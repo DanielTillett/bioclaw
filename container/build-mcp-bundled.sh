@@ -57,10 +57,15 @@ for srv in "${MCP_SERVERS[@]}"; do
 
   if [ -n "$srv_path" ] && [ -d "$srv_path/build" ]; then
     mkdir -p "$dest"
-    cp -r "$srv_path/build" "$dest/build"
+    cp -R "$srv_path/build" "$dest/build"
     cp "$srv_path/package.json" "$dest/package.json" 2>/dev/null || true
+    if [ "$srv" = fda ] && [ -f "$srv_path/fda-config.json" ]; then
+      cp "$srv_path/fda-config.json" "$dest/"
+    fi
     staged=$((staged + 1))
     echo "  ✓ ${srv} (from $srv_path)"
+  elif [ "$srv" = fda ]; then
+    echo "  ✓ fda (built from included source)"
   else
     skipped=$((skipped + 1))
     if [ -n "$srv_path" ]; then
@@ -74,12 +79,6 @@ done
 echo ""
 echo "Staged: ${staged} servers, Skipped: ${skipped}"
 echo ""
-
-if [ "$staged" -eq 0 ]; then
-  echo "WARNING: No MCP servers were staged. The image will work but without any MCP tools."
-  echo "Make sure your .env has *_MCP_SERVER_PATH variables pointing to built MCP servers."
-  echo ""
-fi
 
 echo "=== Building Docker image ==="
 echo "Image: ${IMAGE_NAME}:${TAG}"

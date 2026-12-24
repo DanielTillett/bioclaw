@@ -95,7 +95,7 @@ describe('pdf-reader skill package', () => {
       'utf-8',
     );
 
-    expect(content).toContain('FROM node:22-slim');
+    expect(content).toContain('FROM node:26-slim');
     expect(content).toContain('chromium');
     expect(content).toContain('agent-browser');
     expect(content).toContain('WORKDIR /app');

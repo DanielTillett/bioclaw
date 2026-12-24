@@ -1,0 +1,6 @@
+**/node_modules
+**/.env
+**/__pycache__
+agent-runner/dist
+fda-mcp/build
+fda-mcp/data

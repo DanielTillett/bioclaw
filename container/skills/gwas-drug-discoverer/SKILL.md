@@ -504,7 +504,7 @@ Cross-ancestry replication scenarios:
 4. mcp__fda__fda_info(method: "search_drugs", query: "disease_name", limit: 20)
    -> Already approved therapies for this indication
 
-5. mcp__chembl__chembl_info(method: "drug_search", query: "disease_name", limit: 30)
+5. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "disease_name", limit: 30)
    -> Full drug landscape in ChEMBL
 
 6. Identify white space:

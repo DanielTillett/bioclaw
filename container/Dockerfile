@@ -1,7 +1,18 @@
 # NanoClaw Agent Container
 # Runs Claude Agent SDK in isolated Linux VM with browser automation
 
-FROM node:22-slim
+FROM node:26-slim AS fda
+WORKDIR /fda
+COPY fda-mcp/package*.json ./
+RUN npm ci --ignore-scripts
+COPY fda-mcp/tsconfig.json fda-mcp/fda-config.json fda-mcp/LICENSE ./
+COPY fda-mcp/src ./src
+RUN npm run build && npm prune --omit=dev --ignore-scripts
+
+FROM node:26-slim
+COPY --from=fda /fda/build /opt/fda-default/build
+COPY --from=fda /fda/node_modules /opt/fda-default/node_modules
+COPY --from=fda /fda/package.json /fda/fda-config.json /fda/LICENSE /opt/fda-default/
 
 # Install system dependencies for Chromium and PDF tools
 RUN apt-get update && apt-get install -y \
@@ -62,10 +73,11 @@ WORKDIR /app
 COPY agent-runner/package*.json ./
 
 # Install dependencies
-RUN npm install
+RUN npm ci
 
 # Copy source code
-COPY agent-runner/ ./
+COPY agent-runner/tsconfig.json ./
+COPY agent-runner/src ./src
 
 # Build TypeScript
 RUN npm run build
@@ -80,34 +92,25 @@ RUN mkdir -p /opt/mcp-deps && cd /opt/mcp-deps && \
     npm init -y > /dev/null 2>&1 && \
     npm install --ignore-scripts \
       @modelcontextprotocol/sdk@1 \
-      better-sqlite3@12 \
+      better-sqlite3@13 \
       axios@1 \
-      adm-zip@0.5 \
+      adm-zip@0.6 \
       xlsx@0.18 \
       xml2js@0.6 \
-      fast-xml-parser@4 \
-      xml-stream@0.4 \
-      dotenv@16 \
-      zod@3 \
+      fast-xml-parser@5 \
+      dotenv@18 \
+      zod@4 \
       axios-retry@4 \
       cheerio@1 \
       exceljs@4 \
       node-fetch@3 \
-      express@4 \
-      2>/dev/null && \
-    npx --yes prebuild-install -r napi --path node_modules/better-sqlite3 2>/dev/null || \
-    cd node_modules/better-sqlite3 && npx --yes node-gyp rebuild 2>/dev/null; \
-    cd /opt/mcp-deps && rm -f package.json package-lock.json
+      express@4 && \
+    node -e "const db = require('better-sqlite3')(':memory:'); db.prepare('SELECT 1').get(); db.close()"
 
 # Create workspace directories
 RUN mkdir -p /workspace/group /workspace/global /workspace/extra /workspace/ipc/messages /workspace/ipc/tasks /workspace/ipc/input
 
-# Create entrypoint script
-# Secrets are passed via stdin JSON — temp file is deleted immediately after Node reads it
-# Follow-up messages arrive via IPC files in /workspace/ipc/input/
-# For each mounted MCP server, COPY build (not symlink — avoids realpath resolving to host node_modules),
-# symlink package.json + shared node_modules from container-built /opt/mcp-deps
-RUN printf '#!/bin/bash\nset -e\ncd /app && npx tsc --outDir /tmp/dist 2>&1 >&2\nln -s /app/node_modules /tmp/dist/node_modules\nchmod -R a-w /tmp/dist\nfor srv in fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal bindingdb geo clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex ncbi financials sec patents; do\n  if [ -d /opt/${srv}-mcp-server/build ]; then\n    mkdir -p /tmp/${srv}-mcp-server\n    cp -r /opt/${srv}-mcp-server/build /tmp/${srv}-mcp-server/build\n    cp /opt/${srv}-mcp-server/package.json /tmp/${srv}-mcp-server/package.json 2>/dev/null || true\n    ln -s /opt/mcp-deps/node_modules /tmp/${srv}-mcp-server/node_modules\n    if [ -d /opt/${srv}-mcp-server/data ]; then\n      ln -s /opt/${srv}-mcp-server/data /tmp/${srv}-mcp-server/data\n    else\n      mkdir -p /tmp/${srv}-mcp-server/data\n    fi\n  fi\ndone\ncat > /tmp/input.json\nnode /tmp/dist/index.js < /tmp/input.json\n' > /app/entrypoint.sh && chmod +x /app/entrypoint.sh
+COPY --chmod=755 prepare-drugbank.sh entrypoint.sh /app/
 
 # Set ownership to node user (non-root) for writable directories
 RUN chown -R node:node /workspace && chmod 777 /home/node

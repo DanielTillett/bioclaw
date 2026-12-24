@@ -290,7 +290,7 @@ Apply penalties for known ICI resistance mutations:
 3. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL mutation immunotherapy resistance cancer", num_results: 10)
    -> Evidence strength for this resistance mechanism
 
-4. mcp__chembl__chembl_info(method: "drug_search", query: "GENE_SYMBOL inhibitor")
+4. mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "GENE_SYMBOL inhibitor")
    -> Potential agents to overcome resistance
 ```
 

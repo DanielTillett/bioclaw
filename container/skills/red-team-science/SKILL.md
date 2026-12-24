@@ -492,7 +492,7 @@ mcp__ctgov__ctgov_info(method: "search",
   condition: "DISEASE", phase: "Phase 3", status: "Active, not recruiting")
 
 # Check competitive landscape for market assumptions
-mcp__chembl__chembl_info(method: "drug_search", query: "INDICATION", limit: 30)
+mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "INDICATION", limit: 30)
 
 # Validate biomarker assumptions
 mcp__pubmed__pubmed_articles(method: "search_keywords",

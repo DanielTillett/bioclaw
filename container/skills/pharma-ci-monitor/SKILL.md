@@ -129,12 +129,12 @@ On each delta scan, compare current results against this state to identify new o
 - Compare NDA/BLA numbers against `known_approvals` in scan state
 - Check for supplemental approvals (new indications, formulations)
 
-### `mcp__ema__ema_data` (EU Regulatory Monitoring)
+### `mcp__ema__ema_info` (EU Regulatory Monitoring)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_medicines` | Search EMA-authorized medicines | `query`, `limit` |
-| `get_medicine` | Full EMA product information | `product_id` |
+| `search_medicines` | Search authorised medicines | `active_substance` or `therapeutic_area`, `status="Authorised"`, `limit` |
+| `get_medicine_by_name` | Check trade name and product number | `name`, optional `ema_product_number` |
 
 **Monitoring queries:**
 - Search by TA and competitor for new EU marketing authorizations
@@ -263,7 +263,7 @@ Run once on initial setup to establish the landscape snapshot.
 
 **Step 2: Regulatory scan**
 - For each competitor + TA combination: `search_drugs(query: "[competitor drug terms]")`
-- For EMA: `search_medicines(query: "[TA terms]")`
+- For EMA: `search_medicines(therapeutic_area: "[TA terms]", status: "Authorised")`
 - Record NDA/BLA numbers in `known_approvals`
 
 **Step 3: Publication scan**

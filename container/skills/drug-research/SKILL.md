@@ -413,7 +413,7 @@ Execute pathways in **priority tier order** (see Tiered Pathway Execution above)
 2. mcp__drugbank__drugbank_info(method: "search_by_category", category: "THERAPEUTIC_CLASS")
    → All drugs in the same therapeutic class
 
-3. mcp__chembl__chembl_info(method: "drug_search", query: "INDICATION", limit: 20)
+3. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "INDICATION", limit: 20)
    → Drugs for same indication (competitive landscape)
 
 4. mcp__ctgov__ctgov_info(method: "search_studies", query: "DRUG_NAME vs", limit: 20)

@@ -249,7 +249,7 @@ Use COSMIC to assess somatic mutation recurrence and frequency across cancer typ
    -> Prescribing information: approved indications, biomarker requirements,
       companion diagnostic, dosing
 
-4. mcp__chembl__chembl_info(method: "drug_search", query: "GENE_SYMBOL inhibitor", limit: 20)
+4. mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "GENE_SYMBOL inhibitor", limit: 20)
    -> All compounds in development against this target
 
 5. mcp__chembl__chembl_info(method: "get_mechanism", chembl_id: "CHEMBLxxxxx")
@@ -607,7 +607,7 @@ Identified resistance mutation (e.g., EGFR T790M, ALK G1202R, BRAF splice varian
 |     keywords: "GENE resistance_variant mechanism drug_name resistance")
 |
 +-> Query next-generation inhibitors:
-|   mcp__chembl__chembl_info(method: "drug_search",
+|   mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name",
 |     query: "GENE next generation inhibitor resistance")
 |   mcp__drugbank__drugbank_info(method: "search_by_target", target: "GENE mutant")
 |

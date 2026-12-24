@@ -363,7 +363,7 @@ Systematic functional annotation of disease-associated genes across GO biologica
 Map the full therapeutic landscape -- approved drugs, clinical pipeline, druggable targets, and treatment gaps.
 
 ```
-1. mcp__chembl__chembl_info(method: "drug_search", query: "disease_name", limit: 50)
+1. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "disease_name", limit: 50)
    -> All drugs for this indication in ChEMBL
 
 2. mcp__drugbank__drugbank_info(method: "search_by_category", category: "disease_therapeutic_category", limit: 30)

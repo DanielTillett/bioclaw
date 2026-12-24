@@ -77,12 +77,12 @@ Specialist for biologic quality attribute assessment and glycoengineering analys
 | `search` | Search biologic quality, glycosylation, biosimilarity literature | `keywords`, `num_results` |
 | `fetch_details` | Get full article details by PMID | `pmid` |
 
-### `mcp__ema__ema_data` (EU Biosimilar Guidelines)
+### `mcp__ema__ema_info` (EU Biosimilar Guidelines)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_medicines` | Search EMA-approved biologics and biosimilars | `query`, `limit` |
-| `get_medicine` | Get medicine details including EPAR and assessment report references | `product_number` |
+| `search_medicines` | Search authorised medicines | `active_substance` or `therapeutic_area`, `status="Authorised"`, `limit` |
+| `get_medicine_by_name` | Check trade name and product number | `name`, optional `ema_product_number` |
 
 ### `mcp__clinicaltrials__ct_data` (Biosimilar Clinical Trials)
 
@@ -296,7 +296,7 @@ Comprehensive analytical, functional, PK, and clinical biosimilarity assessment 
 
 ```
 mcp__fda__fda_data.search_drugs({ query: "adalimumab BLA", limit: 5 })
-mcp__ema__ema_data.search_medicines({ query: "Humira", limit: 5 })
+mcp__ema__ema_info(method: "get_medicine_by_name", name: "Humira")
 mcp__drugbank__drugbank_data.search_drugs({ query: "adalimumab", limit: 5 })
 ```
 
@@ -304,7 +304,7 @@ mcp__drugbank__drugbank_data.search_drugs({ query: "adalimumab", limit: 5 })
 
 ```
 mcp__fda__fda_data.search_drugs({ query: "adalimumab biosimilar", limit: 10 })
-mcp__ema__ema_data.search_medicines({ query: "adalimumab biosimilar", limit: 10 })
+mcp__ema__ema_info(method: "search_medicines", active_substance: "adalimumab", biosimilar: true, status: "Authorised", limit: 10)
 ```
 
 **Step 3 — Find biosimilar clinical study designs**

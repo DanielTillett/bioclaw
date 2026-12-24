@@ -173,7 +173,7 @@ Use COSMIC to find mutation-specific treatment evidence by querying the exact am
 2. mcp__opentargets__opentargets_info(method: "get_target_disease_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Association score and evidence breakdown for this target in this cancer
 
-3. mcp__chembl__chembl_info(method: "drug_search", query: "target_name inhibitor", limit: 30)
+3. mcp__chembl__chembl_info(method: "drug_search", search_type: "molecule_name", query: "target_name inhibitor", limit: 30)
    -> All compounds with activity against the target
 
 4. mcp__drugbank__drugbank_info(method: "search_by_target", target: "target_name", limit: 20)

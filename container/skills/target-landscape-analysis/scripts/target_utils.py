@@ -2,7 +2,7 @@
 Target resolution and validation utilities for Open Targets integration.
 """
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 
 def resolve_target_identity(search_targets_func, target_name: str = None, gene_symbol: str = None) -> Dict[str, Any]:
@@ -65,36 +65,29 @@ def get_druggability_assessment(get_target_details_func, ensembl_id: str) -> Dic
             id=ensembl_id
         )
 
-        tractability = target_details.get('tractability', {})
-        druggability_score = 0.5  # Base score
-
-        # Score based on tractability evidence
-        tractable_methods = []
-        if tractability.get('smallmolecule', {}).get('buckets', []):
-            tractable_methods.append('small_molecule')
-            druggability_score += 0.2
-        if tractability.get('antibody', {}).get('buckets', []):
-            tractable_methods.append('antibody')
-            druggability_score += 0.15
-        if tractability.get('clinicalPrecedence', False):
-            tractable_methods.append('clinical_precedent')
-            druggability_score += 0.25
-
-        return {
-            'score': min(1.0, round(druggability_score, 2)),
-            'tractability': {
-                'small_molecule': 'small_molecule' in tractable_methods,
-                'antibody': 'antibody' in tractable_methods,
-                'clinical_precedent': 'clinical_precedent' in tractable_methods
-            }
+        if target_details.get('error') or target_details.get('errors'):
+            raise ValueError('Open Targets detail lookup failed')
+        target = target_details.get('data', {}).get('target') or {}
+        rows = target.get('tractability')
+        if not isinstance(rows, list) or not rows or any(
+            not isinstance(row.get('value'), bool) or not row.get('modality') or not row.get('label')
+            for row in rows
+        ):
+            raise ValueError('Open Targets tractability data unavailable')
+        evidence = [row for row in rows if row['value']]
+        flags = {
+            'small_molecule': any(row['modality'] == 'SM' for row in evidence),
+            'antibody': any(row['modality'] == 'AB' for row in evidence),
+            'clinical_precedent': any(
+                row['label'] in {'Approved Drug', 'Advanced Clinical', 'Phase 1 Clinical'}
+                for row in evidence
+            ),
         }
-
-    except Exception as e:
-        return {
-            'score': 0.5,
-            'tractability': {},
-            'error': str(e)
-        }
+        score = (0.5 + 0.2 * flags['small_molecule'] + 0.15 * flags['antibody']
+                 + 0.25 * flags['clinical_precedent'])
+        return {'score': min(1.0, round(score, 2)), 'tractability': flags}
+    except Exception as exc:
+        return {'score': None, 'tractability': {}, 'error': str(exc)}
 
 
 def get_genetic_validation(get_associations_func, ensembl_id: str, top_n: int = 5) -> Dict[str, Any]:

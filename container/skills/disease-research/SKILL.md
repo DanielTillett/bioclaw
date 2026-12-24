@@ -279,7 +279,7 @@ Generates comprehensive disease intelligence reports by systematically investiga
 ### Dimension 4: Treatment Landscape
 
 ```
-1. mcp__chembl__chembl_info(method: "drug_search", query: "DISEASE_NAME", limit: 50)
+1. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "DISEASE_NAME", limit: 50)
    → All drugs for this indication in ChEMBL (approved + experimental)
 
 2. mcp__drugbank__drugbank_info(method: "search_by_category", category: "THERAPEUTIC_CATEGORY", limit: 30)
@@ -367,7 +367,7 @@ Generates comprehensive disease intelligence reports by systematically investiga
 2. mcp__opentargets__opentargets_info(method: "get_disease_targets_summary", diseaseId: "EFO_CANCER_ID", minScore: 0.3, size: 50)
    → Somatic mutation drivers, oncogenes, tumor suppressors
 
-3. mcp__chembl__chembl_info(method: "drug_search", query: "CANCER_TYPE", limit: 30)
+3. mcp__chembl__chembl_info(method: "drug_search", search_type: "indication", query: "CANCER_TYPE", limit: 30)
    → Chemotherapy, targeted therapy, immunotherapy agents
 
 4. mcp__ctgov__ctgov_info(method: "search_trials", query: "CANCER_TYPE", phase: "3", limit: 20)

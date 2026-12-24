@@ -22,8 +22,7 @@ import argparse
 from typing import Dict, Any, List, Optional
 
 # Add script directory to path for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from regulatory_constants import DEFAULT_REGIONS
 from progress_tracker import create_progress_tracker
@@ -225,7 +224,7 @@ def _build_bioclaw_mcp_funcs() -> Dict:
             'fda_search': {'method': 'lookup_drug'},
             'fda_get_patent_exclusivity': {'method': 'get_patent_exclusivity'},
         }),
-        'ema': ('ema_data', {
+        'ema': ('ema_info', {
             'ema_search': {'method': 'search_medicines'},
         }),
         'ctgov': ('ct_gov_studies', {

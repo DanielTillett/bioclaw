@@ -67,12 +67,12 @@ Distinct from **drug-research** (which produces comprehensive single-drug monogr
 - Track supplemental approvals for indication expansions and new formulations
 - Mine FAERS for comparative safety profiles (tolerability differentiation)
 
-### `mcp__ema__ema_data` (EU Regulatory Landscape)
+### `mcp__ema__ema_info` (EU Regulatory Landscape)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_medicines` | Search EMA-authorized medicines by name or therapeutic area | `query`, `limit` |
-| `get_medicine` | Full EMA product information: authorization status, conditions, EPAR | `product_id` |
+| `search_medicines` | Search authorised medicines | `active_substance` or `therapeutic_area`, `status="Authorised"`, `limit` |
+| `get_medicine_by_name` | Check trade name and product number | `name`, optional `ema_product_number` |
 
 **CI-specific uses:**
 - Track EU marketing authorizations and conditional approvals
@@ -199,7 +199,7 @@ mcp__fda__fda_data(method: "search_drugs", query: "DISEASE_NAME")
    -> List all FDA-approved drugs for the indication
    -> Extract: brand name, generic name, sponsor, approval date, NDA/BLA number
 
-mcp__ema__ema_data(method: "search_medicines", query: "DISEASE_NAME")
+mcp__ema__ema_info(method: "search_medicines", therapeutic_area: "DISEASE_NAME", status: "Authorised")
    -> Cross-reference with EU authorizations
    -> Identify EU-only or US-only products
 ```

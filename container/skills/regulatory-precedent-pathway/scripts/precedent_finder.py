@@ -18,8 +18,7 @@ import re
 from typing import Dict, Any, List, Optional, Callable
 
 # Add script directory to path for local imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _script_dir)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from regulatory_constants import NO_PRECEDENT_THRESHOLD
 
@@ -661,7 +660,7 @@ def search_ema_precedents(
                 method="search_medicines",
                 therapeutic_area=term,
                 status="Authorised",
-                limit=100,
+                limit=10000,
             )
 
             # Handle different response structures
@@ -678,7 +677,13 @@ def search_ema_precedents(
                 elif 'text' in result:
                     data = _parse_ema_text_response(result['text'])
 
+            if not isinstance(result, dict) or result.get('error') or not any(k in result for k in ('results', 'data', 'text')):
+                raise RuntimeError('EMA search failed')
+            if result.get('total_count', 0) > len(data):
+                raise RuntimeError('EMA precedents truncated')
             for med in data:
+                if med.get('medicine_status') != 'Authorised' or med.get('category', 'Human') != 'Human':
+                    continue
                 substance = (
                     med.get('active_substance', '')
                     or med.get('international_non_proprietary_name_common_name', '')
@@ -738,8 +743,7 @@ def search_ema_precedents(
                 precedents.append(precedent)
 
         except Exception as e:
-            print(f"  [EMA] Error searching for '{term}': {e}")
-            continue
+            raise RuntimeError(f'EMA search unavailable for {term}') from e
 
     return precedents
 
@@ -869,16 +873,20 @@ def find_precedents(
             progress_callback(0.4, f"Found {len(fda_precedents)} FDA-approved drugs")
 
     # Step 2: Search EMA (EU)
+    if "EU" in target_regions and not ema_search:
+        sources.append("EMA unavailable")
     if "EU" in target_regions and ema_search:
         if progress_callback:
             progress_callback(0.4, f"Searching EMA for authorized medicines in {indication}...")
 
-        ema_precedents = search_ema_precedents(indication, search_terms, ema_search)
-        all_precedents.extend(ema_precedents)
-        sources.append(f"EMA medicines database (searched: {', '.join(search_terms)})")
-
-        if progress_callback:
-            progress_callback(0.7, f"Found {len(ema_precedents)} EMA-authorized medicines")
+        try:
+            ema_precedents = search_ema_precedents(indication, search_terms, ema_search)
+            all_precedents.extend(ema_precedents)
+            sources.append(f"EMA medicines database (searched: {', '.join(search_terms)})")
+            if progress_callback:
+                progress_callback(0.7, f"Found {len(ema_precedents)} EMA-authorized medicines")
+        except RuntimeError as exc:
+            sources.append(str(exc))
 
     # Step 3: Enrich with pivotal trial data
     if all_precedents and ctgov_search:
@@ -1076,7 +1084,7 @@ def _parse_ct_trials(text: str) -> List[Dict[str, Any]]:
 def _build_cli_mcp_funcs() -> Dict[str, Callable]:
     """Build MCP functions for CLI testing (outside server context)."""
     # Navigate from scripts/ -> skill/ -> skills/ -> .claude/
-    _abs_script_dir = os.path.abspath(_script_dir)
+    _abs_script_dir = os.path.dirname(os.path.abspath(__file__))
     _claude_dir = os.path.dirname(os.path.dirname(os.path.dirname(_abs_script_dir)))
     mcp_path = os.path.join(_claude_dir, "mcp")
 
@@ -1107,7 +1115,7 @@ def _build_cli_mcp_funcs() -> Dict[str, Callable]:
     ct_search = ct_mod.search
 
     def fda_wrapper(**kwargs):
-        method = kwargs.pop('method', 'lookup_drug')
+        kwargs.pop('method', 'lookup_drug')
         return lookup_drug(**kwargs)
 
     def ema_wrapper(**kwargs):
@@ -1115,7 +1123,7 @@ def _build_cli_mcp_funcs() -> Dict[str, Callable]:
         return ema_info(method=method, **kwargs)
 
     def ctgov_wrapper(**kwargs):
-        method = kwargs.pop('method', 'search')
+        kwargs.pop('method', 'search')
         return ct_search(**kwargs)
 
     def nlm_wrapper(**kwargs):
@@ -1151,7 +1159,7 @@ if __name__ == "__main__":
     def progress(pct, msg):
         print(f"  [{pct:.0%}] {msg}")
 
-    print(f"Building MCP clients for CLI testing...")
+    print("Building MCP clients for CLI testing...")
     mcp_funcs = _build_cli_mcp_funcs()
     print(f"MCP clients ready: {list(mcp_funcs.keys())}")
 

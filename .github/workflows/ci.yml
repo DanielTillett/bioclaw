@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 26
           cache: npm
       - run: npm ci
 
@@ -23,3 +23,14 @@ jobs:
 
       - name: Tests
         run: npx vitest run
+
+      - name: Check commercial response validation
+        run: node --import tsx --test scripts/pharma-mcp-checks.test.ts
+
+      - name: Build the container agent
+        working-directory: container/agent-runner
+        run: npm ci && npm run build
+
+      - name: Check the included FDA server
+        working-directory: container/fda-mcp
+        run: npm ci && npm run build && npm run lint && npm test

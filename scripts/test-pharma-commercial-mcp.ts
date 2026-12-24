@@ -10,12 +10,13 @@
 import { spawn, ChildProcess } from "child_process";
 import path from "path";
 import readline from "readline";
+import { decodeToolResult, checkTrials } from "./pharma-mcp-checks.js";
 
 const HOME = process.env.HOME!;
 const MCP_SERVERS: Record<string, string> = {
   financials: process.env.FINANCIALS_MCP_SERVER_PATH || path.join(HOME, "code", "financials-mcp-server"),
   sec: process.env.SEC_MCP_SERVER_PATH || path.join(HOME, "code", "sec-mcp-server"),
-  fda: process.env.FDA_MCP_SERVER_PATH || path.join(HOME, "code", "fda-mcp-server"),
+  fda: process.env.FDA_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../container/fda-mcp"),
   medicare: process.env.MEDICARE_MCP_SERVER_PATH || path.join(HOME, "code", "medicare-mcp-server"),
   medicaid: process.env.MEDICAID_MCP_SERVER_PATH || path.join(HOME, "code", "medicaid-mcp-server"),
   ctgov: process.env.CTGOV_MCP_SERVER_PATH || path.join(HOME, "code", "ctgov-mcp-server"),
@@ -36,17 +37,25 @@ function createClient(name: string): Promise<McpClient> {
       cwd: serverPath, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, NODE_ENV: "test" },
     });
     const rl = readline.createInterface({ input: proc.stdout! });
+    proc.stderr!.resume();
     const client: McpClient = { proc, rl, msgId: 0, name };
     proc.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: ++client.msgId, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "pharma-test", version: "1.0.0" } } }) + "\n");
+    const timer = setTimeout(() => {
+      proc.kill();
+      reject(new Error(`${name} init timeout`));
+    }, 10000);
     rl.once("line", (line) => {
+      clearTimeout(timer);
       try {
         const resp = JSON.parse(line);
         if (resp.result) { proc.stdin!.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n"); resolve(client); }
-        else reject(new Error(`Init failed`));
-      } catch { reject(new Error(`Parse error`)); }
+        else throw new Error("Init failed");
+      } catch (error) { proc.kill(); reject(error); }
     });
-    proc.on("error", reject);
-    setTimeout(() => reject(new Error(`${name} init timeout`)), 10000);
+    proc.once("error", error => {
+      clearTimeout(timer);
+      reject(error);
+    });
   });
 }
 
@@ -59,15 +68,20 @@ function callTool(client: McpClient, toolName: string, args: Record<string, unkn
         const resp = JSON.parse(line);
         if (resp.id === id) {
           client.rl.removeListener("line", handler);
-          if (resp.error) reject(new Error(resp.error.message));
-          else if (resp.result?.isError) resolve(resp.result.content?.[0]?.text || "error");
-          else if (resp.result?.content?.[0]?.text) { try { resolve(JSON.parse(resp.result.content[0].text)); } catch { resolve(resp.result.content[0].text); } }
-          else resolve(resp.result);
+          clearTimeout(timer);
+          resolve(decodeToolResult(resp));
         }
-      } catch {}
+      } catch (error) {
+        client.rl.removeListener("line", handler);
+        clearTimeout(timer);
+        reject(error);
+      }
     };
+    const timer = setTimeout(() => {
+      client.rl.removeListener("line", handler);
+      reject(new Error("timeout"));
+    }, 30000);
     client.rl.on("line", handler);
-    setTimeout(() => { client.rl.removeListener("line", handler); reject(new Error("timeout")); }, 30000);
   });
 }
 
@@ -156,15 +170,19 @@ async function testDealValuation(c: Record<string, McpClient>): Promise<void> {
   });
 
   await test("pharma-deal", "Pipeline context: Moderna clinical trials", async () => {
-    const r = (await callTool(c.ctgov, "ct_gov_studies", { method: "search", query: "Moderna mRNA cancer", max_results: 5 })) as unknown;
-    if (!r) throw new Error("No trials");
+    const filters = { lead: "ModernaTX, Inc.", condition: "cancer", pageSize: 5 };
+    const r = await callTool(c.ctgov, "ct_gov_studies", { method: "search", ...filters });
+    checkTrials(r, filters, /\*\*Lead Sponsor:\*\* ModernaTX/i);
     return `Moderna pipeline — clinical trials for rNPV probability assessment`;
   });
 
-  await test("pharma-deal", "FDA regulatory designations for deal value", async () => {
-    const r = (await callTool(c.fda, "fda_info", { method: "lookup_drug", search_term: "pembrolizumab" })) as unknown;
-    if (!r) throw new Error("No FDA data");
-    return `Pembrolizumab FDA data — BTD/Fast Track designations increase deal PoS`;
+  await test("pharma-deal", "FDA application lookup for pembrolizumab", async () => {
+    const r = await callTool(c.fda, "fda_info", {
+      method: "lookup_drug", search_term: "pembrolizumab", limit: 5,
+    }) as { data?: { results?: { application_number?: string }[] } };
+    if (!r.data?.results?.some(row => row.application_number === "BLA125514"))
+      throw new Error("Missing Keytruda application");
+    return "Pembrolizumab application BLA125514";
   });
 }
 
@@ -197,10 +215,13 @@ async function testMarketAccess(c: Record<string, McpClient>): Promise<void> {
     return `Pembrolizumab CE literature — HEOR evidence for HTA value dossier`;
   });
 
-  await test("pharma-access", "FDA Orange Book: Humira exclusivity", async () => {
-    const r = (await callTool(c.fda, "fda_info", { method: "search_orange_book", search_term: "adalimumab" })) as unknown;
-    if (!r) throw new Error("No Orange Book data");
-    return `Humira Orange Book — patent/exclusivity status for biosimilar entry timing`;
+  await test("pharma-access", "FDA Purple Book: Humira reference product", async () => {
+    const r = await callTool(c.fda, "fda_info", {
+      method: "search_purple_book", search_term: "adalimumab",
+    }) as { data?: { referenceProducts?: { proprietaryName?: string }[] } };
+    if (!r.data?.referenceProducts?.some(p => p.proprietaryName?.toLowerCase() === "humira"))
+      throw new Error("Missing Humira reference product");
+    return "Humira reference product found in the Purple Book";
   });
 }
 
@@ -210,8 +231,9 @@ async function testLaunchStrategy(c: Record<string, McpClient>): Promise<void> {
   console.log("\n─── pharma-launch-strategy ───");
 
   await test("pharma-launch", "ClinicalTrials.gov: GLP-1 investigators (KOL proxies)", async () => {
-    const r = (await callTool(c.ctgov, "ct_gov_studies", { method: "search", query: "semaglutide obesity Phase 3", max_results: 5, format: "json" })) as unknown;
-    if (!r) throw new Error("No trial data");
+    const filters = { intervention: "semaglutide", condition: "obesity", phase: "PHASE3", pageSize: 5 };
+    const r = await callTool(c.ctgov, "ct_gov_studies", { method: "search", ...filters });
+    checkTrials(r, filters, /\*\*Phase:\*\* .*Phase3/i);
     return `GLP-1 trial PIs — investigator network = KOL proxy for launch planning`;
   });
 
@@ -228,14 +250,18 @@ async function testLaunchStrategy(c: Record<string, McpClient>): Promise<void> {
   });
 
   await test("pharma-launch", "DrugBank: competitive GLP-1 landscape", async () => {
-    const r = (await callTool(c.drugbank, "drugbank_info", { method: "search_by_target", target_name: "GLP-1 receptor" })) as unknown;
-    if (!r) throw new Error("No DrugBank data");
+    const target = "Glucagon-like peptide 1 receptor";
+    const r = await callTool(c.drugbank, "drugbank_info", { method: "search_by_target", target }) as {
+      target: string; results: { drugbank_id: string }[];
+    };
+    if (r.target !== target || !r.results?.[0]?.drugbank_id) throw new Error("No matching DrugBank data");
     return `GLP-1 approved drugs — competitive landscape for launch positioning`;
   });
 
   await test("pharma-launch", "OpenTargets: obesity disease epidemiology", async () => {
     const r = (await callTool(c.opentargets, "opentargets_info", { method: "search_diseases", query: "obesity", size: 3 })) as unknown;
-    if (!r) throw new Error("No OT data");
+    const hits = (r as {data?: {search?: {hits?: {name: string}[]}}}).data?.search?.hits;
+    if (!hits?.some(hit => /obesity/i.test(hit.name))) throw new Error("No matching Open Targets data");
     return `Obesity epidemiology — patient population for demand forecasting`;
   });
 }
@@ -245,15 +271,19 @@ async function testLaunchStrategy(c: Record<string, McpClient>): Promise<void> {
 async function testPatentAnalyst(c: Record<string, McpClient>): Promise<void> {
   console.log("\n─── pharma-patent-analyst (FDA/DrugBank only — USPTO not built) ───");
 
-  await test("pharma-patent", "FDA Orange Book: Keytruda patents", async () => {
-    const r = (await callTool(c.fda, "fda_info", { method: "search_orange_book", search_term: "pembrolizumab" })) as unknown;
-    if (!r) throw new Error("No Orange Book data");
-    return `Keytruda Orange Book patents — patent types and expiry for LOE analysis`;
+  await test("pharma-patent", "FDA Orange Book: atorvastatin products", async () => {
+    const r = await callTool(c.fda, "fda_info", {
+      method: "search_orange_book", search_term: "atorvastatin",
+    }) as { data?: { brandProducts?: { ingredient?: string }[] } };
+    if (!r.data?.brandProducts?.some(p => p.ingredient?.includes("ATORVASTATIN")))
+      throw new Error("Missing atorvastatin product");
+    return "Atorvastatin product found in the Orange Book";
   });
 
   await test("pharma-patent", "DrugBank: pembrolizumab compound profile", async () => {
     const r = (await callTool(c.drugbank, "drugbank_info", { method: "search_by_name", query: "pembrolizumab", limit: 1 })) as unknown;
-    if (!r) throw new Error("No DrugBank data");
+    const drugs = (r as {results?: {name: string}[]}).results;
+    if (!drugs?.some(drug => drug.name.toLowerCase() === "pembrolizumab")) throw new Error("Missing pembrolizumab");
     return `Pembrolizumab DrugBank — formulation/delivery context for patent scope analysis`;
   });
 
@@ -272,12 +302,12 @@ async function main(): Promise<void> {
 
   console.log("Connecting to MCP servers...");
   const clients: Record<string, McpClient> = {};
-  for (const [name, serverPath] of Object.entries(MCP_SERVERS)) {
+  for (const name of Object.keys(MCP_SERVERS)) {
     try { clients[name] = await createClient(name); console.log(`  ✓ ${name}`); }
     catch (e) { console.log(`  ✗ ${name}: ${e instanceof Error ? e.message : e}`); }
   }
 
-  const required = ["financials", "sec", "fda", "medicare", "ctgov", "pubmed"];
+  const required = ["financials", "sec", "fda", "medicare", "ctgov", "pubmed", "drugbank", "opentargets"];
   const missing = required.filter(s => !clients[s]);
   if (missing.length > 0) {
     console.error(`\nMissing required: ${missing.join(", ")}. Aborting.`);

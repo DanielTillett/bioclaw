@@ -161,12 +161,12 @@ No single source covers all diseases. Use a multi-source approach and cross-refe
 - Label indications show which patient segments are currently addressable
 - Orphan drug designations indicate rare disease status and prevalence estimates
 
-### `mcp__ema__ema_data` (EU Market Context)
+### `mcp__ema__ema_info` (EU Market Context)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_medicines` | Search EMA-authorized medicines | `query`, `limit` |
-| `get_medicine` | Full EMA product information | `product_id` |
+| `search_medicines` | Search authorised medicines | `active_substance` or `therapeutic_area`, `status="Authorised"`, `limit` |
+| `get_medicine_by_name` | Check trade name and product number | `name`, optional `ema_product_number` |
 
 ### `mcp__medicare__medicare_info` (US Payer — Pricing & Utilization)
 

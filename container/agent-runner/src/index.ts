@@ -16,7 +16,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { query, HookCallback, PreCompactHookInput, PreToolUseHookInput } from '@anthropic-ai/claude-agent-sdk';
+import { query, type SDKUserMessage, HookCallback, PreCompactHookInput, PreToolUseHookInput } from '@anthropic-ai/claude-agent-sdk';
 import { fileURLToPath } from 'url';
 
 interface ContainerInput {
@@ -33,7 +33,7 @@ interface ContainerInput {
 
 interface ImageContentBlock {
   type: 'image';
-  source: { type: 'base64'; media_type: string; data: string };
+  source: { type: 'base64'; media_type: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'; data: string };
 }
 interface TextContentBlock {
   type: 'text';
@@ -57,13 +57,6 @@ interface SessionEntry {
 
 interface SessionsIndex {
   entries: SessionEntry[];
-}
-
-interface SDKUserMessage {
-  type: 'user';
-  message: { role: 'user'; content: string | ContentBlock[] };
-  parent_tool_use_id: null;
-  session_id: string;
 }
 
 const IPC_INPUT_DIR = '/workspace/ipc/input';
@@ -268,6 +261,8 @@ function parseTranscript(content: string): ParsedMessage[] {
         if (text) messages.push({ role: 'assistant', content: text });
       }
     } catch {
+      // Skip an incomplete line in a transcript that is still being written.
+      continue;
     }
   }
 
@@ -390,10 +385,15 @@ async function runQuery(
   if (containerInput.imageAttachments?.length) {
     const blocks: ContentBlock[] = [];
     for (const img of containerInput.imageAttachments) {
+      const mime = img.mediaType === 'image/jpg' ? 'image/jpeg' : img.mediaType;
+      if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/gif' && mime !== 'image/webp') {
+        log('Skipping unsupported image type');
+        continue;
+      }
       const imgPath = path.join('/workspace/group', img.relativePath);
       try {
         const data = fs.readFileSync(imgPath).toString('base64');
-        blocks.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data } });
+        blocks.push({ type: 'image', source: { type: 'base64', media_type: mime, data } });
       } catch (err) {
         log(`Failed to load image: ${imgPath}`);
       }
@@ -528,8 +528,8 @@ async function runQuery(
         // Pharma MCP Servers (mounted read-only, symlinked by entrypoint)
         ...(fs.existsSync('/tmp/fda-mcp-server/build/index.js') ? {
           fda: {
-            command: 'node',
-            args: ['/tmp/fda-mcp-server/build/index.js'],
+            command: 'sh',
+            args: ['-c', 'cd /tmp/fda-mcp-server && exec node build/index.js'],
             env: {},
           },
         } : {}),
