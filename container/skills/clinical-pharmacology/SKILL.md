@@ -207,18 +207,20 @@ Check ClinPGx for pharmacogenomic dose adjustments before finalizing dosing reco
 5. Integrate PGx dosing adjustment into final dose recommendation
 ```
 
-### `mcp__hmdb__hmdb_data` (Drug Metabolite Identification & Concentrations)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB to identify drug metabolites, retrieve active metabolite concentration ranges in biofluids, and map metabolic pathways relevant to PK profiling. Supports therapeutic drug monitoring by providing reference concentration data. Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Look up metabolite records and compare observations only when specimen, units and study context are compatible.
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_metabolite` | Comprehensive metabolite data (name, formula, SMILES, InChI, description, biofluid/tissue locations, pathways, diseases) | `hmdb_id` (required) |
-| `search_metabolites` | Search metabolites by name/keyword | `query` (required), `limit` (optional, default 25) |
-| `get_metabolite_concentrations` | Normal and abnormal concentration data across biofluids | `hmdb_id` (required) |
-| `get_metabolite_pathways` | Biological pathways, biofluid locations, tissue locations, cellular locations | `hmdb_id` (required) |
-| `get_metabolite_properties` | Chemical/physical properties (MW, logP, pKa, solubility, state) | `hmdb_id` (required) |
-| `search_by_mass` | Find metabolites by molecular weight in Daltons | `mass` (required), `tolerance` (optional, default 0.05), `limit` (optional, default 25) |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite_concentrations` | Normal and abnormal observations with units and context | `hmdb_id` (required) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+| `get_metabolite_properties` | Chemical identifiers and separate measured and predicted properties | `hmdb_id` (required) |
+| `search_by_mass` | Candidates by neutral monoisotopic mass in Da | `mass` (required), `tolerance` (optional, ±0.05 Da by default), `page` (optional, default 1), `limit` (optional, default 25) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ---
 

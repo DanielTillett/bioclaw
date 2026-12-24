@@ -76,18 +76,20 @@ Predictive toxicology and compound safety assessment integrating structural aler
 
 Literature evidence for toxicity findings.
 
-### `mcp__hmdb__hmdb_data` (Reactive Metabolite Identification)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB to identify reactive metabolites and toxicophore metabolites by name or mass, retrieve their pathway context, and check disease associations linked to metabolite-mediated toxicity. Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Check chemical properties, pathways and references for candidate metabolites. A database match alone cannot establish toxicity.
 
-| Method | Toxicology use |
-|--------|---------------|
-| `search_metabolites` | Search for reactive metabolites or toxicophore metabolites by name/keyword |
-| `get_metabolite` | Full metabolite profile including biofluid/tissue locations and disease associations |
-| `get_metabolite_properties` | Chemical/physical properties (MW, logP, pKa, solubility) for toxicity assessment |
-| `get_metabolite_pathways` | Metabolic pathways — identify bioactivation routes and detoxification conjugation |
-| `get_metabolite_diseases` | Disease associations with OMIM IDs — link reactive metabolites to organ toxicity |
-| `search_by_mass` | Identify unknown reactive metabolites from mass spectrometry data |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `get_metabolite_properties` | Chemical identifiers and separate measured and predicted properties | `hmdb_id` (required) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+| `get_metabolite_diseases` | Named disease associations and references | `hmdb_id` (required) |
+| `search_by_mass` | Candidates by neutral monoisotopic mass in Da | `mass` (required), `tolerance` (optional, ±0.05 Da by default), `page` (optional, default 1), `limit` (optional, default 25) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ---
 

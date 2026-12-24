@@ -16,6 +16,7 @@
     "setup": "tsx setup/index.ts",
     "auth": "tsx src/whatsapp-auth.ts",
     "test": "vitest run",
+    "test:metabolomics": "python3 -B scripts/test-metabolomics.py -v",
     "test:cancer": "python3 -B scripts/test-cancer.py -v",
     "test:pathways": "python3 -B scripts/test-pathways.py -v",
     "test:proteins": "python3 -B scripts/test-proteins.py -v",

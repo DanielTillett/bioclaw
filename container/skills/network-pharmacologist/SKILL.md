@@ -143,18 +143,20 @@ Systems pharmacology specialist that constructs and analyzes compound-target-dis
 | `get_pathway_reactions` | Reactions in a pathway | `id` |
 | `get_protein_interactions` | Co-participating proteins and reactions | `pathwayId` |
 
-### `mcp__hmdb__hmdb_data` (Metabolite-Pathway Network Integration)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB to integrate metabolite nodes into compound-target-disease networks, enriching network pharmacology analysis with metabolite-pathway edges and metabolite-disease associations. Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Use accessions and pathway identifiers to link metabolite records to network nodes. Keep reported associations distinct from causal edges.
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_metabolite` | Comprehensive metabolite data (name, formula, pathways, diseases) — add metabolite nodes to C-T-D networks | `hmdb_id` (required) |
-| `search_metabolites` | Search metabolites by name/keyword for network node discovery | `query` (required), `limit` (optional, default 25) |
-| `get_metabolite_pathways` | Biological pathways — construct metabolite-pathway edges in the network | `hmdb_id` (required) |
-| `get_metabolite_diseases` | Disease associations — add metabolite-disease edges with OMIM cross-references | `hmdb_id` (required) |
-| `get_metabolite_concentrations` | Concentration data across biofluids — weight metabolite network edges by biological relevance | `hmdb_id` (required) |
-| `search_by_mass` | Find metabolites by molecular weight — integrate mass spec hits as network nodes | `mass` (required), `tolerance` (optional, default 0.05), `limit` (optional, default 25) |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+| `get_metabolite_diseases` | Named disease associations and references | `hmdb_id` (required) |
+| `get_metabolite_concentrations` | Normal and abnormal observations with units and context | `hmdb_id` (required) |
+| `search_by_mass` | Candidates by neutral monoisotopic mass in Da | `mass` (required), `tolerance` (optional, ±0.05 Da by default), `page` (optional, default 1), `limit` (optional, default 25) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ### `mcp__geneontology__search_go_terms` (Gene Ontology)
 

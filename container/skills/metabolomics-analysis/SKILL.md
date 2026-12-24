@@ -82,20 +82,22 @@ Orientation heuristic: if nrows >> ncols, assume features x samples (correct). I
 | `get_pathway_participants` | Molecules in a pathway | `id` |
 | `get_pathway_reactions` | Reactions in a pathway | `id` |
 
-### `mcp__hmdb__hmdb_data` (Metabolite Identification & Biological Context)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB for comprehensive metabolite data to complement KEGG compound lookups. Primary use: resolving putative IDs from accurate mass matching, retrieving spectral references for MS2 validation, and mapping metabolites to biological pathways and disease associations. Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Use neutral monoisotopic mass to find candidates. Convert observed m/z separately and check candidate identities against independent evidence. The spectra method returns metadata only.
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_metabolite` | Comprehensive metabolite data (name, formula, SMILES, InChI, description, biofluid/tissue locations, pathways, diseases) | `hmdb_id` (required) |
-| `search_metabolites` | Search metabolites by name/keyword | `query` (required), `limit` (optional, default 25) |
-| `get_metabolite_properties` | Chemical/physical properties (MW, logP, pKa, solubility, state) | `hmdb_id` (required) |
-| `get_metabolite_spectra` | Spectral data references (NMR, MS/MS with type, nucleus, frequency, solvent) | `hmdb_id` (required) |
-| `get_metabolite_pathways` | Biological pathways, biofluid locations, tissue locations, cellular locations | `hmdb_id` (required) |
-| `get_metabolite_diseases` | Disease associations with OMIM IDs and references | `hmdb_id` (required) |
-| `get_metabolite_concentrations` | Normal and abnormal concentration data across biofluids | `hmdb_id` (required) |
-| `search_by_mass` | Find metabolites by molecular weight in Daltons | `mass` (required), `tolerance` (optional, default 0.05), `limit` (optional, default 25) |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite_properties` | Chemical identifiers and separate measured and predicted properties | `hmdb_id` (required) |
+| `get_metabolite_spectra` | Spectral identifiers and available metadata | `hmdb_id` (required) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+| `get_metabolite_diseases` | Named disease associations and references | `hmdb_id` (required) |
+| `get_metabolite_concentrations` | Normal and abnormal observations with units and context | `hmdb_id` (required) |
+| `search_by_mass` | Candidates by neutral monoisotopic mass in Da | `mass` (required), `tolerance` (optional, ±0.05 Da by default), `page` (optional, default 1), `limit` (optional, default 25) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ---
 
@@ -269,44 +271,71 @@ results_df, sig_metabolites = differential_analysis(scaled_data, metadata)
 Assign putative identities using accurate mass matching with adduct rules and ppm tolerance.
 
 ```python
-ADDUCTS_POS = {'[M+H]+': 1.007276, '[M+Na]+': 22.989218, '[M+K]+': 38.963158, '[M+NH4]+': 18.034164}
+import numpy as np
+import pandas as pd
+
+ADDUCTS_POS = {'[M+H]+': 1.007276, '[M+Na]+': 22.989218, '[M+K]+': 38.963158, '[M+NH4]+': 18.033826}
 ADDUCTS_NEG = {'[M-H]-': -1.007276, '[M+FA-H]-': 44.998201, '[M+Cl]-': 34.969402}
 
 def identify_features(mz_list, hmdb_masses, mode="positive", ppm=5):
-    """Match observed m/z to HMDB monoisotopic masses. Returns MSI Level 3 hits."""
+    """Match observed m/z to HMDB monoisotopic masses. Return candidates for review."""
+    if mode not in ("positive", "negative") or not np.isfinite(ppm) or ppm < 0:
+        raise ValueError("Check ionization mode and ppm tolerance")
     adducts = ADDUCTS_POS if mode == "positive" else ADDUCTS_NEG
     matches = []
     for mz in mz_list:
         for adduct_name, adduct_mass in adducts.items():
             neutral = mz - adduct_mass
+            if not np.isfinite(mz) or mz <= 0 or neutral <= 0:
+                continue
             tol = neutral * ppm / 1e6
             hits = hmdb_masses[(hmdb_masses['mass'] >= neutral - tol) &
                                (hmdb_masses['mass'] <= neutral + tol)]
             for _, h in hits.iterrows():
                 ppm_err = abs(h['mass'] - neutral) / neutral * 1e6
                 matches.append({'mz': mz, 'adduct': adduct_name, 'hmdb_id': h['hmdb_id'],
-                                'name': h['name'], 'ppm_error': ppm_err, 'msi_level': 3})
-    return pd.DataFrame(matches).sort_values('ppm_error') if matches else pd.DataFrame()
+                                'name': h['name'], 'ppm_error': ppm_err})
+    columns = ['mz', 'adduct', 'hmdb_id', 'name', 'ppm_error']
+    return pd.DataFrame(matches, columns=columns).sort_values('ppm_error')
 ```
 
 ### Phase 4b: MS2 Spectral Matching
 
-When MS2 data is available, spectral matching elevates identification from Level 3 to Level 2.
+Review spectral matches against the library metadata and acquisition conditions before assigning an identification level. A score threshold alone cannot determine the level.
 
 ```python
+import numpy as np
+import pandas as pd
+
+
 def cosine_similarity(spec1, spec2, mz_tol=0.01):
-    """Cosine similarity between two MS2 spectra (list of [mz, intensity] pairs)."""
-    spec1 = np.array(spec1); spec2 = np.array(spec2)
-    # Normalize intensities to unit vector
-    spec1[:, 1] /= np.linalg.norm(spec1[:, 1])
-    spec2[:, 1] /= np.linalg.norm(spec2[:, 1])
-    # Match peaks within tolerance
-    matched_product = 0.0
-    for mz1, i1 in spec1:
-        diffs = np.abs(spec2[:, 0] - mz1)
-        if diffs.min() < mz_tol:
-            matched_product += i1 * spec2[diffs.argmin(), 1]
-    return matched_product
+    """Greedily pair each peak at most once, starting with the strongest peaks."""
+    if not np.isfinite(mz_tol) or mz_tol < 0:
+        raise ValueError("Invalid mass tolerance")
+    spectra = []
+    for peaks in (spec1, spec2):
+        values = np.array(peaks, dtype=float, copy=True)
+        if not values.size:
+            return 0.0
+        if (values.ndim != 2 or values.shape[1] != 2 or
+                not np.isfinite(values).all() or (values < 0).any()):
+            raise ValueError("Expected finite non-negative [mz, intensity] pairs")
+        values = values[values[:, 1] > 0]
+        if not len(values):
+            return 0.0
+        values[:, 1] /= np.linalg.norm(values[:, 1])
+        spectra.append(values)
+    query, library = spectra
+    used = np.zeros(len(library), dtype=bool)
+    score = 0.0
+    for mz, intensity in query[np.argsort(-query[:, 1])]:
+        diffs = np.abs(library[:, 0] - mz)
+        diffs[used] = np.inf
+        j = diffs.argmin()
+        if diffs[j] <= mz_tol:
+            used[j] = True
+            score += intensity * library[j, 1]
+    return min(1.0, score)
 
 def match_ms2_to_library(query_spectra, library_spectra, score_threshold=0.7):
     """
@@ -321,13 +350,11 @@ def match_ms2_to_library(query_spectra, library_spectra, score_threshold=0.7):
             score = cosine_similarity(query, ref['spectrum'])
             if score > best_score:
                 best_score, best_match = score, name
-        if best_score >= score_threshold:
-            matches.append({'feature': feat_id, 'match': best_match,
-                            'cosine_score': best_score, 'msi_level': 2})
-        else:
-            matches.append({'feature': feat_id, 'match': best_match,
-                            'cosine_score': best_score, 'msi_level': 3})
-    return pd.DataFrame(matches)
+        accepted = best_match is not None and best_score >= score_threshold
+        matches.append({'feature': feat_id, 'match': best_match if accepted else None,
+                        'hmdb_id': library_spectra[best_match]['hmdb_id'] if accepted else None,
+                        'cosine_score': best_score})
+    return pd.DataFrame(matches, columns=['feature', 'match', 'hmdb_id', 'cosine_score'])
 ```
 
 ### Phase 5: Pathway Analysis

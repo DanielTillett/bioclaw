@@ -153,18 +153,20 @@ mcp__geo__geo_data(method: "search_by_gene", gene: "BIOMARKER_GENE")
 mcp__geo__geo_data(method: "get_dataset_summary", ids: ["NUMERIC_UID"])
 ```
 
-### `mcp__hmdb__hmdb_data` (Metabolite Biomarker Validation)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB to validate metabolite biomarker candidates by retrieving disease associations, normal/abnormal concentration ranges across biofluids, and pathway context. Essential for assessing metabolite biomarker clinical utility and establishing reference intervals. Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Compare reported concentrations and disease associations for candidate biomarkers. These records alone cannot validate a biomarker.
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_metabolite` | Comprehensive metabolite data (name, formula, SMILES, InChI, description, biofluid/tissue locations, pathways, diseases) | `hmdb_id` (required) |
-| `search_metabolites` | Search metabolites by name/keyword | `query` (required), `limit` (optional, default 25) |
-| `get_metabolite_diseases` | Disease associations with OMIM IDs and references | `hmdb_id` (required) |
-| `get_metabolite_concentrations` | Normal and abnormal concentration data across biofluids | `hmdb_id` (required) |
-| `get_metabolite_pathways` | Biological pathways, biofluid locations, tissue locations, cellular locations | `hmdb_id` (required) |
-| `search_by_mass` | Find metabolites by molecular weight in Daltons | `mass` (required), `tolerance` (optional, default 0.05), `limit` (optional, default 25) |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite_diseases` | Named disease associations and references | `hmdb_id` (required) |
+| `get_metabolite_concentrations` | Normal and abnormal observations with units and context | `hmdb_id` (required) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+| `search_by_mass` | Candidates by neutral monoisotopic mass in Da | `mass` (required), `tolerance` (optional, ±0.05 Da by default), `page` (optional, default 1), `limit` (optional, default 25) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ---
 

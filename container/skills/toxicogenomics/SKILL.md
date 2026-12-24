@@ -156,18 +156,20 @@ Key HPO terms for organ toxicity:
 | HP:0002014 | Diarrhea | Gastrointestinal |
 | HP:0002719 | Recurrent infections | Immune suppression |
 
-### `mcp__hmdb__hmdb_data` (Metabolite-Gene Expression Links & Dose-Response Signatures)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB to identify metabolites whose perturbations link to toxicogenomic gene expression signatures, investigate dose-response metabolite patterns, and map metabolites to adverse outcome pathways. Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Use reported pathways and specimens as context for gene expression data. HMDB does not measure dose response in this lookup.
 
-| Method | Toxicogenomics use | Key parameters |
-|--------|-------------------|----------------|
-| `search_metabolites` | Search for metabolites associated with toxicity gene signatures | `query` (required), `limit` (optional, default 25) |
-| `get_metabolite` | Full metabolite profile including pathways and disease associations | `hmdb_id` (required) |
-| `get_metabolite_pathways` | Map metabolites to detoxification/bioactivation pathways for AOP integration | `hmdb_id` (required) |
-| `get_metabolite_diseases` | Disease associations — link metabolite perturbations to organ toxicity phenotypes | `hmdb_id` (required) |
-| `get_metabolite_concentrations` | Normal and abnormal concentrations — establish dose-response metabolite baselines | `hmdb_id` (required) |
-| `search_by_mass` | Identify toxicity-associated metabolites from untargeted metabolomics | `mass` (required), `tolerance` (optional, default 0.05), `limit` (optional, default 25) |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+| `get_metabolite_diseases` | Named disease associations and references | `hmdb_id` (required) |
+| `get_metabolite_concentrations` | Normal and abnormal observations with units and context | `hmdb_id` (required) |
+| `search_by_mass` | Candidates by neutral monoisotopic mass in Da | `mass` (required), `tolerance` (optional, ±0.05 Da by default), `page` (optional, default 1), `limit` (optional, default 25) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ---
 

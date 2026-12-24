@@ -78,17 +78,19 @@ Drug safety monitoring, adverse event analysis, and signal detection. Uses three
 | `get_psusas` | Periodic Safety Update Single Assessments |
 | `get_supply_shortages` | EU supply shortage data |
 
-### `mcp__hmdb__hmdb_data` (Metabolite Safety Signal Investigation)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB to investigate metabolite-level safety signals by checking whether drug-related metabolite perturbations correlate with known disease associations, and to retrieve reference concentration ranges for safety biomarker assessment. Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Review the evidence behind reported associations. HMDB does not provide adverse event rates.
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `search_metabolites` | Search for metabolites implicated in safety signals | `query` (required), `limit` (optional, default 25) |
-| `get_metabolite` | Full metabolite profile including disease associations and biofluid locations | `hmdb_id` (required) |
-| `get_metabolite_diseases` | Disease associations with OMIM IDs — link metabolite changes to safety signals | `hmdb_id` (required) |
-| `get_metabolite_concentrations` | Normal and abnormal concentration data — establish safety reference intervals | `hmdb_id` (required) |
-| `get_metabolite_pathways` | Biological pathways — trace metabolic disruptions driving safety concerns | `hmdb_id` (required) |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `get_metabolite_diseases` | Named disease associations and references | `hmdb_id` (required) |
+| `get_metabolite_concentrations` | Normal and abnormal observations with units and context | `hmdb_id` (required) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ---
 

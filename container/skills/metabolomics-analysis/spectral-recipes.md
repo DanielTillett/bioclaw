@@ -681,8 +681,9 @@ edges.to_csv("network_edges.csv", index=False)
 Match observed m/z to database entries with appropriate mass accuracy.
 
 ```python
-import pandas as pd
 import numpy as np
+import pandas as pd
+
 
 def ppm_to_da(mz, ppm):
     """Convert ppm tolerance to Daltons at a given m/z."""
@@ -717,7 +718,7 @@ def accurate_mass_search(observed_mz_list, database_df, ppm_tolerance=5,
             "[M+H]+": 1.007276,
             "[M+Na]+": 22.989218,
             "[M+K]+": 38.963158,
-            "[M+NH4]+": 18.034164,
+            "[M+NH4]+": 18.033826,
             "[M+2H]2+": 1.007276,  # divide neutral mass by 2
             "[M+H-H2O]+": 1.007276 - 18.010565,
         },
@@ -731,7 +732,9 @@ def accurate_mass_search(observed_mz_list, database_df, ppm_tolerance=5,
         },
     }
 
-    adduct_set = adducts.get(mode, adducts["positive"])
+    if mode not in adducts or not np.isfinite(ppm_tolerance) or ppm_tolerance < 0:
+        raise ValueError("Check ionization mode and ppm tolerance")
+    adduct_set = adducts[mode]
     matches = []
 
     for obs_mz in observed_mz_list:
@@ -742,6 +745,8 @@ def accurate_mass_search(observed_mz_list, database_df, ppm_tolerance=5,
             else:
                 neutral_mass = obs_mz - adduct_mass
 
+            if not np.isfinite(obs_mz) or obs_mz <= 0 or neutral_mass <= 0:
+                continue
             tol_da = ppm_to_da(neutral_mass, ppm_tolerance)
 
             # Search database
@@ -766,9 +771,9 @@ def accurate_mass_search(observed_mz_list, database_df, ppm_tolerance=5,
                     "formula": hit.get("formula", ""),
                 })
 
-    result = pd.DataFrame(matches)
-    if len(result) > 0:
-        result = result.sort_values(["observed_mz", "mass_error_ppm"])
+    columns = ["observed_mz", "adduct", "neutral_mass_calc", "database_mass",
+               "mass_error_ppm", "compound_id", "compound_name", "formula"]
+    result = pd.DataFrame(matches, columns=columns).sort_values(["observed_mz", "mass_error_ppm"])
     print(f"Searched {len(observed_mz_list)} m/z values, found {len(result)} matches")
     print(f"Unique compounds: {result['compound_id'].nunique()}")
     return result
@@ -802,7 +807,7 @@ ADDUCTS = {
         "[M+H]+": {"mass_diff": 1.007276, "charge": 1, "mult": 1},
         "[M+Na]+": {"mass_diff": 22.989218, "charge": 1, "mult": 1},
         "[M+K]+": {"mass_diff": 38.963158, "charge": 1, "mult": 1},
-        "[M+NH4]+": {"mass_diff": 18.034164, "charge": 1, "mult": 1},
+        "[M+NH4]+": {"mass_diff": 18.033826, "charge": 1, "mult": 1},
         "[M+H-H2O]+": {"mass_diff": -17.002740, "charge": 1, "mult": 1},
         "[M+2H]2+": {"mass_diff": 1.007276, "charge": 2, "mult": 1},
         "[2M+H]+": {"mass_diff": 1.007276, "charge": 1, "mult": 2},

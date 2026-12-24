@@ -24,9 +24,11 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | **Patents** | [Patents](https://github.com/openpharma-org/patents-mcp) (USPTO patent search, applications) |
 | **Pathways & Ontology** | [Reactome](https://github.com/DanielTillett/reactome-mcp-server), [KEGG](https://github.com/DanielTillett/kegg-mcp-server), [Gene Ontology](https://github.com/DanielTillett/geneontology-mcp-server), [HPO](https://github.com/DanielTillett/hpo-mcp-server), [Monarch](https://github.com/DanielTillett/monarch-mcp-server) |
 | **Cancer & Dependencies** | [DepMap](https://github.com/DanielTillett/depmap-mcp-server), [cBioPortal](https://github.com/DanielTillett/cbioportal-mcp-server) |
-| **Metabolomics** | [HMDB](https://github.com/openpharma-org/hmdb-mcp-server) |
+| **Metabolomics** | [HMDB](https://github.com/DanielTillett/hmdb-mcp-server) |
 | **Pharmacogenomics** | [ClinPGx](https://github.com/openpharma-org/clinpgx-mcp-server) |
 | **Healthcare** | [Medicare](https://github.com/openpharma-org/medicare-mcp), [Medicaid](https://github.com/openpharma-org/medicaid-mcp-server), [CDC](https://github.com/openpharma-org/cdc-mcp), [EU Filings](https://github.com/openpharma-org/eu-filings-mcp-server) |
+
+For Metabolomics, clone the linked HMDB server alongside BioClaw. With Node.js 26, run `npm ci && npm test` there and `npm run test:metabolomics` in BioClaw. Set `HMDB_MCP_SERVER_PATH` in `.env` to the server directory. The tests run offline. The optional recipe checks use NumPy and pandas. If HMDB asks for browser verification, the live lookup returns an error.
 
 For Cancer & Dependencies, clone DepMap and cBioPortal alongside BioClaw. With Node.js 26, run `npm ci && npm test` in each server, then `npm run test:cancer` in BioClaw. The integration tests run offline. Set `DEPMAP_MCP_SERVER_PATH` and `CBIOPORTAL_MCP_SERVER_PATH` in `.env` for the agent. A DepMap verification page means the service is unavailable to that request.
 

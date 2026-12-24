@@ -122,17 +122,19 @@ Evaluates drug-drug interactions through CYP450 enzyme metabolism, transporter e
 | `get_compound_reactions` | Reactions involving a compound | `compound_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
 
-### `mcp__hmdb__hmdb_data` (Metabolite-Level Interaction Detection)
+### `mcp__hmdb__hmdb_data` (Human Metabolome Database)
 
-Use HMDB to identify metabolites involved in drug interactions, map metabolic conjugate pathways, and detect metabolite-level interaction mechanisms (e.g., competitive inhibition of shared metabolic routes). Note: HMDB uses Cloudflare protection so some requests may be blocked intermittently.
+Look up reported pathways and concentration data. Pathway overlap alone cannot establish a drug interaction.
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `search_metabolites` | Search for drug metabolites or conjugates involved in interactions | `query` (required), `limit` (optional, default 25) |
-| `get_metabolite` | Comprehensive metabolite data including pathways and tissue locations | `hmdb_id` (required) |
-| `get_metabolite_pathways` | Metabolic conjugate pathways — identify shared metabolic routes between interacting drugs | `hmdb_id` (required) |
-| `get_metabolite_concentrations` | Normal and abnormal concentration data — detect interaction-altered metabolite levels | `hmdb_id` (required) |
-| `search_by_mass` | Identify unknown interaction metabolites from mass spectrometry data | `mass` (required), `tolerance` (optional, default 0.05), `limit` (optional, default 25) |
+| Method | Result | Parameters |
+| --- | --- | --- |
+| `search_metabolites` | Find metabolites by name or keyword | `query` (required), `page` (optional, default 1), `limit` (optional, default 25) |
+| `get_metabolite` | Summary with up to 30 pathways and 30 diseases | `hmdb_id` (required) |
+| `get_metabolite_pathways` | Pathways and reported cellular, tissue and biofluid locations | `hmdb_id` (required) |
+| `get_metabolite_concentrations` | Normal and abnormal observations with units and context | `hmdb_id` (required) |
+| `search_by_mass` | Candidates by neutral monoisotopic mass in Da | `mass` (required), `tolerance` (optional, ±0.05 Da by default), `page` (optional, default 1), `limit` (optional, default 25) |
+
+Each search reads one page. Check `truncated` and `has_more` before treating it as complete. A verification error means the lookup failed.
 
 ### `mcp__clinpgx__clinpgx_data` (PharmGKB / ClinPGx — PGx-Mediated Interactions)
 
