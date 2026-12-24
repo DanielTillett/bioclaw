@@ -116,7 +116,7 @@ Find key genes in a tissue:
 - Use Ensembl tools for gene/variant annotations
 - Use UniProt tools for protein-level information of expressed genes
 - Use `mcp__opentargets__opentargets_info` for disease associations of eQTL genes
-- Use `mcp__geneontology__go_data` for functional annotations of tissue-specific genes
+- Use `mcp__geneontology__search_go_terms` for functional annotations of tissue-specific genes
 - Use `mcp__pubmed__pubmed_articles` for literature on tissue-specific expression
 
 ---

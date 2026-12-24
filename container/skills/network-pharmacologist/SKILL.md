@@ -117,9 +117,9 @@ Systems pharmacology specialist that constructs and analyzes compound-target-dis
 | `get_protein_interactions` | Get interaction partners for a protein | `protein_id`, `species`, `limit`, `required_score` |
 | `search_proteins` | Search proteins by name | `query`, `species`, `limit` |
 
-### `mcp__kegg__kegg_data` (Pathway & Compound Data)
+### `mcp__kegg__search_pathways` (Pathway & Compound Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_pathways` | Search KEGG pathways by keyword | `query` |
 | `get_pathway_info` | Full pathway details (description, classes, modules) | `pathway_id` |
@@ -131,17 +131,17 @@ Systems pharmacology specialist that constructs and analyzes compound-target-dis
 | `search_drugs` | Search KEGG drug entries | `query` |
 | `get_drug_info` | Drug details (targets, interactions, pathways) | `drug_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
-| `find_related_entries` | Find entries related to a given KEGG entry | `entry_id` |
+| `find_related_entries` | Find entries related to a given KEGG entry | `source_db`, `target_db`, `source_entries` |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
-| `get_pathway_participants` | Molecules in a pathway | `pathway_id` |
-| `get_pathway_reactions` | Reactions in a pathway | `pathway_id` |
-| `get_protein_interactions` | Protein interactions from Reactome | `protein_id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `get_pathway_details` | Full pathway info | `id` |
+| `get_pathway_participants` | Molecules in a pathway | `id` |
+| `get_pathway_reactions` | Reactions in a pathway | `id` |
+| `get_protein_interactions` | Co-participating proteins and reactions | `pathwayId` |
 
 ### `mcp__hmdb__hmdb_data` (Metabolite-Pathway Network Integration)
 
@@ -156,9 +156,9 @@ Use HMDB to integrate metabolite nodes into compound-target-disease networks, en
 | `get_metabolite_concentrations` | Concentration data across biofluids — weight metabolite network edges by biological relevance | `hmdb_id` (required) |
 | `search_by_mass` | Find metabolites by molecular weight — integrate mass spec hits as network nodes | `mass` (required), `tolerance` (optional, default 0.05), `limit` (optional, default 25) |
 
-### `mcp__geneontology__go_data` (Gene Ontology)
+### `mcp__geneontology__search_go_terms` (Gene Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_go_terms` | Search GO terms by keyword | `query`, `size`, `ontology` (molecular_function/biological_process/cellular_component), `include_obsolete` |
 | `get_go_term` | Get full GO term details (definition, synonyms, xrefs) | `id` (GO:XXXXXXX) |
@@ -304,16 +304,16 @@ Protein-Protein interaction edges:
    → Pathway-based connections between targets
 
 KEGG pathway edges:
-6b. mcp__kegg__kegg_data(method: "search_pathways", query: "disease_keyword signaling")
+6b. mcp__kegg__search_pathways(query: "disease_keyword signaling")
     → Find KEGG pathways relevant to the disease context
-    mcp__kegg__kegg_data(method: "get_pathway_genes", pathway_id: "hsa04010")
+    mcp__kegg__get_pathway_genes(pathway_id: "hsa04010")
     → Get all genes in the pathway — shared membership creates target-target edges
 
 Reactome pathway edges:
-7. mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "TARGET_GENE", species: "Homo sapiens")
+7. mcp__reactome__find_pathways_by_gene(gene: "TARGET_GENE", species: "Homo sapiens")
    → Direct Reactome pathway membership for network targets
 
-8. mcp__reactome__reactome_data(method: "get_protein_interactions", protein_id: "UNIPROT_ACC")
+8. mcp__reactome__get_protein_interactions(pathwayId: "R-HSA-XXXXX")
    → Reactome-curated protein interactions to supplement STRING PPI edges
 ```
 
@@ -390,10 +390,10 @@ Characterize multi-target activity and off-target effects.
    mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    → Functional consequences of off-target modulation
 
-3b. mcp__geneontology__go_data(method: "search_go_terms", query: "protein binding", ontology: "molecular_function", size: 10)
+3b. mcp__geneontology__search_go_terms(query: "protein binding", ontology: "molecular_function", size: 10)
     → Resolve GO molecular function annotations for network target nodes
 
-3c. mcp__geneontology__go_data(method: "get_go_term", id: "GO:0005515")
+3c. mcp__geneontology__get_go_term(id: "GO:0005515")
     → Get full GO term details (definition, synonyms) for functional annotation of network nodes
 
 4. mcp__uniprot__search_by_function(function: "kinase activity", organism: "human", size: 50)

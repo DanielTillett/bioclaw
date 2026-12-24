@@ -75,18 +75,17 @@ Systematically formulates, evaluates, and ranks competing scientific hypotheses 
 | `drug_search` | Search drugs by indication or name | `query`, `limit` |
 | `get_admet` | ADMET/drug-likeness properties | `chembl_id` |
 
-### `mcp__reactome__reactome_data` (Pathway Context)
+### `mcp__reactome__search_pathways` (Pathway Context)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_pathways` | Search Reactome pathways | `query`, `limit` |
-| `get_pathway_details` | Full pathway information | `pathway_id` |
-| `get_pathway_participants` | Genes/proteins in a pathway | `pathway_id` |
-| `analyze_gene_list` | Pathway enrichment analysis | `genes`, `limit` |
+| `search_pathways` | Search Reactome pathways | `query`, `size` |
+| `get_pathway_details` | Full pathway information | `id` |
+| `get_pathway_participants` | Genes/proteins in a pathway | `id` |
 
-### `mcp__kegg__kegg_data` (Metabolic & Disease Pathways)
+### `mcp__kegg__search_pathways` (Metabolic & Disease Pathways)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_diseases` | Search KEGG disease entries | `query` |
 | `get_disease_info` | Disease details (genes, pathways, drugs, markers) | `disease_id` |
@@ -96,7 +95,7 @@ Systematically formulates, evaluates, and ranks competing scientific hypotheses 
 | `search_drugs` | Search KEGG drug entries | `query` |
 | `get_drug_info` | Drug details (targets, pathways) | `drug_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
-| `find_related_entries` | Find entries related to a KEGG entry | `entry_id` |
+| `find_related_entries` | Find entries related to a KEGG entry | `source_db`, `target_db`, `source_entries` |
 
 ### STRING tools (Protein-Protein Interactions)
 
@@ -191,8 +190,8 @@ Gather existing evidence using MCP tools to understand the current state of know
    -> Validated genetic and pharmacological associations
 
 4. Pathway context for mechanistic hypotheses:
-   mcp__reactome__reactome_data(method: "search_pathways", query: "PATHWAY_KEYWORD", limit: 10)
-   mcp__kegg__kegg_data(method: "search_pathways", query: "PATHWAY_KEYWORD")
+   mcp__reactome__search_pathways(query: "PATHWAY_KEYWORD", size: 10)
+   mcp__kegg__search_pathways(query: "PATHWAY_KEYWORD")
    -> Biological pathways relevant to the phenomenon
 
 5. Protein interaction networks:
@@ -709,7 +708,7 @@ Network analysis:
   mcp__stringdb__get_protein_interactions(protein_id: "TARGET_A", species: "9606", limit: 50)
   -> Identify proteins that interact with A and participate in pathway B
 
-  mcp__reactome__reactome_data(method: "analyze_gene_list", genes: "TARGET_A,INTERACTOR_1,INTERACTOR_2")
+  Compare the pathway memberships returned by separate gene lookups.
   -> Find shared pathway memberships
 
 Hypotheses:

@@ -104,7 +104,7 @@ Prepare structures for molecular viewers:
 - Use PDB tools for experimental (X-ray/cryo-EM) structures
 - Use STRING tools for protein interaction context
 - Use Ensembl tools for gene/transcript mapping
-- Use `mcp__reactome__reactome_data` for pathway context of the protein
+- Use `mcp__reactome__search_pathways` for pathway context of the protein
 
 ## Fallback: ColabFold for Missing Proteins
 

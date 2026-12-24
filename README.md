@@ -22,11 +22,13 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | **Financials** | [Financials](https://github.com/openpharma-org/financials-mcp) (Yahoo Finance, FRED economic data) |
 | **SEC Filings** | [SEC EDGAR](https://github.com/openpharma-org/sec-mcp) (10-K, 10-Q, 8-K, XBRL) |
 | **Patents** | [Patents](https://github.com/openpharma-org/patents-mcp) (USPTO patent search, applications) |
-| **Pathways & Ontology** | [Reactome](https://github.com/openpharma-org/reactome-mcp-server), [KEGG](https://github.com/openpharma-org/kegg-mcp-server), [Gene Ontology](https://github.com/openpharma-org/geneontology-mcp-server), [HPO](https://github.com/openpharma-org/hpo-mcp-server), [Monarch](https://github.com/openpharma-org/monarch-mcp-server) |
+| **Pathways & Ontology** | [Reactome](https://github.com/DanielTillett/reactome-mcp-server), [KEGG](https://github.com/DanielTillett/kegg-mcp-server), [Gene Ontology](https://github.com/DanielTillett/geneontology-mcp-server), [HPO](https://github.com/DanielTillett/hpo-mcp-server), [Monarch](https://github.com/DanielTillett/monarch-mcp-server) |
 | **Cancer & Dependencies** | [DepMap](https://github.com/openpharma-org/depmap-mcp-server), [cBioPortal](https://github.com/openpharma-org/cbioportal-mcp-server) |
 | **Metabolomics** | [HMDB](https://github.com/openpharma-org/hmdb-mcp-server) |
 | **Pharmacogenomics** | [ClinPGx](https://github.com/openpharma-org/clinpgx-mcp-server) |
 | **Healthcare** | [Medicare](https://github.com/openpharma-org/medicare-mcp), [Medicaid](https://github.com/openpharma-org/medicaid-mcp-server), [CDC](https://github.com/openpharma-org/cdc-mcp), [EU Filings](https://github.com/openpharma-org/eu-filings-mcp-server) |
+
+For Pathways & Ontology, clone the five linked repositories alongside BioClaw. Use Node.js 26 and run `npm ci && npm test` in each server, then `npm run test:pathways` in BioClaw. The offline tests check MCP calls and guide examples. Configure the five server paths in `.env` for the agent. Check [KEGG access conditions](https://www.kegg.jp/kegg/rest/) before using the live service.
 
 For Proteomics & Structure, clone the five servers alongside BioClaw. With Node.js 26, run `npm ci && npm test` in each server, then `npm run test:proteins` in BioClaw. The checks use offline fixtures. Use the corresponding `*_MCP_SERVER_PATH` variables for other layouts. AlphaFold reports source metadata only for confidence. PDB returns null for unavailable quality fields. BindingDB requires a UniProt accession for target queries.
 

@@ -153,16 +153,16 @@ Use ClinVar to look up clinical significance of stratification biomarker variant
 | `combined_search` | Multi-filter: gene + condition + significance | `gene`, `condition`, `significance`, `retmax`, `retstart` |
 | `get_gene_variants_summary` | Search gene then return summaries (max 50) | `gene`, `limit` |
 
-### `mcp__hpo__hpo_data` (Human Phenotype Ontology)
+### `mcp__hpo__search_hpo_terms` (Human Phenotype Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_hpo_terms` | Search phenotype terms for clinical feature standardization | `query`, `max`, `category` |
+| `search_hpo_terms` | Search phenotype terms for clinical feature standardization | `query`, `max` |
 | `get_hpo_term` | Get full term details (definition, synonyms) | `id` (HP:XXXXXXX) |
 | `get_hpo_children` | Get more specific sub-phenotypes | `id` |
 | `get_hpo_ancestors` | Get broader phenotype categories | `id`, `max` |
 | `batch_get_hpo_terms` | Resolve multiple phenotypes at once | `ids` |
-| `compare_hpo_terms` | Measure similarity between phenotypes | `id1`, `id2` |
+| `compare_hpo_terms` | Measure similarity between phenotypes | `term1`, `term2` |
 
 ### Ensembl tools (Genomic Data)
 
@@ -232,7 +232,7 @@ Use COSMIC for somatic mutation stratification when computing the Molecular Feat
 3. mcp__nlm__nlm_ct_codes(method: "conditions", terms: "diagnosis")
    → Map to standardized condition name
 
-4. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "patient_phenotype", max: 10)
+4. mcp__hpo__search_hpo_terms(query: "patient_phenotype", max: 10)
    → Standardize clinical features to HPO terms for phenotype characterization
 
 5. mcp__opentargets__opentargets_info(method: "get_disease_details", id: "EFO_xxxxxxx")

@@ -41,9 +41,9 @@ Python 3 with pandas, numpy, scipy, matplotlib, seaborn, and standard library (r
 
 ## Available MCP Tools
 
-### `mcp__geneontology__go_data` (Gene Ontology)
+### `mcp__geneontology__search_go_terms` (Gene Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_go_terms` | Search GO terms by keyword | `query`, `size`, `ontology` (molecular_function/biological_process/cellular_component), `include_obsolete` |
 | `get_go_term` | Get full GO term details (definition, synonyms, xrefs) | `id` (GO:XXXXXXX) |
@@ -509,9 +509,9 @@ understand biological themes. Hand off to gene-enrichment skill for
 deep analysis, or run quick enrichment with gseapy.
 
 GO term resolution for screen hit enrichment:
-- mcp__geneontology__go_data(method: "search_go_terms", query: "cell proliferation", ontology: "biological_process", size: 10)
+- mcp__geneontology__search_go_terms(query: "cell proliferation", ontology: "biological_process", size: 10)
   → Resolve GO terms from enrichment results to canonical IDs for screen hit annotation
-- mcp__geneontology__go_data(method: "get_go_term", id: "GO:0008283")
+- mcp__geneontology__get_go_term(id: "GO:0008283")
   → Validate enriched GO term and retrieve full definition, synonyms, and cross-references
 ```
 

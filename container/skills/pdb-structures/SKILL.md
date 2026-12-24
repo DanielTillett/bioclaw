@@ -98,7 +98,7 @@ Compare PDB (experimental) with AlphaFold (predicted):
 - Use AlphaFold tools for predicted structures (when no experimental structure exists)
 - Use UniProt tools for protein annotations and UniProt accessions
 - Use STRING tools for protein interaction context
-- Use `mcp__reactome__reactome_data` for pathway context
+- Use `mcp__reactome__search_pathways` for pathway context
 - Use `mcp__pubmed__pubmed_articles` for publications citing a PDB structure
 
 ## Completeness Checklist

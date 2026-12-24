@@ -79,12 +79,12 @@ Covers the full spectrum: from in vitro assay optimization and animal model sele
 | `compound_search` | Find tool compounds and positive controls | `query`, `limit` |
 | `get_bioactivity` | Determine dose ranges from existing activity data | `chembl_id`, `target_id` |
 
-### `mcp__reactome__reactome_data` (Pathway Context)
+### `mcp__reactome__search_pathways` (Pathway Context)
 
-| Method | Design use | Key parameters |
+| Tool | Design use | Key parameters |
 |--------|-----------|----------------|
-| `search_pathways` | Identify pathways for mechanistic endpoints | `query`, `limit` |
-| `get_pathway_participants` | Define pathway readouts and gene panels | `pathway_id` |
+| `search_pathways` | Identify pathways for mechanistic endpoints | `query`, `size` |
+| `get_pathway_participants` | Define pathway readouts and gene panels | `id` |
 
 ---
 

@@ -56,9 +56,9 @@ Orientation heuristic: if nrows >> ncols, assume features x samples (correct). I
 
 ## Available MCP Tools
 
-### `mcp__kegg__kegg_data` (Compound Identification & Metabolic Pathways)
+### `mcp__kegg__search_pathways` (Compound Identification & Metabolic Pathways)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_compounds` | Search KEGG compounds by name or formula | `query` |
 | `get_compound_info` | Compound details (formula, exact mass, pathways) | `compound_id` |
@@ -70,17 +70,17 @@ Orientation heuristic: if nrows >> ncols, assume features x samples (correct). I
 | `search_reactions` | Search biochemical reactions | `query` |
 | `get_reaction_info` | Reaction details (substrates, products, enzymes) | `reaction_id` |
 | `search_enzymes` | Search enzymes catalyzing metabolic reactions | `query` |
-| `get_enzyme_info` | Enzyme details (reactions, substrates, cofactors) | `enzyme_id` |
+| `get_enzyme_info` | Enzyme details (reactions, substrates, cofactors) | `ec_number` |
 | `convert_identifiers` | Convert KEGG compound IDs to/from HMDB, PubChem, ChEBI | `identifiers`, `source_db`, `target_db` |
 | `batch_entry_lookup` | Batch lookup of multiple KEGG entries | `entry_ids` |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_pathways` | Search pathways by keyword | `query`, `species` |
-| `get_pathway_participants` | Molecules in a pathway | `pathway_id` |
-| `get_pathway_reactions` | Reactions in a pathway | `pathway_id` |
+| `search_pathways` | Search pathways by keyword | `query` |
+| `get_pathway_participants` | Molecules in a pathway | `id` |
+| `get_pathway_reactions` | Reactions in a pathway | `id` |
 
 ### `mcp__hmdb__hmdb_data` (Metabolite Identification & Biological Context)
 
@@ -335,16 +335,16 @@ def match_ms2_to_library(query_spectra, library_spectra, score_threshold=0.7):
 KEGG metabolite set enrichment analysis (MSEA) using Fisher's exact test. Use the KEGG MCP tool to dynamically retrieve pathway-compound mappings:
 
 ```
-mcp__kegg__kegg_data(method: "search_compounds", query: "L-carnitine")
+mcp__kegg__search_compounds(query: "L-carnitine")
 → Resolve metabolite name to KEGG compound ID (e.g., C00318)
 
-mcp__kegg__kegg_data(method: "get_compound_info", compound_id: "C00318")
+mcp__kegg__get_compound_info(compound_id: "C00318")
 → Get compound details including pathways, reactions, and exact mass
 
-mcp__kegg__kegg_data(method: "get_pathway_compounds", pathway_id: "map00071")
+mcp__kegg__get_pathway_compounds(pathway_id: "map00071")
 → Get all compounds in fatty acid beta-oxidation for MSEA background
 
-mcp__kegg__kegg_data(method: "get_reaction_info", reaction_id: "R01280")
+mcp__kegg__get_reaction_info(reaction_id: "R01280")
 → Get reaction substrates, products, and catalyzing enzymes
 ```
 
@@ -595,10 +595,10 @@ Map to KEGG pathways: glycerophospholipid metabolism (map00564), sphingolipid me
 
 Cross-validate with Reactome:
 ```
-mcp__reactome__reactome_data(method: "search_pathways", query: "sphingolipid metabolism", species: "Homo sapiens")
+mcp__reactome__search_pathways(query: "sphingolipid metabolism")
 → Reactome pathway IDs for cross-referencing KEGG metabolite set enrichment results
 
-mcp__reactome__reactome_data(method: "get_pathway_participants", pathway_id: "R-HSA-XXXXX")
+mcp__reactome__get_pathway_participants(id: "R-HSA-XXXXX")
 → All molecules (metabolites, proteins, complexes) in the pathway for overlap calculation
 ```
 

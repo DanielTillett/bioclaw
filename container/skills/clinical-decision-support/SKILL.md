@@ -71,11 +71,11 @@ Evidence-based clinical decision support for drug selection, interaction checkin
 | `major-surgeries-implants` | Surgical procedure codes | `terms`, `maxList` |
 | `hpo-vocabulary` | Human Phenotype Ontology terms | `terms`, `maxList` |
 
-### `mcp__hpo__hpo_data` (Human Phenotype Ontology)
+### `mcp__hpo__search_hpo_terms` (Human Phenotype Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_hpo_terms` | Search phenotype terms for clinical feature coding | `query`, `max`, `category` |
+| `search_hpo_terms` | Search phenotype terms for clinical feature coding | `query`, `max` |
 | `get_hpo_term` | Get full phenotype term details and cross-references | `id` (HP:XXXXXXX) |
 | `get_hpo_children` | Browse more specific phenotype subtypes | `id` |
 | `validate_hpo_id` | Verify HPO ID is valid | `id` |
@@ -245,10 +245,10 @@ Evidence-based clinical decision support for drug selection, interaction checkin
 2. mcp__nlm__nlm_ct_codes(method: "conditions", terms: "condition", maxList: 10)
    → Medical conditions with ICD-9/ICD-10 cross-mappings
 
-3. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "clinical_feature", max: 10)
+3. mcp__hpo__search_hpo_terms(query: "clinical_feature", max: 10)
    → Standardize phenotype descriptions to HPO terms for genetic disease coding
 
-4. mcp__hpo__hpo_data(method: "get_hpo_term", id: "HP:XXXXXXX")
+4. mcp__hpo__get_hpo_term(id: "HP:XXXXXXX")
    → Get full phenotype details, definition, and cross-references to ICD/SNOMED
 ```
 

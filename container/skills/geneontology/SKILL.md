@@ -5,7 +5,7 @@ description: Gene Ontology (GO) specialist. Search GO terms, get term details, v
 
 # Gene Ontology Specialist
 
-Gene Ontology term data via the QuickGO API (EBI). Uses the `mcp__geneontology__go_data` tool for all queries.
+Gene Ontology term data via the QuickGO API (EBI).
 
 ## Report-First Workflow
 
@@ -24,25 +24,24 @@ Gene Ontology term data via the QuickGO API (EBI). Uses the `mcp__geneontology__
 - Gene expression analysis and differential expression → use `rnaseq-deseq2`
 - Protein-protein interaction networks → use `protein-interactions`
 
-## Available MCP Tool: `mcp__geneontology__go_data`
+## Available MCP tools
 
-All Gene Ontology queries go through this single tool. Always use it instead of web searches for GO data.
+Call each tool by its full MCP name as shown below. Omit the `method` argument.
 
-### Methods
+### Tools
 
 - `search_go_terms` -- Search GO terms by name, keyword, or description
 - `get_go_term` -- Get detailed info for a specific GO term (definition, synonyms, xrefs)
 - `validate_go_id` -- Check if a GO ID is valid and exists
-- `get_ontology_stats` -- Get GO ontology statistics and evidence code reference
+- `get_ontology_stats` -- Get the overall QuickGO term count and release date
 
 ### Key Parameters
 
 | Parameter | Used With | Description |
 |-----------|-----------|-------------|
-| `method` | All | Required. One of the 4 methods above |
 | `query` | `search_go_terms` | Search text (function name, process, component) |
 | `id` | `get_go_term`, `validate_go_id` | GO term ID (e.g., GO:0008150) or just the 7-digit number |
-| `ontology` | `search_go_terms`, `get_ontology_stats` | Filter: molecular_function, biological_process, cellular_component, or all |
+| `ontology` | `search_go_terms` | Filter: molecular_function, biological_process, cellular_component, or all |
 | `size` | `search_go_terms` | Max results 1-500 (default: 25) |
 | `exact` | `search_go_terms` | Exact match only (boolean) |
 | `include_obsolete` | `search_go_terms` | Include obsolete terms (boolean) |
@@ -61,16 +60,16 @@ GO identifiers follow the pattern `GO:NNNNNNN` (GO: followed by exactly 7 digits
 
 ```
 # Search for kinase-related terms
-mcp__geneontology__go_data(method: "search_go_terms", query: "kinase activity", ontology: "molecular_function", size: 10)
+mcp__geneontology__search_go_terms(query: "kinase activity", ontology: "molecular_function", size: 10)
 
 # Get details for a specific GO term
-mcp__geneontology__go_data(method: "get_go_term", id: "GO:0008150")
+mcp__geneontology__get_go_term(id: "GO:0008150")
 
 # Validate a GO ID
-mcp__geneontology__go_data(method: "validate_go_id", id: "GO:0006915")
+mcp__geneontology__validate_go_id(id: "GO:0006915")
 
 # Get ontology statistics
-mcp__geneontology__go_data(method: "get_ontology_stats", ontology: "biological_process")
+mcp__geneontology__get_ontology_stats(ontology: "all")
 ```
 
 ---
@@ -97,7 +96,7 @@ Navigate the GO hierarchy:
 
 1. `search_go_terms` with ontology filter -- find terms in a namespace
 2. `get_go_term` -- get synonyms and related terms
-3. `get_ontology_stats` -- understand namespace scope
+3. `get_ontology_stats` -- check the release date and total term count
 
 ---
 
@@ -105,8 +104,8 @@ Navigate the GO hierarchy:
 
 - Use Ensembl tools for genes annotated with GO terms
 - Use UniProt tools for protein GO annotations
-- Use `mcp__kegg__kegg_data` for complementary pathway annotations
-- Use `mcp__reactome__reactome_data` for pathway-level functional context
+- Use `mcp__kegg__search_pathways` for complementary pathway annotations
+- Use `mcp__reactome__search_pathways` for pathway-level functional context
 - Use `mcp__opentargets__opentargets_info` for disease associations of GO-annotated genes
 - Use `mcp__pubmed__pubmed_articles` for literature on gene functions
 

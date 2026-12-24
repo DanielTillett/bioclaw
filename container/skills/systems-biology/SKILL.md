@@ -99,18 +99,18 @@ Integrated pathway analysis across multiple biological databases for gene set en
 | `get_protein_annotations` | Get functional annotations | `protein_ids`, `species` |
 | `search_proteins` | Search proteins by name | `query`, `species`, `limit` |
 
-### `mcp__geneontology__go_data` (Gene Ontology)
+### `mcp__geneontology__search_go_terms` (Gene Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_go_terms` | Search GO terms by keyword | `query`, `size`, `ontology` (molecular_function/biological_process/cellular_component), `include_obsolete` |
 | `get_go_term` | Get full GO term details (definition, synonyms, xrefs) | `id` (GO:XXXXXXX) |
 | `validate_go_id` | Check if GO ID is valid | `id` |
 | `get_ontology_stats` | GO ontology statistics | -- |
 
-### `mcp__kegg__kegg_data` (Pathway & Compound Data)
+### `mcp__kegg__search_pathways` (Pathway & Compound Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_pathways` | Search KEGG pathways by keyword | `query` |
 | `get_pathway_info` | Full pathway details (description, classes, modules) | `pathway_id` |
@@ -125,20 +125,20 @@ Integrated pathway analysis across multiple biological databases for gene set en
 | `search_modules` | Search functional modules | `query` |
 | `get_module_info` | Module details (pathway context, components) | `module_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
-| `find_related_entries` | Find entries related to a given KEGG entry | `entry_id` |
+| `find_related_entries` | Find entries related to a given KEGG entry | `source_db`, `target_db`, `source_entries` |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_pathways` | Search pathways by keyword | `query`, `species` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `find_pathways_by_disease` | Pathways associated with disease | `disease_name` |
-| `get_pathway_hierarchy` | Parent/child pathway tree | `pathway_id` |
-| `get_pathway_participants` | Molecules in a pathway | `pathway_id` |
-| `get_pathway_reactions` | Reactions in a pathway | `pathway_id` |
-| `get_protein_interactions` | Protein interactions from Reactome | `protein_id` |
+| `search_pathways` | Search pathways by keyword | `query` |
+| `get_pathway_details` | Full pathway info | `id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `find_pathways_by_disease` | Pathways associated with disease | `disease` |
+| `get_pathway_hierarchy` | Parent/child pathway tree | `id` |
+| `get_pathway_participants` | Molecules in a pathway | `id` |
+| `get_pathway_reactions` | Reactions in a pathway | `id` |
+| `get_protein_interactions` | Co-participating proteins and reactions | `pathwayId` |
 
 ### `mcp__depmap__depmap_data` (Functional Validation of Systems Models)
 
@@ -168,21 +168,21 @@ mcp__depmap__depmap_data(method: "get_gene_dependency_summary", gene: "KRAS")
 2. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    → Extract pathway annotations (Reactome, GO terms) for each gene
 
-2b. mcp__geneontology__go_data(method: "search_go_terms", query: "kinase activity", ontology: "molecular_function", size: 10)
+2b. mcp__geneontology__search_go_terms(query: "kinase activity", ontology: "molecular_function", size: 10)
     → Resolve GO term names from enrichment results to canonical GO IDs and definitions
 
-2c. mcp__geneontology__go_data(method: "get_go_term", id: "GO:0004672")
+2c. mcp__geneontology__get_go_term(id: "GO:0004672")
     → Get full GO term details (definition, synonyms, xrefs) for pathway annotation
 
 3. mcp__stringdb__get_functional_enrichment(protein_ids: ["GENE_A", "GENE_B", "GENE_C"], species: "9606")
    → GO/KEGG/Reactome enrichment with p-values directly from STRING
 
-3b. mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "GENE_SYMBOL", species: "Homo sapiens")
+3b. mcp__reactome__find_pathways_by_gene(gene: "GENE_SYMBOL", species: "Homo sapiens")
     → Direct Reactome pathway lookup per gene with hierarchy context
 
-3c. mcp__kegg__kegg_data(method: "search_pathways", query: "MAPK signaling")
+3c. mcp__kegg__search_pathways(query: "MAPK signaling")
     → Find KEGG pathways matching a keyword
-    mcp__kegg__kegg_data(method: "get_pathway_genes", pathway_id: "hsa04010")
+    mcp__kegg__get_pathway_genes(pathway_id: "hsa04010")
     → Get all genes in the KEGG pathway to calculate overlap with your gene set
 
 4. Tabulate pathway membership across your gene set:
@@ -251,13 +251,13 @@ Source 5 — PubMed:
    - Metabolism → Lipid metabolism → Fatty acid beta-oxidation
    - Immune system → Adaptive immunity → T cell receptor signaling
 
-1b. mcp__reactome__reactome_data(method: "get_pathway_hierarchy", pathway_id: "R-HSA-XXXXX")
+1b. mcp__reactome__get_pathway_hierarchy(id: "R-HSA-XXXXX")
     → Retrieve parent/child pathway tree from Reactome for precise hierarchical placement
 
-1c. mcp__reactome__reactome_data(method: "get_pathway_participants", pathway_id: "R-HSA-XXXXX")
+1c. mcp__reactome__get_pathway_participants(id: "R-HSA-XXXXX")
     → Get all molecules (proteins, small molecules, complexes) in the pathway
 
-1d. mcp__reactome__reactome_data(method: "get_pathway_reactions", pathway_id: "R-HSA-XXXXX")
+1d. mcp__reactome__get_pathway_reactions(id: "R-HSA-XXXXX")
     → Individual reactions within the pathway for L4-level resolution
 
 2. mcp__pubchem__pubchem_info(method: "get_compound_classification", cid: "CID_NUMBER")

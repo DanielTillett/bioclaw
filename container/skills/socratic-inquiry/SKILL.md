@@ -64,12 +64,12 @@ The core principle: the questioner does not possess "the answer" and lead toward
 | `get_target_disease_associations` | Ground questions in actual evidence strength | `targetId`, `diseaseId` |
 | `get_target_details` | Find complexity that challenges simple narratives | `id` |
 
-### `mcp__reactome__reactome_data` (Pathway Complexity)
+### `mcp__reactome__search_pathways` (Pathway Complexity)
 
-| Method | Inquiry use | Key parameters |
+| Tool | Inquiry use | Key parameters |
 |--------|------------|----------------|
-| `search_pathways` | Reveal interconnections the user may not have considered | `query`, `limit` |
-| `get_pathway_participants` | Show complexity that challenges reductive assumptions | `pathway_id` |
+| `search_pathways` | Reveal interconnections the user may not have considered | `query`, `size` |
+| `get_pathway_participants` | Show complexity that challenges reductive assumptions | `id` |
 
 ---
 

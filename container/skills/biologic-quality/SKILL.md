@@ -88,12 +88,12 @@ Specialist for biologic quality attribute assessment and glycoengineering analys
 |--------|-------------|----------------|
 | `search_studies` | Search biosimilar PK and clinical equivalence studies | `query`, `limit` |
 
-### `mcp__kegg__kegg_data` (Glycan Biosynthesis Pathways)
+### `mcp__kegg__search_pathways` (Glycan Biosynthesis Pathways)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `find_pathway` | Find glycan biosynthesis pathways (N-glycan, O-glycan) | `query` |
-| `get_pathway` | Get pathway details: enzymes, intermediates, regulation | `pathway_id` |
+| `search_pathways` | Find glycan biosynthesis pathways (N-glycan, O-glycan) | `query` |
+| `get_pathway_info` | Get pathway details: enzymes, intermediates, regulation | `pathway_id` |
 
 ---
 
@@ -169,8 +169,8 @@ mcp__alphafold__get_structure(uniprotId: "<accession>", format: "pdb")
 **Step 3 — Map glycan biosynthesis pathway**
 
 ```
-mcp__kegg__kegg_data.find_pathway({ query: "N-glycan biosynthesis" })
-mcp__kegg__kegg_data.get_pathway({ pathway_id: "hsa00510" })
+mcp__kegg__search_pathways(query: "N-glycan biosynthesis")
+mcp__kegg__get_pathway_info(pathway_id: "hsa00510")
 ```
 
 **Step 4 — Literature on glycan-function relationships**

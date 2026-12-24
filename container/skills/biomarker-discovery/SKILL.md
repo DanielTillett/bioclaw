@@ -89,27 +89,27 @@ Identifies, characterizes, and validates biomarkers across the full translationa
 | `get_protein_info` | Full protein record including function, subcellular location, post-translational modifications, and disease associations | `accession` |
 | `get_protein_features` | Protein feature annotations: domains, active sites, binding sites, signal peptides, glycosylation sites | `accession` |
 
-### `mcp__kegg__kegg_data` (Pathway Biomarkers)
+### `mcp__kegg__search_pathways` (Pathway Biomarkers)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_pathway` | Full KEGG pathway details including genes, compounds, and disease links | `pathway_id` |
-| `find_pathway` | Search KEGG pathways by keyword to identify biomarker-relevant signaling cascades | `query` |
-| `get_genes_in_pathway` | List all genes in a KEGG pathway for pathway-based biomarker panel construction | `pathway_id` |
+| `get_pathway_info` | Full KEGG pathway details including genes, compounds, and disease links | `pathway_id` |
+| `search_pathways` | Search KEGG pathways by keyword to identify biomarker-relevant signaling cascades | `query` |
+| `get_pathway_genes` | List all genes in a KEGG pathway for pathway-based biomarker panel construction | `pathway_id` |
 
-### `mcp__geneontology__go_data` (Functional Annotation)
+### `mcp__geneontology__search_go_terms` (Functional Annotation)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_go_terms` | Search Gene Ontology for biological process, molecular function, or cellular component terms | `query`, `limit`, `aspect` |
-| `get_go_term` | Retrieve full GO term definition, relationships, and annotated gene products | `go_id` |
+| `search_go_terms` | Search Gene Ontology for biological process, molecular function, or cellular component terms | `query`, `size`, `ontology` |
+| `get_go_term` | Retrieve the GO term definition and synonyms | `id` |
 
-### `mcp__hpo__hpo_data` (Phenotype-Biomarker Links)
+### `mcp__hpo__search_hpo_terms` (Phenotype-Biomarker Links)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_hpo_terms` | Search Human Phenotype Ontology for clinical phenotypes linked to biomarker abnormalities | `query`, `limit` |
-| `get_hpo_term` | Full HPO term details including disease associations, frequency, and inheritance patterns | `hpo_id` |
+| `search_hpo_terms` | Search Human Phenotype Ontology for clinical phenotypes linked to biomarker abnormalities | `query`, `max` |
+| `get_hpo_term` | HPO term definition, synonyms and cross-references | `id` |
 
 ### DepMap — Cancer Dependency Map
 
@@ -188,10 +188,10 @@ A structured five-stage pipeline from omics screening through clinical utility d
    -> Tissue expression profile: is the candidate expressed in relevant tissue?
    -> Flag tissue-restricted vs ubiquitous expression (specificity assessment)
 
-5. mcp__kegg__kegg_data(method: "find_pathway", query: "DISEASE_PATHWAY")
+5. mcp__kegg__search_pathways(query: "DISEASE_PATHWAY")
    -> Identify pathway context; prioritize candidates in dysregulated pathways
 
-6. mcp__geneontology__go_data(method: "search_go_terms", query: "BIOLOGICAL_PROCESS_OF_INTEREST")
+6. mcp__geneontology__search_go_terms(query: "BIOLOGICAL_PROCESS_OF_INTEREST")
    -> Functional annotation to confirm biological plausibility
 
 Candidate prioritization criteria:
@@ -218,7 +218,7 @@ Candidate prioritization criteria:
 4. mcp__ensembl__get_variants(region: "[chromosome:start-end]")
    -> Known variants that may affect biomarker measurement or interpretation
 
-5. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "CLINICAL_PHENOTYPE")
+5. mcp__hpo__search_hpo_terms(query: "CLINICAL_PHENOTYPE")
    -> Link candidate biomarker to observable clinical phenotypes
 
 6. mcp__gtex__get_gene_expression(gencodeId: "ENSG00000xxxxx")
@@ -349,7 +349,7 @@ Examples:
 2. mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Genetic association evidence strength across multiple data sources
 
-3. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "DISEASE_PHENOTYPE")
+3. mcp__hpo__search_hpo_terms(query: "DISEASE_PHENOTYPE")
    -> Phenotype spectrum associated with the risk marker
 
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE risk biomarker penetrance population screening", num_results: 15)
@@ -450,7 +450,7 @@ Examples:
 2. mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Strength of gene-disease association (genetic and somatic evidence)
 
-3. mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "hsa0xxxx")
+3. mcp__kegg__get_pathway_info(pathway_id: "hsa0xxxx")
    -> Pathway context for understanding prognostic mechanism
 
 4. mcp__clinicaltrials__ct_data(method: "search_studies", query: "BIOMARKER prognostic stratification outcome", limit: 15)
@@ -526,13 +526,13 @@ Examples:
 1. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER pharmacodynamic response drug exposure target engagement dose-response", num_results: 15)
    -> PD biomarker literature and dose-response relationships
 
-2. mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "PATHWAY_ID")
+2. mcp__kegg__get_pathway_info(pathway_id: "PATHWAY_ID")
    -> Pathway context to identify downstream PD readouts of drug action
 
 3. mcp__uniprot__get_protein_features(accession: "TARGET_PROTEIN")
    -> Post-translational modification sites as PD readouts (phosphorylation, acetylation)
 
-4. mcp__kegg__kegg_data(method: "get_genes_in_pathway", pathway_id: "PATHWAY_ID")
+4. mcp__kegg__get_pathway_genes(pathway_id: "hsa00010")  # Example organism-specific ID
    -> Identify all pathway nodes for comprehensive PD biomarker panel design
 
 Validation requirements:
@@ -792,7 +792,7 @@ Approaches:
 2. mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Multi-source evidence for candidate-disease link (genetic, somatic, literature)
 
-3. mcp__kegg__kegg_data(method: "find_pathway", query: "DISEASE_ASSOCIATED_PATHWAY")
+3. mcp__kegg__search_pathways(query: "DISEASE_ASSOCIATED_PATHWAY")
    -> Pathway context for prioritizing biologically plausible candidates
 
 Typical sample size: 20-100 per group (discovery cohort)
@@ -1008,7 +1008,7 @@ Use Open Targets and PubMed to establish biological rationale:
 2. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "BIOMARKER_GENE TARGET_GENE synthetic lethal dependency cancer", num_results: 15)
    -> Prior evidence for biomarker-target relationship
 
-3. mcp__kegg__kegg_data(method: "find_pathway", query: "RELEVANT_PATHWAY")
+3. mcp__kegg__search_pathways(query: "RELEVANT_PATHWAY")
    -> Pathway context linking biomarker and target
 ```
 
@@ -1542,7 +1542,7 @@ For each biomarker assessed, follow this systematic grading procedure:
 
 4. Check computational and database evidence only:
    mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG...", diseaseId: "EFO...")
-   mcp__kegg__kegg_data(method: "find_pathway", query: "DISEASE_PATHWAY")
+   mcp__kegg__search_pathways(query: "DISEASE_PATHWAY")
    mcp__gtex__get_median_gene_expression(gencodeId: "ENSG...")
    -> If only computational, pathway, or expression data without clinical studies: T4
 
@@ -1566,7 +1566,7 @@ When a primary MCP tool returns no data for a biomarker query, follow the fallba
 
 ```
 Biomarker-disease association evidence:
-  Open Targets get_associations -> PubMed search -> KEGG find_pathway -> GO search_go_terms -> HPO search_hpo_terms
+  Open Targets get_associations -> PubMed search -> KEGG search_pathways -> GO search_go_terms -> HPO search_hpo_terms
 
 Tissue expression and specificity:
   GTEx get_median_gene_expression -> GTEx get_gene_expression -> UniProt get_protein (subcellular location) -> Ensembl get_gene_info -> PubMed search

@@ -115,21 +115,21 @@ Generates comprehensive drug research reports with compound disambiguation, evid
 | `get_target_details` | Full target info (function, pathways, tractability) | `id` (Ensembl ID) |
 | `get_disease_details` | Full disease info (ontology, phenotypes) | `id` (EFO ID) |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `find_pathways_by_disease` | Pathways associated with disease | `disease_name` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `find_pathways_by_disease` | Pathways associated with disease | `disease` |
+| `get_pathway_details` | Full pathway info | `id` |
 
-### `mcp__kegg__kegg_data` (Drug & Compound Data)
+### `mcp__kegg__search_pathways` (Drug & Compound Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_drugs` | Search KEGG drug entries by name | `query` |
 | `get_drug_info` | Drug details (targets, interactions, pathways, ATC codes) | `drug_id` |
-| `get_drug_interactions` | Known drug interactions from KEGG | `drug_id` |
+| `get_drug_interactions` | Known drug interactions from KEGG | `drug_ids` |
 | `search_compounds` | Search KEGG compounds by keyword | `query` |
 | `get_compound_info` | Compound details (formula, reactions, pathways) | `compound_id` |
 | `search_diseases` | Search KEGG disease entries | `query` |
@@ -287,15 +287,15 @@ Execute pathways in **priority tier order** (see Tiered Pathway Execution above)
 6. mcp__drugbank__drugbank_info(method: "get_pathways", drugbank_id: "DBxxxxx")
    → Pathway involvement (signaling, metabolic)
 
-7. mcp__kegg__kegg_data(method: "search_drugs", query: "DRUG_NAME")
+7. mcp__kegg__search_drugs(query: "DRUG_NAME")
    → KEGG drug entry with ATC codes, targets, and pathway links
-   mcp__kegg__kegg_data(method: "get_disease_info", disease_id: "H00001")
+   mcp__kegg__get_disease_info(disease_id: "H00001")
    → KEGG disease entry linking drugs, genes, and pathways for the indication
 
-7. mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "PRIMARY_TARGET", species: "Homo sapiens")
+7. mcp__reactome__find_pathways_by_gene(gene: "PRIMARY_TARGET", species: "Homo sapiens")
    → Direct Reactome pathway lookup for the drug's primary target
 
-8. mcp__reactome__reactome_data(method: "find_pathways_by_disease", disease_name: "DISEASE_NAME")
+8. mcp__reactome__find_pathways_by_disease(disease: "DISEASE_NAME")
    → Disease-associated Reactome pathways to contextualize drug mechanism
 ```
 

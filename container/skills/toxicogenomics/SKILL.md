@@ -67,12 +67,12 @@ Integrative toxicogenomics and safety assessment combining transcriptomic signat
 | `get_compound` | Full compound record, properties, cross-references | `cid` |
 | `get_bioassays` | Tox21/ToxCast bioassay results (NR signaling, stress response, mitotox) | `cid` |
 
-### `mcp__kegg__kegg_data` (Toxicity-Relevant Pathways)
+### `mcp__kegg__search_pathways` (Toxicity-Relevant Pathways)
 
-| Method | Toxicogenomics use | Key parameters |
+| Tool | Toxicogenomics use | Key parameters |
 |--------|-------------------|----------------|
-| `get_pathway` | Retrieve specific toxicity pathway (oxidative stress, apoptosis, DNA damage) | `pathway_id` |
-| `find_pathway` | Search pathways by keyword (e.g., "glutathione", "NRF2", "p53") | `query` |
+| `get_pathway_info` | Retrieve specific toxicity pathway (oxidative stress, apoptosis, DNA damage) | `pathway_id` |
+| `search_pathways` | Search pathways by keyword (e.g., "glutathione", "NRF2", "p53") | `query` |
 
 Key toxicity-relevant KEGG pathways:
 
@@ -89,9 +89,9 @@ Key toxicity-relevant KEGG pathways:
 | hsa04217 | Necroptosis | Programmed necrosis, tissue injury |
 | hsa04064 | NF-kappa B signaling pathway | Inflammatory response |
 
-### `mcp__geneontology__go_data` (Toxicity-Related GO Terms)
+### `mcp__geneontology__search_go_terms` (Toxicity-Related GO Terms)
 
-| Method | Toxicogenomics use | Key parameters |
+| Tool | Toxicogenomics use | Key parameters |
 |--------|-------------------|----------------|
 | `search_go_terms` | Find GO terms for toxicity processes (oxidative stress, apoptosis, xenobiotic metabolism) | `query` |
 
@@ -115,12 +115,12 @@ Key toxicity-related GO terms:
 | `search_target` | Find target by gene name | `query` |
 | `get_target_info` | Target safety data, known on-target toxicities, tissue expression | `target_id` |
 
-### `mcp__reactome__reactome_data` (Detoxification & Stress Response Pathways)
+### `mcp__reactome__search_pathways` (Detoxification & Stress Response Pathways)
 
-| Method | Toxicogenomics use | Key parameters |
+| Tool | Toxicogenomics use | Key parameters |
 |--------|-------------------|----------------|
 | `search_pathways` | Find detoxification, stress response, xenobiotic pathways | `query` |
-| `get_pathway` | Full pathway detail including component genes for signature building | `pathway_id` |
+| `get_pathway_details` | Full pathway detail including component genes for signature building | `id` |
 
 Key Reactome pathways for toxicogenomics:
 
@@ -135,9 +135,9 @@ Key Reactome pathways for toxicogenomics:
 | R-HSA-9711097 | Cellular senescence |
 | R-HSA-1280218 | Adaptive immune system (immune-mediated toxicity) |
 
-### `mcp__hpo__hpo_data` (Human Phenotype Correlates of Toxicity)
+### `mcp__hpo__search_hpo_terms` (Human Phenotype Correlates of Toxicity)
 
-| Method | Toxicogenomics use | Key parameters |
+| Tool | Toxicogenomics use | Key parameters |
 |--------|-------------------|----------------|
 | `search_hpo_terms` | Map toxicity endpoints to human phenotype terms | `query` |
 
@@ -230,15 +230,15 @@ Step 1: Identify compound and known toxicity
 
 Step 2: Retrieve metabolic pathway and CYP involvement
   mcp__drugbank__drugbank_data(method: "get_pharmacology", drugbank_id: "DBxxxxx")
-  mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "hsa00982")
+  mcp__kegg__get_pathway_info(pathway_id: "hsa00982")
 
 Step 3: Check Tox21 bioassay results for mechanistic endpoints
   mcp__pubchem__pubchem_data(method: "get_bioassays", cid: CID_NUMBER)
   → Filter for: mitochondrial membrane potential, NR signaling, stress response
 
 Step 4: Identify toxicity-relevant pathways
-  mcp__reactome__reactome_data(method: "search_pathways", query: "oxidative stress")
-  mcp__kegg__kegg_data(method: "find_pathway", query: "glutathione metabolism")
+  mcp__reactome__search_pathways(query: "oxidative stress")
+  mcp__kegg__search_pathways(query: "glutathione metabolism")
 
 Step 5: Literature evidence for mechanism
   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound_name mechanism toxicity")
@@ -281,7 +281,7 @@ Step 2: BSEP inhibition and bile acid transport
   → BSEP IC50 <25 μM = HIGH RISK
 
 Step 3: Reactive metabolite potential
-  mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "hsa00982")
+  mcp__kegg__get_pathway_info(pathway_id: "hsa00982")
   → CYP3A4/2C9-mediated bioactivation risk
 
 Step 4: Clinical DILI signals
@@ -423,11 +423,11 @@ Step 1: Identify the molecular initiating event
   → Primary target interaction, off-target hits
 
 Step 2: Map downstream pathway perturbations
-  mcp__kegg__kegg_data(method: "find_pathway", query: "relevant_pathway_keyword")
-  mcp__reactome__reactome_data(method: "search_pathways", query: "stress response")
+  mcp__kegg__search_pathways(query: "relevant_pathway_keyword")
+  mcp__reactome__search_pathways(query: "stress response")
 
 Step 3: Link to organ-level phenotype
-  mcp__hpo__hpo_data(method: "search_hpo_terms", query: "liver failure")
+  mcp__hpo__search_hpo_terms(query: "liver failure")
   mcp__opentargets__ot_data(method: "get_target_info", target_id: "ENSG_ID")
   → Target safety, known adverse phenotypes
 
@@ -532,15 +532,15 @@ Step 1: Identify expected organ toxicity
   → Target organ identification from nonclinical/clinical sections
 
 Step 2: Map to phenotype
-  mcp__hpo__hpo_data(method: "search_hpo_terms", query: "elevated transaminases")
+  mcp__hpo__search_hpo_terms(query: "elevated transaminases")
   → Human phenotype correlates
 
 Step 3: Literature on biomarker performance
   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "KIM-1 nephrotoxicity biomarker qualification")
 
 Step 4: Pathway context for biomarker
-  mcp__geneontology__go_data(method: "search_go_terms", query: "response to oxidative stress")
-  mcp__reactome__reactome_data(method: "search_pathways", query: "cellular stress response")
+  mcp__geneontology__search_go_terms(query: "response to oxidative stress")
+  mcp__reactome__search_pathways(query: "cellular stress response")
 ```
 
 ---
@@ -656,7 +656,7 @@ Step 3: Organ toxicity signals
   → Boxed warnings, organ tox findings → Score component 3
 
 Step 4: Reactive metabolite assessment
-  mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "hsa00982")
+  mcp__kegg__get_pathway_info(pathway_id: "hsa00982")
   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "compound reactive metabolite GSH adduct")
   → Bioactivation risk → Score component 4
 

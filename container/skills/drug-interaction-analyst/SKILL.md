@@ -109,15 +109,15 @@ Evaluates drug-drug interactions through CYP450 enzyme metabolism, transporter e
 | `rx-terms` | Search RxNorm drug terms | `terms`, `maxList` |
 | `icd-10-cm` | Search ICD-10 codes | `terms`, `maxList` |
 
-### `mcp__kegg__kegg_data` (Pathway & Enzyme Data)
+### `mcp__kegg__search_pathways` (Pathway & Enzyme Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_enzymes` | Search enzymes by name (e.g., CYP3A4, CYP2D6) | `query` |
-| `get_enzyme_info` | Enzyme details (reactions, substrates, inhibitors) | `enzyme_id` |
+| `get_enzyme_info` | Enzyme details (reactions, substrates, inhibitors) | `ec_number` |
 | `search_drugs` | Search KEGG drug entries | `query` |
 | `get_drug_info` | Drug details (targets, interactions, metabolism) | `drug_id` |
-| `get_drug_interactions` | Known drug-drug interactions from KEGG | `drug_id` |
+| `get_drug_interactions` | Known drug-drug interactions from KEGG | `drug_ids` |
 | `search_compounds` | Search KEGG compounds by keyword | `query` |
 | `get_compound_reactions` | Reactions involving a compound | `compound_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
@@ -254,9 +254,9 @@ Always analyze both directions: Drug A's effect on Drug B **AND** Drug B's effec
 4. mcp__drugbank__drugbank_info(method: "get_pathways", drugbank_id: "DB_A")
    -> Pathway overlap analysis
 
-5. mcp__kegg__kegg_data(method: "search_enzymes", query: "CYP3A4")
+5. mcp__kegg__search_enzymes(query: "CYP3A4")
    -> Get KEGG enzyme entry with substrates, inhibitors, and reaction details
-   mcp__kegg__kegg_data(method: "get_enzyme_info", enzyme_id: "1.14.14.1")
+   mcp__kegg__get_enzyme_info(ec_number: "1.14.14.1")
    -> Full enzyme record including all known reactions and drug substrates
 ```
 

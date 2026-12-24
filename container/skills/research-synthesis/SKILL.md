@@ -141,17 +141,16 @@ Evidence triangulation across data types:
 | `get_bioactivity` | Bioactivity data for evidence extraction | `chembl_id`, `target_id` |
 | `drug_search` | Find approved drugs and clinical candidates | `query`, `limit` |
 
-### `mcp__reactome__reactome_data` (Pathway Context)
+### `mcp__reactome__search_pathways` (Pathway Context)
 
-| Method | Synthesis use | Key parameters |
+| Tool | Synthesis use | Key parameters |
 |--------|--------------|----------------|
-| `search_pathways` | Identify relevant pathways for knowledge model | `query`, `limit` |
-| `get_pathway_participants` | Map genes/proteins within pathways | `pathway_id` |
-| `analyze_gene_list` | Pathway enrichment across synthesis gene set | `genes`, `limit` |
+| `search_pathways` | Identify relevant pathways for knowledge model | `query`, `size` |
+| `get_pathway_participants` | Map genes/proteins within pathways | `id` |
 
-### `mcp__kegg__kegg_data` (Metabolic & Disease Pathways)
+### `mcp__kegg__search_pathways` (Metabolic & Disease Pathways)
 
-| Method | Synthesis use | Key parameters |
+| Tool | Synthesis use | Key parameters |
 |--------|--------------|----------------|
 | `search_pathways` | Cross-reference pathway involvement | `query` |
 | `get_pathway_genes` | Complete gene sets for pathway-level synthesis | `pathway_id` |
@@ -478,7 +477,7 @@ For each key finding, systematically ask:
    -> Check bioactivity data
 
 4. PATHWAY: Is this consistent with known pathway biology?
-   mcp__reactome__reactome_data(method: "search_pathways",
+   mcp__reactome__search_pathways(
      query: "[mechanism/pathway]")
    -> Check pathway context
 

@@ -122,9 +122,9 @@ Anti-infective drug development research. Analyzes published literature and publ
 | `get_safety_data` | GHS hazard and safety data | `cid` |
 | `get_patent_ids` | Associated patent IDs | `cid` |
 
-### `mcp__kegg__kegg_data` (Disease Pathways & Drug Data)
+### `mcp__kegg__search_pathways` (Disease Pathways & Drug Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_diseases` | Search KEGG disease entries | `query` |
 | `get_disease_info` | Disease details (pathways, genes, drugs) | `disease_id` |
@@ -154,12 +154,12 @@ Anti-infective drug development research. Analyzes published literature and publ
 4. mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "disease_name therapeutics", limit: 15)
    → Latest preprint research
 
-5. mcp__kegg__kegg_data(method: "search_diseases", query: "disease_name")
+5. mcp__kegg__search_diseases(query: "disease_name")
    → Get KEGG disease entry with associated pathways, genes, and drugs
-   mcp__kegg__kegg_data(method: "get_disease_info", disease_id: "H00001")
+   mcp__kegg__get_disease_info(disease_id: "H00001")
    → Full disease record: pathogen genes, host pathways, approved drugs
 
-6. mcp__kegg__kegg_data(method: "get_pathway_genes", pathway_id: "hsa05170")
+6. mcp__kegg__get_pathway_genes(pathway_id: "hsa05170")
    → Get all genes in KEGG disease-specific pathway (e.g., HIV infection pathway)
 ```
 

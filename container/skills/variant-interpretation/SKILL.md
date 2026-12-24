@@ -63,13 +63,13 @@ Systematic clinical variant interpretation that classifies genetic variants acco
 | `get_sequence` | Get genomic/transcript sequence | `region`, `species`, `format`, `mask` |
 | `get_xrefs` | Get cross-database references | `gene_id`, `external_db`, `all_levels` |
 
-### `mcp__hpo__hpo_data` (Human Phenotype Ontology)
+### `mcp__hpo__search_hpo_terms` (Human Phenotype Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_hpo_terms` | Search phenotype terms for phenotype-genotype correlation | `query`, `max`, `category` |
+| `search_hpo_terms` | Search phenotype terms for phenotype-genotype correlation | `query`, `max` |
 | `get_hpo_term` | Get full phenotype term details | `id` (HP:XXXXXXX) |
-| `compare_hpo_terms` | Compare patient phenotype to known gene-disease phenotype | `id1`, `id2` |
+| `compare_hpo_terms` | Compare patient phenotype to known gene-disease phenotype | `term1`, `term2` |
 | `get_hpo_ancestors` | Find broader phenotype categories for PP4 assessment | `id`, `max` |
 | `batch_get_hpo_terms` | Batch resolve phenotype terms for a patient | `ids` |
 | `validate_hpo_id` | Verify HPO ID before querying | `id` |
@@ -107,8 +107,8 @@ Systematic clinical variant interpretation that classifies genetic variants acco
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_gene_diseases` | Gene-disease associations for PM1/PP1 evidence assessment | `gene`, `limit`, `association_type` |
-| `phenotype_gene_search` | Phenotype-to-gene matching for variant prioritization | `phenotype`, `limit`, `species` |
+| `get_gene_diseases` | Gene-disease associations for PM1/PP1 evidence assessment | `gene_id`, `limit` |
+| `phenotype_gene_search` | Phenotype-to-gene matching for variant prioritization | `hpo_ids`, `limit` |
 
 **Monarch Workflow:** Check Monarch for gene-disease evidence to support ACMG criteria. Use `get_gene_diseases` to retrieve known disease associations for the gene harboring the variant — strong gene-disease associations support PM1 (functional domain in disease gene) and PP1 (co-segregation context). Use `phenotype_gene_search` when patient phenotypes are available to match phenotype terms to candidate genes, supporting PP4 (phenotype specificity) and aiding variant prioritization in multi-gene panels.
 
@@ -509,9 +509,9 @@ Over-expression systems alone or single computational models are NOT sufficient.
    -> Pharmacogenomic relevance
 
 5. Phenotype-genotype correlation via HPO:
-   mcp__hpo__hpo_data(method: "search_hpo_terms", query: "patient_phenotype", max: 10)
+   mcp__hpo__search_hpo_terms(query: "patient_phenotype", max: 10)
    → Match patient phenotypes to HPO terms
-   mcp__hpo__hpo_data(method: "compare_hpo_terms", id1: "HP:patient_term", id2: "HP:gene_disease_term")
+   mcp__hpo__compare_hpo_terms(term1: "HP:patient_term", term2: "HP:gene_disease_term")
    → Assess whether patient phenotype matches known gene-disease presentation (supports PP4)
 
 ClinVar confidence: Expert panel (3-4 star) > multiple submitters (2 star) > single (1 star)

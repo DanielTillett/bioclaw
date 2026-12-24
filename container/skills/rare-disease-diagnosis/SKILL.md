@@ -62,20 +62,20 @@ Differential diagnosis support for rare diseases using phenotype matching, genom
 | `icd-10-cm` | Diagnosis coding for rare diseases |
 | `conditions` | Medical condition cross-references |
 
-### `mcp__hpo__hpo_data` (Human Phenotype Ontology)
+### `mcp__hpo__search_hpo_terms` (Human Phenotype Ontology)
 
-| Method | Rare disease use |
+| Tool | Rare disease use |
 |--------|-----------------|
-| `search_hpo_terms` | Find HPO terms for patient phenotypes (`query`, `max`, `category`) |
+| `search_hpo_terms` | Find HPO terms for patient phenotypes (`query`, `max`) |
 | `get_hpo_term` | Full term details for a phenotype (`id` HP:XXXXXXX) |
 | `get_hpo_children` | Explore more specific sub-phenotypes (`id`) |
 | `get_hpo_ancestors` | Find broader phenotype categories (`id`, `max`) |
 | `get_hpo_descendants` | All descendant terms for phenotype grouping (`id`, `max`) |
-| `compare_hpo_terms` | Measure phenotype similarity between patient and disease (`id1`, `id2`) |
+| `compare_hpo_terms` | Measure phenotype similarity between patient and disease (`term1`, `term2`) |
 | `get_hpo_term_path` | Trace phenotype term to ontology root (`id`) |
 | `validate_hpo_id` | Verify HPO ID is valid before querying (`id`) |
 | `batch_get_hpo_terms` | Look up multiple patient phenotypes at once (`ids`) |
-| `get_hpo_term_stats` | Check how commonly a term is used in annotations (`id`) |
+| `get_hpo_term_stats` | Count related terms and synonyms (`id`) |
 
 ### `mcp__ctgov__ct_gov_studies`
 
@@ -160,18 +160,18 @@ Use NCBI for gene details (function, aliases, genomic context), cross-database l
 
 ```
 1. For each clinical feature, search HPO for matching terms:
-   mcp__hpo__hpo_data(method: "search_hpo_terms", query: "clinical_feature", max: 10)
+   mcp__hpo__search_hpo_terms(query: "clinical_feature", max: 10)
    → Get standardized HPO term IDs and names
 
 2. Get full details for each matched term:
-   mcp__hpo__hpo_data(method: "get_hpo_term", id: "HP:XXXXXXX")
+   mcp__hpo__get_hpo_term(id: "HP:XXXXXXX")
    → Definition, synonyms, cross-references
 
 3. For batch phenotype entry, resolve multiple terms at once:
-   mcp__hpo__hpo_data(method: "batch_get_hpo_terms", ids: ["HP:0001250", "HP:0001263", "HP:0002119"])
+   mcp__hpo__batch_get_hpo_terms(ids: ["HP:0001250", "HP:0001263", "HP:0002119"])
 
 4. Explore phenotype hierarchy to refine specificity:
-   mcp__hpo__hpo_data(method: "get_hpo_children", id: "HP:XXXXXXX")
+   mcp__hpo__get_hpo_children(id: "HP:XXXXXXX")
    → More specific sub-phenotypes the patient may match
 
 5. Build phenotype profile:
@@ -199,11 +199,11 @@ Use NCBI for gene details (function, aliases, genomic context), cross-database l
    → Check phenotype overlap, prevalence, known genes
 
 3. Compare patient phenotypes against disease phenotypes:
-   mcp__hpo__hpo_data(method: "compare_hpo_terms", id1: "HP:patient_term", id2: "HP:disease_term")
+   mcp__hpo__compare_hpo_terms(term1: "HP:patient_term", term2: "HP:disease_term")
    → Semantic similarity score between phenotype pairs
 
 4. Trace phenotype to ontology root for broader matching:
-   mcp__hpo__hpo_data(method: "get_hpo_term_path", id: "HP:XXXXXXX")
+   mcp__hpo__get_hpo_term_path(id: "HP:XXXXXXX")
    → Find shared ancestor terms across patient and disease phenotypes
 
 5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "phenotype1 AND phenotype2 AND phenotype3 case report", num_results: 20)
@@ -364,7 +364,7 @@ If SpliceAI >0.5 → consider PVS1 (if LOF is disease mechanism)
 5. Cross-reference with gnomAD constraint and HPO MCP:
    mcp__gnomad__gnomad_data(method="get_gene_constraint", gene="GENE_SYMBOL")
    → pLI/LOEUF scores to assess haploinsufficiency for dominant disorder candidates
-   mcp__hpo__hpo_data(method="compare_hpo_terms", id1="HP:patient_term", id2="HP:disease_term")
+   mcp__hpo__compare_hpo_terms(term1="HP:patient_term", term2="HP:disease_term")
    → Semantic similarity between patient and disease phenotypes
 ```
 

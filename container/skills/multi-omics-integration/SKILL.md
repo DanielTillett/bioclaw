@@ -56,17 +56,17 @@ subprocess.check_call(["pip", "install", "-q",
 
 ## Available MCP Tools
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
-| `get_pathway_hierarchy` | Parent/child pathway tree | `pathway_id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `get_pathway_details` | Full pathway info | `id` |
+| `get_pathway_hierarchy` | Parent/child pathway tree | `id` |
 
-### `mcp__kegg__kegg_data` (Cross-Omics Pathway Mapping)
+### `mcp__kegg__search_pathways` (Cross-Omics Pathway Mapping)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_pathways` | Search KEGG pathways by keyword | `query` |
 | `get_pathway_info` | Full pathway details (description, classes, modules) | `pathway_id` |
@@ -317,19 +317,19 @@ mcp__stringdb__get_functional_enrichment(protein_ids: ["TOP_RNA_GENE1", "TOP_PRO
 
 **KEGG cross-omics pathway mapping:** Use KEGG to build pathway gene AND compound sets for cross-layer scoring:
 ```
-mcp__kegg__kegg_data(method: "get_pathway_genes", pathway_id: "hsa04010")
+mcp__kegg__get_pathway_genes(pathway_id: "hsa04010")
 → Gene members for transcript/protein layer pathway scoring
 
-mcp__kegg__kegg_data(method: "get_pathway_compounds", pathway_id: "hsa04010")
+mcp__kegg__get_pathway_compounds(pathway_id: "hsa04010")
 → Compound members for metabolomics layer pathway scoring — enables cross-layer pathway concordance
 ```
 
 **Reactome pathway-level integration:** Use Reactome to build pathway gene sets for cross-layer scoring:
 ```
-mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "HUB_GENE", species: "Homo sapiens")
+mcp__reactome__find_pathways_by_gene(gene: "HUB_GENE", species: "Homo sapiens")
 → Reactome pathways for hub genes identified from factor analysis or cross-layer correlation
 
-mcp__reactome__reactome_data(method: "get_pathway_details", pathway_id: "R-HSA-XXXXX")
+mcp__reactome__get_pathway_details(id: "R-HSA-XXXXX")
 → Full pathway description and hierarchy context for pathway-level integration scoring
 ```
 

@@ -107,9 +107,9 @@ Comprehensive gene enrichment analysis using Over-Representation Analysis (ORA) 
 | `get_protein_annotations` | Get functional annotations | `protein_ids`, `species` |
 | `search_proteins` | Search proteins by name | `query`, `species`, `limit` |
 
-### `mcp__kegg__kegg_data` (Pathway & Gene-Pathway Mapping)
+### `mcp__kegg__search_pathways` (Pathway & Gene-Pathway Mapping)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_pathways` | Search KEGG pathways by keyword | `query` |
 | `get_pathway_info` | Full pathway details (description, classes, modules) | `pathway_id` |
@@ -119,20 +119,20 @@ Comprehensive gene enrichment analysis using Over-Representation Analysis (ORA) 
 | `get_gene_info` | Gene details (orthologs, pathways, motifs) | `gene_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs (Ensembl, NCBI) | `identifiers`, `source_db`, `target_db` |
 | `batch_entry_lookup` | Batch lookup of multiple KEGG entries | `entry_ids` |
-| `find_related_entries` | Find entries related to a given KEGG entry | `entry_id` |
+| `find_related_entries` | Find entries related to a given KEGG entry | `source_db`, `target_db`, `source_entries` |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_pathways` | Search pathways by keyword | `query`, `species` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `get_pathway_participants` | Molecules in a pathway | `pathway_id` |
+| `search_pathways` | Search pathways by keyword | `query` |
+| `get_pathway_details` | Full pathway info | `id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `get_pathway_participants` | Molecules in a pathway | `id` |
 
-### `mcp__geneontology__go_data` (Gene Ontology)
+### `mcp__geneontology__search_go_terms` (Gene Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_go_terms` | Search GO terms by keyword | `query`, `size`, `ontology` (molecular_function/biological_process/cellular_component), `include_obsolete` |
 | `get_go_term` | Get full GO term details (definition, synonyms, xrefs) | `id` (GO:XXXXXXX) |
@@ -209,16 +209,16 @@ IF user provides both:
    - Biological Process (BP): cellular/organismal processes (e.g., apoptosis, cell cycle)
    - Molecular Function (MF): biochemical activities (e.g., kinase activity, DNA binding)
    - Cellular Component (CC): subcellular localization (e.g., nucleus, membrane)
-   - mcp__geneontology__go_data(method: "search_go_terms", query: "apoptotic process", ontology: "biological_process", size: 10)
+   - mcp__geneontology__search_go_terms(query: "apoptotic process", ontology: "biological_process", size: 10)
      → Resolve enriched GO term names to GO IDs with full definitions
-   - mcp__geneontology__go_data(method: "get_go_term", id: "GO:0006915")
+   - mcp__geneontology__get_go_term(id: "GO:0006915")
      → Validate enriched GO term, retrieve definition, synonyms, and cross-references
 
 2. KEGG Pathways:
    - Metabolic pathways, signaling cascades, disease pathways
-   - mcp__kegg__kegg_data(method: "search_pathways", query: "apoptosis")
+   - mcp__kegg__search_pathways(query: "apoptosis")
      → Search KEGG pathways by keyword to find relevant pathway IDs
-   - mcp__kegg__kegg_data(method: "get_pathway_genes", pathway_id: "hsa04210")
+   - mcp__kegg__get_pathway_genes(pathway_id: "hsa04210")
      → Get all genes in the KEGG pathway for precise overlap calculation
    - mcp__drugbank__drugbank_info(method: "get_pathways", drugbank_id: "DBxxxxx")
      → Cross-reference enriched KEGG pathways with drug-pathway data
@@ -227,9 +227,9 @@ IF user provides both:
    - Hierarchical pathway database with reaction-level detail
    - mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
      → Extract Reactome pathway annotations from target profiles
-   - mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "GENE_SYMBOL", species: "Homo sapiens")
+   - mcp__reactome__find_pathways_by_gene(gene: "GENE_SYMBOL", species: "Homo sapiens")
      → Direct Reactome pathway lookup with full pathway details
-   - mcp__reactome__reactome_data(method: "get_pathway_participants", pathway_id: "R-HSA-XXXXX")
+   - mcp__reactome__get_pathway_participants(id: "R-HSA-XXXXX")
      → All molecules in the pathway for precise gene overlap calculation
 
 4. WikiPathways:

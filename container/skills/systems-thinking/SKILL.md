@@ -75,23 +75,23 @@ Distinct from **first-principles** (which decomposes problems to fundamental tru
 
 **Systems-specific uses:** Map biological system components (targets, pathways, disease associations), identify feedback regulation between targets, quantify evidence strength for causal links in biological systems.
 
-### `mcp__reactome__reactome_data` (Pathway Feedback Structures)
+### `mcp__reactome__search_pathways` (Pathway Feedback Structures)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_pathway` | Get pathway details | `id` |
+| `get_pathway_details` | Get pathway details | `id` |
 | `get_pathway_participants` | Entities in a pathway | `id` |
-| `search` | Search pathways by keyword | `query` |
+| `search_pathways` | Search pathways by keyword | `query` |
 
 **Systems-specific uses:** Map signaling cascade feedback structures, identify reinforcing and balancing loops in biological pathways, find pathway crosstalk (inter-system connections).
 
-### `mcp__kegg__kegg_data` (Metabolic System Maps)
+### `mcp__kegg__search_pathways` (Metabolic System Maps)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_pathway` | Get KEGG pathway details | `pathway_id` |
-| `search_pathway` | Search pathways by keyword | `query` |
-| `get_compound` | Get compound details | `compound_id` |
+| `get_pathway_info` | Get KEGG pathway details | `pathway_id` |
+| `search_pathways` | Search pathways by keyword | `query` |
+| `get_compound_info` | Get compound details | `compound_id` |
 
 **Systems-specific uses:** Map metabolic stocks and flows, identify enzyme-regulated flow rates, find metabolic feedback inhibition loops.
 
@@ -149,7 +149,7 @@ BOUNDARY CRITIQUE:
 mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "systems dynamics model [SYSTEM TOPIC]", num_results: 10)
 
 # Map biological system boundaries using pathway data
-mcp__reactome__reactome_data(method: "search", query: "[PATHWAY]")
+mcp__reactome__search_pathways(query: "[PATHWAY]")
 ```
 
 ---
@@ -195,7 +195,7 @@ VARIABLES:
 ```
 # Map biological system components
 mcp__opentargets__opentargets_data(method: "get_target_details", id: "[TARGET_ID]")
-mcp__reactome__reactome_data(method: "get_pathway_participants", id: "[PATHWAY_ID]")
+mcp__reactome__get_pathway_participants(id: "[PATHWAY_ID]")
 
 # Map interaction structure
 mcp__stringdb__get_protein_interactions(protein_id: "[GENE1,GENE2,GENE3]", species: "9606", required_score: 700)

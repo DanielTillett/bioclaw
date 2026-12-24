@@ -93,13 +93,13 @@ Distinct from **hypothesis-generation** (which generates hypotheses from a resea
 
 **Abductive-specific uses:** Investigate compound-specific explanations (off-target activity, metabolite effects), find evidence for mechanism-based explanations through target activity profiles.
 
-### `mcp__reactome__reactome_data` (Pathway Mechanisms)
+### `mcp__reactome__search_pathways` (Pathway Mechanisms)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_pathway` | Get pathway details | `id` |
+| `get_pathway_details` | Get pathway details | `id` |
 | `get_pathway_participants` | Entities in a pathway | `id` |
-| `search` | Search pathways by keyword | `query` |
+| `search_pathways` | Search pathways by keyword | `query` |
 
 **Abductive-specific uses:** Validate mechanistic explanations by checking if proposed pathway connections exist, find alternative pathways that could produce the same observation (competing explanations).
 
@@ -203,7 +203,7 @@ What it does NOT explain: [Which observations are left unexplained?]
 ```
 # Find mechanistic basis for explanations
 mcp__opentargets__opentargets_data(method: "get_target_details", id: "[TARGET_ID]")
-mcp__reactome__reactome_data(method: "search", query: "[MECHANISM]")
+mcp__reactome__search_pathways(query: "[MECHANISM]")
 
 # Find analogous cases
 mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "[ANALOGOUS PHENOMENON] mechanism", num_results: 10)

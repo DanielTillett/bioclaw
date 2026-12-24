@@ -5,7 +5,7 @@ description: Human Phenotype Ontology (HPO) specialist. Search phenotype terms, 
 
 # HPO Phenotype Specialist
 
-Human phenotype vocabulary and hierarchy data via the HPO API (JAX). Uses the `mcp__hpo__hpo_data` tool for all queries.
+Human phenotype vocabulary and hierarchy data via the HPO API (JAX).
 
 ## Report-First Workflow
 
@@ -23,11 +23,11 @@ Human phenotype vocabulary and hierarchy data via the HPO API (JAX). Uses the `m
 - Genomic variant interpretation for clinical phenotypes → use `variant-interpretation`
 - Biomarker discovery from phenotypic data → use `biomarker-discovery`
 
-## Available MCP Tool: `mcp__hpo__hpo_data`
+## Available MCP tools
 
-All HPO queries go through this single tool. Always use it instead of web searches for HPO phenotype data.
+Call each tool by its full MCP name as shown below. Omit the `method` argument.
 
-### Methods
+### Tools
 
 - `search_hpo_terms` -- Search phenotype terms by keyword, ID, or synonym
 - `get_hpo_term` -- Get detailed info for a specific HPO term
@@ -37,7 +37,7 @@ All HPO queries go through this single tool. Always use it instead of web search
 - `get_hpo_children` -- Get direct child terms
 - `get_hpo_descendants` -- Get all descendants of a term
 - `validate_hpo_id` -- Check if an HPO ID is valid and exists
-- `get_hpo_term_path` -- Get full path from term to root
+- `get_hpo_term_path` -- Get one valid path from the root to a term
 - `compare_hpo_terms` -- Find common ancestors between two terms
 - `get_hpo_term_stats` -- Get hierarchy statistics for a term
 - `batch_get_hpo_terms` -- Retrieve multiple HPO terms at once
@@ -46,14 +46,12 @@ All HPO queries go through this single tool. Always use it instead of web search
 
 | Parameter | Used With | Description |
 |-----------|-----------|-------------|
-| `method` | All | Required. One of the 12 methods above |
-| `q` | `search_hpo_terms` | Search query (phenotype name, synonym, HP ID) |
+| `query` | `search_hpo_terms` | Search query (phenotype name, synonym, HP ID) |
 | `id` | `get_hpo_term`, hierarchy methods, `validate_hpo_id`, `get_hpo_term_path`, `get_hpo_term_stats` | HPO term ID (e.g., HP:0001250) |
 | `ids` | `batch_get_hpo_terms` | Array of HPO IDs |
-| `id1`, `id2` | `compare_hpo_terms` | Two HPO IDs to compare |
-| `max` | Most methods | Max results per page (default: 10-20) |
-| `offset` | Most methods | Pagination offset |
-| `category` | `search_hpo_terms` | Filter categories (e.g., terms, diseases, genes) |
+| `term1`, `term2` | `compare_hpo_terms` | Two HPO IDs to compare |
+| `max` | Search and list tools | Page size defaults to 50 for ancestors and descendants, 20 otherwise |
+| `offset` | Search and list tools | Zero-based pagination offset |
 
 ### HPO ID Format
 
@@ -63,19 +61,19 @@ HPO identifiers follow the pattern `HP:NNNNNNN` (HP: followed by 7 digits), e.g.
 
 ```
 # Search for seizure-related phenotypes
-mcp__hpo__hpo_data(method: "search_hpo_terms", q: "seizure", max: 10)
+mcp__hpo__search_hpo_terms(query: "seizure", max: 10)
 
 # Get details for a specific term
-mcp__hpo__hpo_data(method: "get_hpo_term", id: "HP:0001250")
+mcp__hpo__get_hpo_term(id: "HP:0001250")
 
 # Get children of a phenotype
-mcp__hpo__hpo_data(method: "get_hpo_children", id: "HP:0001250")
+mcp__hpo__get_hpo_children(id: "HP:0001250")
 
 # Compare two phenotypes
-mcp__hpo__hpo_data(method: "compare_hpo_terms", id1: "HP:0001250", id2: "HP:0002069")
+mcp__hpo__compare_hpo_terms(term1: "HP:0001250", term2: "HP:0002069")
 
 # Batch retrieve terms
-mcp__hpo__hpo_data(method: "batch_get_hpo_terms", ids: ["HP:0001250", "HP:0002069", "HP:0001263"])
+mcp__hpo__batch_get_hpo_terms(ids: ["HP:0001250", "HP:0002069", "HP:0001263"])
 ```
 
 ---
@@ -114,7 +112,7 @@ Map symptoms to HPO for diagnosis:
 - Use `mcp__opentargets__opentargets_info` for disease-phenotype associations
 - Use Ensembl tools for genes associated with phenotypes
 - Use `mcp__pubmed__pubmed_articles` for literature on clinical phenotypes
-- Use `mcp__geneontology__go_data` for molecular function context of phenotype genes
+- Use `mcp__geneontology__search_go_terms` for molecular function context of phenotype genes
 
 ## Completeness Checklist
 

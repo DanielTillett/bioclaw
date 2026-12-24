@@ -84,26 +84,26 @@ Specialist in non-coding genome interpretation and gene regulation. Analyzes reg
 | `search_keywords` | Search PubMed for regulatory genomics, enhancer, eQTL, and chromatin publications | `keywords`, `num_results` |
 | `get_article_metadata` | Retrieve full article metadata including abstract, authors, journal by PMID | `pmid` |
 
-### `mcp__geneontology__go_data` (Transcription Factor Activity Terms)
+### `mcp__geneontology__search_go_terms` (Transcription Factor Activity Terms)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_go_terms` | Find GO terms for TF activity, chromatin binding, enhancer function, transcriptional regulation | `query`, `max` |
-| `get_go_term` | Full GO term details with definitions, parent/child relationships, and cross-references | `id` (GO:XXXXXXX) |
+| `search_go_terms` | Find GO terms for TF activity, chromatin binding, enhancer function, transcriptional regulation | `query`, `size` |
+| `get_go_term` | Full GO term details with definitions, synonyms and cross-references | `id` (GO:XXXXXXX) |
 
-### `mcp__kegg__kegg_data` (Signaling Pathways Regulated by TFs)
+### `mcp__kegg__search_pathways` (Signaling Pathways Regulated by TFs)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_pathway` | Retrieve pathway details including gene members and metabolic/signaling reactions | `pathway_id` |
-| `find_pathway` | Search pathways by keyword (e.g., "MAPK signaling", "Wnt pathway", "Notch signaling") | `query`, `organism` |
+| `get_pathway_info` | Retrieve pathway details including gene members and metabolic/signaling reactions | `pathway_id` |
+| `search_pathways` | Search pathways by keyword (e.g., "MAPK signaling", "Wnt pathway", "Notch signaling") | `query`, `organism_code` |
 
-### `mcp__reactome__reactome_data` (Gene Expression Regulation Pathways)
+### `mcp__reactome__search_pathways` (Gene Expression Regulation Pathways)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_pathways` | Search for gene regulation, transcription, and chromatin remodeling pathways | `query`, `species` |
-| `get_pathway` | Full pathway details with reactions, participants, and literature references | `pathway_id` |
+| `search_pathways` | Search for gene regulation, transcription, and chromatin remodeling pathways | `query` |
+| `get_pathway_details` | Full pathway details with reactions, participants, and literature references | `id` |
 
 ### UniProt tools (TF Protein Information)
 
@@ -334,7 +334,7 @@ Assess how variants affect transcription factor binding and downstream gene regu
    -> Identify TFs with known binding at locus; retrieve protein family information
 3. mcp__uniprot__get_protein_info(accession: "P04637")
    -> TF protein details: DNA-binding domain type, functional domains, post-translational modifications
-4. mcp__geneontology__go_data(method: "search_go_terms", query: "sequence-specific DNA binding transcription factor activity")
+4. mcp__geneontology__search_go_terms(query: "sequence-specific DNA binding transcription factor activity")
    -> GO terms for classifying TF molecular function and biological process
 ```
 
@@ -361,9 +361,9 @@ Assess how variants affect transcription factor binding and downstream gene regu
     -> TF interaction partners, co-regulatory relationships, complex membership
 11. mcp__stringdb__get_functional_enrichment(protein_ids: ["TP53", "MDM2", "CDKN1A"], species: "9606")
     -> Pathway enrichment of TF regulatory network (KEGG, Reactome, GO)
-12. mcp__kegg__kegg_data(method: "find_pathway", query: "p53 signaling pathway", organism: "hsa")
+12. mcp__kegg__search_pathways(query: "p53 signaling pathway", organism_code: "hsa")
     -> Signaling pathway context for TF-mediated regulation
-13. mcp__reactome__reactome_data(method: "search_pathways", query: "transcription factor activity", species: "Homo sapiens")
+13. mcp__reactome__search_pathways(query: "transcription factor activity")
     -> Gene expression regulation pathways involving the disrupted TF
 ```
 

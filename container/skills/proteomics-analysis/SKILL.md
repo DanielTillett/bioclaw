@@ -48,17 +48,17 @@ Mass spectrometry-based proteomics data analysis covering label-free quantificat
 | `analyze_sequence_composition` | Amino acid composition analysis | `accession` |
 | `get_external_references` | Cross-database references | `accession` |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
-| `get_pathway_participants` | Molecules in a pathway | `pathway_id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `get_pathway_details` | Full pathway info | `id` |
+| `get_pathway_participants` | Molecules in a pathway | `id` |
 
-### `mcp__geneontology__go_data` (Gene Ontology)
+### `mcp__geneontology__search_go_terms` (Gene Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_go_terms` | Search GO terms by keyword | `query`, `size`, `ontology` (molecular_function/biological_process/cellular_component), `include_obsolete` |
 | `get_go_term` | Get full GO term details (definition, synonyms, xrefs) | `id` (GO:XXXXXXX) |
@@ -329,9 +329,9 @@ def load_gmt(gmt_path):
 de_results['rank_score'] = -np.log10(de_results['pvalue'].clip(lower=1e-300)) * np.sign(de_results['log2FC'])
 
 # Reactome pathway enrichment for DE proteins:
-# mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "DE_GENE", species: "Homo sapiens")
+# mcp__reactome__find_pathways_by_gene(gene: "DE_GENE", species: "Homo sapiens")
 #   -> Map DE proteins to Reactome pathways for enrichment context
-# mcp__reactome__reactome_data(method: "get_pathway_participants", pathway_id: "R-HSA-XXXXX")
+# mcp__reactome__get_pathway_participants(id: "R-HSA-XXXXX")
 #   -> Get all pathway members to calculate enrichment overlap
 
 # Annotate DE proteins with UniProt data:
@@ -344,10 +344,10 @@ de_results['rank_score'] = -np.log10(de_results['pvalue'].clip(lower=1e-300)) * 
 # mcp__uniprot__get_external_references(accession: "UNIPROT_ACC")
 #   -> Map UniProt accessions to gene names, Ensembl IDs, and pathway databases
 #
-# mcp__geneontology__go_data(method: "search_go_terms", query: "protein kinase activity", ontology: "molecular_function", size: 10)
+# mcp__geneontology__search_go_terms(query: "protein kinase activity", ontology: "molecular_function", size: 10)
 #   -> Resolve GO terms from enrichment results to canonical IDs for DE protein annotation
 #
-# mcp__geneontology__go_data(method: "get_go_term", id: "GO:0006468")
+# mcp__geneontology__get_go_term(id: "GO:0006468")
 #   -> Validate and retrieve full definition for GO terms enriched among DE proteins
 ```
 

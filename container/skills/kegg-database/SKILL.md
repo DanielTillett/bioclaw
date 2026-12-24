@@ -5,7 +5,7 @@ description: KEGG database specialist. Search and retrieve pathways, genes, comp
 
 # KEGG Database Specialist
 
-Comprehensive access to the KEGG (Kyoto Encyclopedia of Genes and Genomes) database via the KEGG REST API. Uses the `mcp__kegg__kegg_data` tool for all queries.
+Comprehensive access to the KEGG (Kyoto Encyclopedia of Genes and Genomes) database via the KEGG REST API.
 
 ## Report-First Workflow
 
@@ -24,11 +24,11 @@ Comprehensive access to the KEGG (Kyoto Encyclopedia of Genes and Genomes) datab
 - Drug target associations and disease evidence scoring -> use `drug-target-analyst`
 - Metabolomics data processing (peak tables, statistics, visualization) -> use `metabolomics-analysis`
 
-## Available MCP Tool: `mcp__kegg__kegg_data`
+## Available MCP tools
 
-All KEGG queries go through this single tool. Always use it instead of web searches for KEGG data.
+Call each tool by its full MCP name as shown below. Omit the `method` argument.
 
-### Methods
+### Tools
 
 #### Database & Organisms
 - `get_database_info` -- Get release info and statistics for any KEGG database
@@ -85,7 +85,6 @@ All KEGG queries go through this single tool. Always use it instead of web searc
 
 | Parameter | Used With | Description |
 |-----------|-----------|-------------|
-| `method` | All | Required. One of the 33 methods above |
 | `query` | All `search_*` methods | Search query string |
 | `max_results` | All `search_*` methods | Max results 1-1000 (default: 50) |
 | `organism_code` | `search_pathways`, `search_genes` | Organism code (e.g., hsa, mmu, eco) |
@@ -135,34 +134,34 @@ All KEGG queries go through this single tool. Always use it instead of web searc
 
 ```
 # Search for glycolysis pathways in human
-mcp__kegg__kegg_data(method: "search_pathways", query: "glycolysis", organism_code: "hsa")
+mcp__kegg__search_pathways(query: "glycolysis", organism_code: "hsa")
 
 # Get pathway details
-mcp__kegg__kegg_data(method: "get_pathway_info", pathway_id: "hsa00010")
+mcp__kegg__get_pathway_info(pathway_id: "hsa00010")
 
 # Get genes in a pathway
-mcp__kegg__kegg_data(method: "get_pathway_genes", pathway_id: "hsa00010")
+mcp__kegg__get_pathway_genes(pathway_id: "hsa00010")
 
 # Search for a gene
-mcp__kegg__kegg_data(method: "search_genes", query: "BRCA1", organism_code: "hsa")
+mcp__kegg__search_genes(query: "BRCA1", organism_code: "hsa")
 
 # Get gene info with sequences
-mcp__kegg__kegg_data(method: "get_gene_info", gene_id: "hsa:672", include_sequences: true)
+mcp__kegg__get_gene_info(gene_id: "hsa:672", include_sequences: true)
 
 # Search compounds by formula
-mcp__kegg__kegg_data(method: "search_compounds", query: "C6H12O6", search_type: "formula")
+mcp__kegg__search_compounds(query: "C6H12O6", search_type: "formula")
 
 # Get drug-drug interactions
-mcp__kegg__kegg_data(method: "get_drug_interactions", drug_ids: ["D00001", "D00002"])
+mcp__kegg__get_drug_interactions(drug_ids: ["D00001", "D00002"])
 
 # Find gene orthologs in mouse
-mcp__kegg__kegg_data(method: "get_gene_orthologs", gene_id: "hsa:1956", target_organisms: ["mmu"])
+mcp__kegg__get_gene_orthologs(gene_id: "hsa:1956", target_organisms: ["mmu"])
 
 # Convert KEGG gene IDs to UniProt
-mcp__kegg__kegg_data(method: "convert_identifiers", source_db: "hsa", target_db: "uniprot")
+mcp__kegg__convert_identifiers(source_db: "hsa", target_db: "uniprot")
 
 # Batch lookup multiple entries
-mcp__kegg__kegg_data(method: "batch_entry_lookup", entry_ids: ["hsa:1956", "hsa:672", "hsa:7157"], operation: "info")
+mcp__kegg__batch_entry_lookup(entry_ids: ["hsa:1956", "hsa:672", "hsa:7157"], operation: "info")
 ```
 
 ---
@@ -202,7 +201,7 @@ mcp__kegg__kegg_data(method: "batch_entry_lookup", entry_ids: ["hsa:1956", "hsa:
 
 ## Cross-Reference with Other Skills
 
-- Use `mcp__reactome__reactome_data` for complementary curated pathway data
+- Use `mcp__reactome__search_pathways` for complementary curated pathway data
 - Use Ensembl tools for genomic details of KEGG genes
 - Use UniProt tools for protein details
 - Use STRING tools for protein interaction networks

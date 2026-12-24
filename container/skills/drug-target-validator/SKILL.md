@@ -125,14 +125,14 @@ Comprehensive computational validation of drug targets for early-stage drug disc
 | `get_functional_enrichment` | GO/KEGG/Reactome enrichment for protein set | `protein_ids`, `species`, `background_string_identifiers` |
 | `get_protein_annotations` | Get functional annotations | `protein_ids`, `species` |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
-| `get_pathway_hierarchy` | Parent/child pathway tree | `pathway_id` |
-| `get_pathway_participants` | Molecules in a pathway | `pathway_id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `get_pathway_details` | Full pathway info | `id` |
+| `get_pathway_hierarchy` | Parent/child pathway tree | `id` |
+| `get_pathway_participants` | Molecules in a pathway | `id` |
 
 ### `mcp__pubchem__pubchem_info` (Chemical & Structural Data)
 
@@ -418,13 +418,13 @@ Map the target within its signaling/metabolic pathway to identify redundancy, fe
 4. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    -> Reactome pathways, GO biological processes
 
-4b. mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "GENE_SYMBOL", species: "Homo sapiens")
+4b. mcp__reactome__find_pathways_by_gene(gene: "GENE_SYMBOL", species: "Homo sapiens")
     -> Direct Reactome pathway lookup for the target with full pathway details
 
-4c. mcp__reactome__reactome_data(method: "get_pathway_hierarchy", pathway_id: "R-HSA-XXXXX")
+4c. mcp__reactome__get_pathway_hierarchy(id: "R-HSA-XXXXX")
     -> Hierarchical context: identify if target sits in a redundant or linear pathway
 
-4d. mcp__reactome__reactome_data(method: "get_pathway_participants", pathway_id: "R-HSA-XXXXX")
+4d. mcp__reactome__get_pathway_participants(id: "R-HSA-XXXXX")
     -> All molecules in the pathway to assess pathway node essentiality
 
 5. mcp__drugbank__drugbank_info(method: "search_by_target", target: "pathway_partner_target")

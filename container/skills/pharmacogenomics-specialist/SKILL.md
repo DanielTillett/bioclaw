@@ -73,13 +73,13 @@ Genotype-guided prescribing using CPIC guidelines, FDA PGx biomarker labels, and
 | `search_targets` | Gene/protein details for PGx genes |
 | `get_target_details` | Pharmacogenomic annotations |
 
-### `mcp__hpo__hpo_data` (Human Phenotype Ontology)
+### `mcp__hpo__search_hpo_terms` (Human Phenotype Ontology)
 
-| Method | PGx use |
+| Tool | PGx use |
 |--------|---------|
-| `search_hpo_terms` | Find HPO terms for adverse drug reaction phenotypes (`query`, `max`, `category`) |
+| `search_hpo_terms` | Find HPO terms for adverse drug reaction phenotypes (`query`, `max`) |
 | `get_hpo_term` | Get full phenotype details for PGx-related clinical outcomes (`id` HP:XXXXXXX) |
-| `compare_hpo_terms` | Compare expected vs observed phenotypic outcomes (`id1`, `id2`) |
+| `compare_hpo_terms` | Compare expected vs observed phenotypic outcomes (`term1`, `term2`) |
 | `batch_get_hpo_terms` | Resolve multiple phenotype terms for ADR profiling (`ids`) |
 
 ### `mcp__chembl__chembl_info`
@@ -220,9 +220,9 @@ A patient who is genotypically NM for CYP2D6 can become a **phenotypic PM** if c
 
 ```
 When documenting adverse drug reactions linked to PGx variants, standardize to HPO:
-1. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "adverse reaction phenotype", max: 10)
+1. mcp__hpo__search_hpo_terms(query: "adverse reaction phenotype", max: 10)
    → e.g., "myelosuppression", "Stevens-Johnson syndrome", "hepatotoxicity"
-2. mcp__hpo__hpo_data(method: "get_hpo_term", id: "HP:XXXXXXX")
+2. mcp__hpo__get_hpo_term(id: "HP:XXXXXXX")
    → Full phenotype definition and cross-references for clinical documentation
 ```
 

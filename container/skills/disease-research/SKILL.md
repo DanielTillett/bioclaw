@@ -145,18 +145,18 @@ Generates comprehensive disease intelligence reports by systematically investiga
 | `get_maternal_health` | Maternal health indicators | `indicator`, `state`, `year`, `limit` |
 | `get_injury_data` | Injury surveillance data | `mechanism`, `intent`, `state`, `limit` |
 
-### `mcp__hpo__hpo_data` (Human Phenotype Ontology)
+### `mcp__hpo__search_hpo_terms` (Human Phenotype Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_hpo_terms` | Search phenotype terms for disease characterization | `query`, `max`, `category` |
+| `search_hpo_terms` | Search phenotype terms for disease characterization | `query`, `max` |
 | `get_hpo_term` | Get full phenotype term details | `id` (HP:XXXXXXX) |
 | `get_hpo_children` | Browse more specific sub-phenotypes | `id` |
 | `get_hpo_descendants` | Get all descendant terms for phenotype grouping | `id`, `max` |
 | `get_hpo_ancestors` | Trace to broader phenotype categories | `id`, `max` |
-| `get_hpo_term_stats` | Check annotation frequency (how common a phenotype is) | `id` |
+| `get_hpo_term_stats` | Count related terms and synonyms | `id` |
 | `batch_get_hpo_terms` | Batch lookup multiple phenotype terms | `ids` |
-| `compare_hpo_terms` | Compare phenotypes across diseases | `id1`, `id2` |
+| `compare_hpo_terms` | Compare phenotypes across diseases | `term1`, `term2` |
 
 ### `mcp__monarch__monarch_data` (Monarch Initiative — Disease-Gene-Phenotype Knowledge Graph)
 
@@ -193,9 +193,9 @@ Generates comprehensive disease intelligence reports by systematically investiga
 
 **Usage note:** Use OpenAlex to map the literature landscape per disease (publication trends, citation patterns), identify leading authors and institutions for expertise mapping, and track publication trends over time to detect shifts in research focus. The `search_topics` method helps identify emerging subfields within a disease area.
 
-### `mcp__kegg__kegg_data` (Disease & Pathway Data)
+### `mcp__kegg__search_pathways` (Disease & Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_diseases` | Search KEGG disease entries by keyword | `query` |
 | `get_disease_info` | Disease details (genes, pathways, drugs, markers) | `disease_id` |
@@ -205,7 +205,7 @@ Generates comprehensive disease intelligence reports by systematically investiga
 | `search_drugs` | Search KEGG drug entries | `query` |
 | `get_drug_info` | Drug details (targets, pathways) | `drug_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs | `identifiers`, `source_db`, `target_db` |
-| `find_related_entries` | Find entries related to a given KEGG entry | `entry_id` |
+| `find_related_entries` | Find entries related to a given KEGG entry | `source_db`, `target_db`, `source_entries` |
 
 ---
 
@@ -229,24 +229,24 @@ Generates comprehensive disease intelligence reports by systematically investiga
 5. mcp__nlm__nlm_ct_codes(method: "conditions", terms: "DISEASE_NAME")
    → Standardized condition terminology and synonyms
 
-6. mcp__kegg__kegg_data(method: "search_diseases", query: "DISEASE_NAME")
+6. mcp__kegg__search_diseases(query: "DISEASE_NAME")
    → Get KEGG disease ID with linked pathways, genes, and drugs
-   mcp__kegg__kegg_data(method: "get_disease_info", disease_id: "H00001")
+   mcp__kegg__get_disease_info(disease_id: "H00001")
    → Full KEGG disease record: associated genes, pathways, therapeutic drugs, markers
 ```
 
 ### Dimension 2: Clinical Presentation
 
 ```
-1. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "DISEASE_NAME", max: 20)
+1. mcp__hpo__search_hpo_terms(query: "DISEASE_NAME", max: 20)
    → HPO phenotype terms — signs, symptoms, clinical features
 
 2. For key phenotypes, get full details and explore hierarchy:
-   mcp__hpo__hpo_data(method: "get_hpo_term", id: "HP:XXXXXXX")
-   mcp__hpo__hpo_data(method: "get_hpo_descendants", id: "HP:XXXXXXX", max: 20)
+   mcp__hpo__get_hpo_term(id: "HP:XXXXXXX")
+   mcp__hpo__get_hpo_descendants(id: "HP:XXXXXXX", max: 20)
    → Complete phenotype characterization with sub-phenotypes
 
-3. mcp__hpo__hpo_data(method: "get_hpo_term_stats", id: "HP:XXXXXXX")
+3. mcp__hpo__get_hpo_term_stats(id: "HP:XXXXXXX")
    → How frequently this phenotype is annotated across diseases (specificity indicator)
 
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "DISEASE_NAME clinical presentation diagnosis criteria", num_results: 15)

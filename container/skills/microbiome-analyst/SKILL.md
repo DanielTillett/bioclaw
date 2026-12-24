@@ -65,21 +65,21 @@ Orientation heuristic: if column names look like sample IDs (e.g., SRR*, S1, S2)
 | `search_keywords` | Search PubMed for microbiome literature | `keywords`, `num_results` |
 | `get_article_metadata` | Fetch full abstract and metadata for articles | `pmid` |
 
-### `mcp__kegg__kegg_data` (Microbial Metabolic Pathways)
+### `mcp__kegg__search_pathways` (Microbial Metabolic Pathways)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_pathway` | Get pathway details (microbial metabolism, SCFA production) | `pathway_id` |
-| `find_pathway` | Search pathways by keyword (e.g., butyrate, bile acid) | `query` |
-| `get_genes_in_pathway` | Get all genes in a metabolic pathway | `pathway_id` |
+| `get_pathway_info` | Get pathway details (microbial metabolism, SCFA production) | `pathway_id` |
+| `search_pathways` | Search pathways by keyword (e.g., butyrate, bile acid) | `query` |
+| `get_pathway_genes` | Get all genes in a metabolic pathway | `pathway_id` |
 | `search_compounds` | Search KEGG compounds (SCFAs, bile acids, tryptophan metabolites) | `query` |
 
-### `mcp__geneontology__go_data` (Microbial Gene Function)
+### `mcp__geneontology__search_go_terms` (Microbial Gene Function)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_go_terms` | Search GO terms for microbial functions | `query` |
-| `get_go_term` | Get GO term details and relationships | `go_id` |
+| `get_go_term` | Get GO term details and synonyms | `id` |
 
 ### `mcp__clinicaltrials__ct_data` (Microbiome Clinical Trials)
 
@@ -87,12 +87,12 @@ Orientation heuristic: if column names look like sample IDs (e.g., SRR*, S1, S2)
 |--------|-------------|----------------|
 | `search_studies` | Search clinical trials (FMT, probiotics, microbiome interventions) | `query`, `max_results` |
 
-### `mcp__reactome__reactome_data` (Host-Microbiome Interaction Pathways)
+### `mcp__reactome__search_pathways` (Host-Microbiome Interaction Pathways)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_pathways` | Search host pathways affected by microbiome (immune, metabolism) | `query`, `species` |
-| `get_pathway` | Get full pathway details | `pathway_id` |
+| `search_pathways` | Search host pathways affected by microbiome (immune, metabolism) | `query` |
+| `get_pathway_details` | Get full pathway details | `id` |
 
 ### Ensembl tools (Host Genes in Microbiome Interactions)
 
@@ -229,10 +229,10 @@ phylum_table = aggregate_by_taxonomy(data, taxonomy['Taxon'], level="Phylum")
 mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "Faecalibacterium prausnitzii butyrate gut health", num_results: 5)
 -> Retrieve literature on key commensal taxa identified in the analysis
 
-mcp__kegg__kegg_data(method: "find_pathway", query: "butyrate metabolism")
+mcp__kegg__search_pathways(query: "butyrate metabolism")
 -> Find KEGG pathways for SCFA production by gut bacteria
 
-mcp__kegg__kegg_data(method: "search_compounds", query: "butyric acid")
+mcp__kegg__search_compounds(query: "butyric acid")
 -> Look up butyrate compound details and associated reactions
 ```
 
@@ -933,26 +933,25 @@ def scfa_producer_score(genus_table):
 **KEGG pathway lookup for functional prediction:**
 
 ```
-mcp__kegg__kegg_data(method: "get_pathway", pathway_id: "map00650")
+mcp__kegg__get_pathway_info(pathway_id: "map00650")
 -> Butyrate metabolism pathway details
 
-mcp__kegg__kegg_data(method: "get_genes_in_pathway", pathway_id: "map00650")
--> Genes involved in butyrate metabolism for functional annotation
+Gene lookups require an organism-specific pathway ID. The reference map above has no organism code.
 
-mcp__kegg__kegg_data(method: "find_pathway", query: "short chain fatty acid")
+mcp__kegg__search_pathways(query: "short chain fatty acid")
 -> Find SCFA-related metabolic pathways
 
-mcp__kegg__kegg_data(method: "search_compounds", query: "bile acid")
+mcp__kegg__search_compounds(query: "bile acid")
 -> Search bile acid compounds for microbiome-bile acid interaction analysis
 ```
 
 **GO annotation for microbial functions:**
 
 ```
-mcp__geneontology__go_data(method: "search_go_terms", query: "anaerobic fermentation")
+mcp__geneontology__search_go_terms(query: "anaerobic fermentation")
 -> Find GO terms related to anaerobic metabolism in gut bacteria
 
-mcp__geneontology__go_data(method: "get_go_term", go_id: "GO:0015891")
+mcp__geneontology__get_go_term(id: "GO:0015891")
 -> Get details on siderophore transport (iron acquisition in pathogens)
 ```
 
@@ -1077,7 +1076,7 @@ mcp__clinicaltrials__ct_data(method: "search_studies", query: "fecal microbiota 
 mcp__ensembl__lookup_gene(gene_id: "NOD2", species: "homo_sapiens")
 -> Host NOD2 gene info (innate immune receptor for bacterial peptidoglycan)
 
-mcp__reactome__reactome_data(method: "search_pathways", query: "toll-like receptor signaling", species: "Homo sapiens")
+mcp__reactome__search_pathways(query: "toll-like receptor signaling")
 -> Host immune pathways activated by microbial ligands (LPS, flagellin)
 ```
 

@@ -91,9 +91,9 @@ Production-ready scRNA-seq analysis methodology. The agent writes and executes P
 | `get_gene_expression` | Expression across tissues | `gencodeId`, `tissueSiteDetailId` |
 | `get_tissue_info` | Available tissue metadata | — |
 
-### `mcp__geneontology__go_data` (Gene Ontology)
+### `mcp__geneontology__search_go_terms` (Gene Ontology)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_go_terms` | Search GO terms by keyword | `query`, `size`, `ontology` (molecular_function/biological_process/cellular_component), `include_obsolete` |
 | `get_go_term` | Get full GO term details (definition, synonyms, xrefs) | `id` (GO:XXXXXXX) |
@@ -306,10 +306,10 @@ plt.savefig("umap_celltypes.png", dpi=150, bbox_inches="tight")
 3. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    → Function, expression pattern, known associations for marker gene
 
-4. mcp__geneontology__go_data(method: "search_go_terms", query: "T cell activation", ontology: "biological_process", size: 5)
+4. mcp__geneontology__search_go_terms(query: "T cell activation", ontology: "biological_process", size: 5)
    → Validate GO terms associated with marker gene enrichment results
 
-5. mcp__geneontology__go_data(method: "get_go_term", id: "GO:0042110")
+5. mcp__geneontology__get_go_term(id: "GO:0042110")
    → Get full definition and synonyms for GO terms enriched in cluster markers
 
 6. mcp__gtex__search_genes(query: "MARKER_GENE")

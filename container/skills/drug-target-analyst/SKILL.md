@@ -87,13 +87,13 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 | `search_by_localization` | Search by subcellular location | `localization`, `organism`, `size` |
 | `get_external_references` | Cross-database references | `accession` |
 
-### `mcp__reactome__reactome_data` (Pathway Data)
+### `mcp__reactome__search_pathways` (Pathway Data)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `find_pathways_by_gene` | Pathways containing a gene | `gene_id`, `species` |
-| `get_pathway_details` | Full pathway info | `pathway_id` |
-| `get_pathway_hierarchy` | Parent/child pathway tree | `pathway_id` |
+| `find_pathways_by_gene` | Pathways containing a gene | `gene`, `species` |
+| `get_pathway_details` | Full pathway info | `id` |
+| `get_pathway_hierarchy` | Parent/child pathway tree | `id` |
 
 ### GTEx tools (Tissue Expression & eQTLs)
 
@@ -258,10 +258,10 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 3. mcp__drugbank__drugbank_info(method: "search_by_target", target: "upstream_or_downstream_target")
    → Other drugs hitting related targets in the same pathway
 
-3b. mcp__reactome__reactome_data(method: "find_pathways_by_gene", gene_id: "GENE_SYMBOL", species: "Homo sapiens")
+3b. mcp__reactome__find_pathways_by_gene(gene: "GENE_SYMBOL", species: "Homo sapiens")
     → Direct Reactome pathway lookup for the target
 
-3c. mcp__reactome__reactome_data(method: "get_pathway_hierarchy", pathway_id: "R-HSA-XXXXX")
+3c. mcp__reactome__get_pathway_hierarchy(id: "R-HSA-XXXXX")
     → Place target pathway in hierarchical context (top-level → specific → sub-pathway)
 
 4. mcp__uniprot__get_protein_variants(accession: "UNIPROT_ACC")

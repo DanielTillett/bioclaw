@@ -95,12 +95,12 @@ CNS drug development has the highest failure rate of any therapeutic area (~90% 
 | `search_structures` | Search PDB for CNS receptor structures (GPCR, ion channel, transporter) | `query`, `limit` |
 | `get_structure_info` | Full structure details (resolution, ligand, binding site) | `pdb_id` |
 
-### `mcp__kegg__kegg_data` (Neurotransmitter Pathways & Neurodegeneration)
+### `mcp__kegg__search_pathways` (Neurotransmitter Pathways & Neurodegeneration)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_pathway` | Full pathway details (dopaminergic, serotonergic, GABAergic, glutamatergic) | `pathway_id` |
-| `find_pathway` | Search pathways by neurotransmitter system or neurodegenerative disease | `query` |
+| `get_pathway_info` | Full pathway details (dopaminergic, serotonergic, GABAergic, glutamatergic) | `pathway_id` |
+| `search_pathways` | Search pathways by neurotransmitter system or neurodegenerative disease | `query` |
 
 ### Ensembl tools (CNS Genetic Risk Factors)
 
@@ -109,12 +109,12 @@ CNS drug development has the highest failure rate of any therapeutic area (~90% 
 | `get_gene_info` | Gene details for CNS targets (location, transcripts, regulation) | `gene_id` |
 | `get_variants` | Genetic variants associated with CNS disease risk | `gene_id`, `variant_type` |
 
-### `mcp__hpo__hpo_data` (Neurological Phenotypes)
+### `mcp__hpo__search_hpo_terms` (Neurological Phenotypes)
 
-| Method | What it does | Key parameters |
+| Tool | What it does | Key parameters |
 |--------|-------------|----------------|
 | `search_hpo_terms` | Search Human Phenotype Ontology for neurological phenotypes | `query` |
-| `get_hpo_term` | Detailed phenotype definition, associated genes, diseases | `hpo_id` |
+| `get_hpo_term` | Phenotype definition and cross-references | `id` |
 
 ---
 
@@ -150,7 +150,7 @@ Evaluate whether a compound achieves adequate brain exposure. The BBB is formed 
 5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "COMPOUND blood-brain barrier penetration brain exposure")
    → Published brain-to-plasma ratios, CSF/plasma ratios, PET data
 
-6. mcp__kegg__kegg_data(method: "find_pathway", query: "ABC transporters")
+6. mcp__kegg__search_pathways(query: "ABC transporters")
    → BBB efflux transporter interactions
 ```
 
@@ -276,11 +276,11 @@ Multi-evidence framework: human genetics (strongest), brain expression, pharmaco
    mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TARGET_GENE GWAS CNS_DISEASE")
    → Genetic risk variants, GWAS publications
 
-6. mcp__kegg__kegg_data(method: "find_pathway", query: "NEUROTRANSMITTER_SYSTEM")
+6. mcp__kegg__search_pathways(query: "NEUROTRANSMITTER_SYSTEM")
    → Pathway position of target
 
-7. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "NEUROLOGICAL_PHENOTYPE")
-   mcp__hpo__hpo_data(method: "get_hpo_term", hpo_id: "HP:0000xxx")
+7. mcp__hpo__search_hpo_terms(query: "NEUROLOGICAL_PHENOTYPE")
+   mcp__hpo__get_hpo_term(id: "HP:0000xxx")
    → Standardized phenotypes, associated genes
 ```
 
