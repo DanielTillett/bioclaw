@@ -123,7 +123,7 @@ mcp__gwas__gwas_data(method: "get_study", study_id: "GCST000001")
 
 ```
 # Retrieve all gnomAD variants in the fine-mapping region
-mcp__gnomad__gnomad_data(method: "search_variants_by_region", region: "9:21900000-22200000")
+mcp__gnomad__gnomad_data(method: "search_variants_by_region", chrom: "9", start: 21900000, stop: 22200000)
 
 # Annotate a specific credible set variant
 mcp__gnomad__gnomad_data(method: "get_variant", variant_id: "9-22125503-C-G")

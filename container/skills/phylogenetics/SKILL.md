@@ -27,7 +27,7 @@ Phylogenetic inference and molecular evolution. The agent writes and executes Py
 
 ## Available MCP Tools
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -55,17 +55,17 @@ Python 3 with numpy, scipy, pandas, matplotlib, and standard library. No BioPyth
 When working with known genes, retrieve precomputed gene trees and ortholog sequences from Ensembl before building custom trees.
 
 ```
-1. mcp__ensembl__ensembl_data(method: "get_gene_tree", gene_id: "ENSG00000139618", format: "newick")
-   -> Precomputed Ensembl Compara gene tree in Newick format
+1. mcp__ensembl__get_gene_tree(gene_id: "ENSG00000139618", format: "json")
+   -> Precomputed Ensembl Compara gene tree in JSON format
 
-2. mcp__ensembl__ensembl_data(method: "get_homologs", gene_id: "ENSG00000139618", type: "orthologues")
-   -> Ortholog list across species with percent identity and dN/dS
+2. mcp__ensembl__get_homologs(gene_id: "ENSG00000139618", type: "orthologues")
+   -> Orthologue metadata across species
 
-3. mcp__ensembl__ensembl_data(method: "get_cds_sequence", transcript_id: "ENST00000380152")
+3. mcp__ensembl__get_cds_sequence(transcript_id: "ENST00000380152")
    -> Coding sequence for alignment and custom tree building
 
-4. mcp__ensembl__ensembl_data(method: "batch_sequence_fetch", regions: ["homo_sapiens:7:140453100-140453200", "mus_musculus:6:145234000-145234100"])
-   -> Batch fetch orthologous regions for multi-species alignment
+4. mcp__ensembl__batch_sequence_fetch(regions: ["7:140453100-140453200"], species: "homo_sapiens")
+   -> Use one species per request
 ```
 
 ### Phase 1: Sequence Input & Validation

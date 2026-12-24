@@ -82,7 +82,7 @@ Production-ready scRNA-seq analysis methodology. The agent writes and executes P
 | `search_by_transporter` | Drugs using same transporter | `transporter`, `limit` |
 | `get_external_identifiers` | Cross-database IDs (PubChem, ChEMBL, KEGG) | `drugbank_id` |
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -113,8 +113,8 @@ Production-ready scRNA-seq analysis methodology. The agent writes and executes P
 
 ```
 mcp__geo__geo_data(method: "search_datasets", query: "single-cell RNA-seq TISSUE_OR_DISEASE")
-mcp__geo__geo_data(method: "get_series_info", series_id: "GSExxxxxx")
-mcp__geo__geo_data(method: "get_download_links", series_id: "GSExxxxxx")
+mcp__geo__geo_data(method: "get_series_info", accession: "GSExxxxxx")
+mcp__geo__geo_data(method: "get_download_links", accession: "GSExxxxxx")
 ```
 
 ---
@@ -312,10 +312,10 @@ plt.savefig("umap_celltypes.png", dpi=150, bbox_inches="tight")
 5. mcp__geneontology__go_data(method: "get_go_term", id: "GO:0042110")
    → Get full definition and synonyms for GO terms enriched in cluster markers
 
-6. mcp__gtex__gtex_data(method: "search_genes", query: "MARKER_GENE")
+6. mcp__gtex__search_genes(query: "MARKER_GENE")
    → Get GENCODE ID for GTEx bulk reference expression
 
-7. mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "ENSG00000xxxxx.xx")
+7. mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    → Bulk tissue expression reference — compare single-cell marker expression patterns against GTEx bulk reference to validate cell type annotations and assess tissue specificity
 ```
 

@@ -337,7 +337,7 @@ If SpliceAI >0.5 → consider PVS1 (if LOF is disease mechanism)
    → Prioritize constrained genes in differential diagnosis gene panels
 
 6. Filter for rare variants in a gene:
-   mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "GENE_SYMBOL", af_threshold: 0.001)
+   mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "GENE_SYMBOL", max_af: 0.001)
    → Identify candidate variants below specified allele frequency
 ```
 

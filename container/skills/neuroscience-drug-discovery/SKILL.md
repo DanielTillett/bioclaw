@@ -103,7 +103,7 @@ CNS drug development has the highest failure rate of any therapeutic area (~90% 
 | `get_pathway` | Full pathway details (dopaminergic, serotonergic, GABAergic, glutamatergic) | `pathway_id` |
 | `find_pathway` | Search pathways by neurotransmitter system or neurodegenerative disease | `query` |
 
-### `mcp__ensembl__ensembl_data` (CNS Genetic Risk Factors)
+### Ensembl tools (CNS Genetic Risk Factors)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -261,7 +261,7 @@ Multi-evidence framework: human genetics (strongest), brain expression, pharmaco
    mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG...", diseaseId: "EFO_...")
    → Genetic association score, GWAS loci, Mendelian disease links
 
-2. mcp__ensembl__ensembl_data(method: "get_gene_info", gene_id: "ENSG...")
+2. mcp__ensembl__lookup_gene(gene_id: "ENSG...")
    mcp__opentargets__ot_data(method: "get_target_info", id: "ENSG...")
    → Verify brain expression (cortex, hippocampus, substantia nigra, striatum, cerebellum)
 
@@ -273,7 +273,7 @@ Multi-evidence framework: human genetics (strongest), brain expression, pharmaco
    mcp__chembl__chembl_data(method: "get_activities", target_id: "CHEMBL_TARGET_ID", limit: 50)
    → Known ligands, affinities, selectivity data
 
-5. mcp__ensembl__ensembl_data(method: "get_variants", gene_id: "ENSG...")
+5. mcp__ensembl__get_variants(region: "[chromosome:start-end]")
    mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "TARGET_GENE GWAS CNS_DISEASE")
    → Genetic risk variants, GWAS publications
 

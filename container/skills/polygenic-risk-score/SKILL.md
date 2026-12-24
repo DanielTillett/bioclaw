@@ -146,7 +146,7 @@ across ancestries — major issue in PRS equity:
    -> Variants monomorphic or ultra-rare in non-European populations will not contribute to PRS in those groups
    -> Quantify expected PRS accuracy loss: large AF differences correlate with reduced transferability
 
-3. mcp__gnomad__gnomad_data(method: "batch_gene_constraint", gene_ids: ["ENSG00000xxxxx", "ENSG00000yyyyy"])
+3. mcp__gnomad__gnomad_data(method: "batch_gene_constraint", genes: ["SYMBOL_A", "SYMBOL_B"])
    -> Constraint context for PRS loci — highly constrained genes (LOEUF < 0.35) suggest larger biological effects
    -> Helps prioritize which PRS variants are most likely functionally relevant vs. tagging signals
 

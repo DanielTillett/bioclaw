@@ -31,7 +31,7 @@ Structural variant and copy number variation analysis methodology. The agent wri
 
 ## Available MCP Tools
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -248,13 +248,13 @@ def plot_genome_cnv(seg_df, output_path='cnv_genome_plot.png', title='Genome-wid
 Query Ensembl for gene overlap and regulatory context at breakpoint regions:
 
 ```
-1. mcp__ensembl__ensembl_data(method: "search_genes", query: "tumor suppressor", species: "homo_sapiens", limit: 50)
-   -> Find genes in breakpoint region by functional description
+1. mcp__ensembl__search_genes(query: "GENE_SYMBOL", species: "homo_sapiens", limit: 50)
+   -> Look up a known gene symbol or synonym
 
-2. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
+2. mcp__ensembl__lookup_gene(gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
    -> Confirm gene coordinates, exon boundaries for overlap calculation
 
-3. mcp__ensembl__ensembl_data(method: "get_regulatory_features", region: "17:7661779-7687550", species: "homo_sapiens")
+3. mcp__ensembl__get_regulatory_features(region: "17:7661779-7687550", species: "homo_sapiens")
    -> Regulatory elements (enhancers, promoters) disrupted by SV breakpoints
 ```
 

@@ -38,7 +38,7 @@ Unified interface for retrieving biological sequences from Ensembl (DNA, RNA, CD
 
 ## Available MCP Tools
 
-### `mcp__ensembl__ensembl_data` (DNA, RNA, and CDS Sequences)
+### Ensembl tools (DNA, RNA, and CDS Sequences)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -130,15 +130,15 @@ Starting from a gene symbol, retrieve the full set of sequences: genomic DNA, co
 
 ```
 Step 1: Resolve gene symbol to Ensembl ID
-mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "TP53", expand: true)
+mcp__ensembl__lookup_gene(gene_id: "TP53", expand: true)
 -> Returns: ENSG00000141510, canonical transcript ENST00000269305, genomic coordinates
 
 Step 2: Get genomic DNA sequence
-mcp__ensembl__ensembl_data(method: "get_sequence", region: "ENSG00000141510", species: "homo_sapiens", format: "fasta")
+mcp__ensembl__get_sequence(region: "ENSG00000141510", species: "homo_sapiens", format: "fasta")
 -> Returns: Full genomic sequence including introns and UTRs
 
 Step 3: Get coding sequence (CDS)
-mcp__ensembl__ensembl_data(method: "get_cds_sequence", transcript_id: "ENST00000269305")
+mcp__ensembl__get_cds_sequence(transcript_id: "ENST00000269305")
 -> Returns: Spliced coding sequence (exons only, start to stop codon)
 
 Step 4: Get protein sequence from UniProt (preferred source)
@@ -149,7 +149,7 @@ mcp__uniprot__uniprot_data(method: "get_protein_sequence", accession: "P04637", 
 -> Returns: Canonical protein sequence in FASTA format
 
 Step 5 (alternative): Translate CDS via Ensembl if no UniProt entry
-mcp__ensembl__ensembl_data(method: "translate_sequence", sequence: "<CDS_FROM_STEP_3>")
+mcp__ensembl__translate_sequence(sequence: "<CDS_FROM_STEP_3>")
 -> Returns: Translated amino acid sequence
 ```
 
@@ -188,11 +188,11 @@ Retrieve sequences for a list of genes or proteins in a single operation.
 
 ```
 Step 1: Look up multiple genes at once
-mcp__ensembl__ensembl_data(method: "batch_gene_lookup", gene_ids: ["BRCA1", "BRCA2", "TP53", "EGFR", "KRAS"])
+mcp__ensembl__batch_gene_lookup(gene_ids: ["ENSG00000012048", "ENSG00000139618", "ENSG00000141510", "ENSG00000146648", "ENSG00000133703"])
 -> Returns: Ensembl IDs, coordinates, canonical transcripts for all 5 genes
 
 Step 2: Batch fetch genomic sequences
-mcp__ensembl__ensembl_data(method: "batch_sequence_fetch", regions: ["ENSG00000012048", "ENSG00000139618", "ENSG00000141510", "ENSG00000146648", "ENSG00000133703"], format: "fasta")
+mcp__ensembl__batch_sequence_fetch(regions: ["ENSG00000012048", "ENSG00000139618", "ENSG00000141510", "ENSG00000146648", "ENSG00000133703"], format: "fasta")
 -> Returns: FASTA sequences for all 5 genes
 ```
 
@@ -214,15 +214,15 @@ Retrieve orthologous sequences across species for comparative analysis.
 
 ```
 Step 1: Find orthologs via Ensembl
-mcp__ensembl__ensembl_data(method: "get_homologs", gene_id: "ENSG00000141510", target_species: "mus_musculus")
+mcp__ensembl__get_homologs(gene_id: "ENSG00000141510", target_species: "mus_musculus")
 -> Returns: Mouse ortholog ENSMUSG00000059552 (Trp53)
 
 Step 2: Expand to multiple species
-mcp__ensembl__ensembl_data(method: "get_homologs", gene_id: "ENSG00000141510")
+mcp__ensembl__get_homologs(gene_id: "ENSG00000141510")
 -> Returns: All orthologs (mouse, rat, zebrafish, chicken, etc.)
 
 Step 3: Batch fetch ortholog sequences
-mcp__ensembl__ensembl_data(method: "batch_sequence_fetch", regions: ["ENSG00000141510", "ENSMUSG00000059552", "ENSRNOG00000010756", "ENSDARG00000035559"], format: "fasta")
+mcp__ensembl__batch_sequence_fetch(regions: ["ENSG00000141510", "ENSMUSG00000059552", "ENSRNOG00000010756", "ENSDARG00000035559"], format: "fasta")
 -> Returns: FASTA sequences for TP53 orthologs across human, mouse, rat, zebrafish
 
 Step 4: Get protein orthologs via UniProt
@@ -240,19 +240,19 @@ Retrieve sequences for specific genomic regions by coordinates.
 
 ```
 Step 1: Fetch sequence for a defined region
-mcp__ensembl__ensembl_data(method: "get_sequence", region: "17:7661779-7687550", species: "homo_sapiens", format: "fasta")
+mcp__ensembl__get_sequence(region: "17:7661779-7687550", species: "homo_sapiens", format: "fasta")
 -> Returns: Genomic DNA for the TP53 locus on chromosome 17
 
 Step 2: Fetch a smaller region (e.g., single exon)
-mcp__ensembl__ensembl_data(method: "get_sequence", region: "17:7676594-7676521", species: "homo_sapiens", format: "fasta")
+mcp__ensembl__get_sequence(region: "17:7676594-7676521", species: "homo_sapiens", format: "fasta")
 -> Returns: Sequence of a single exon
 
 Step 3: Fetch flanking regulatory region
-mcp__ensembl__ensembl_data(method: "get_sequence", region: "17:7661000-7661779", species: "homo_sapiens", format: "fasta")
+mcp__ensembl__get_sequence(region: "17:7661000-7661779", species: "homo_sapiens", format: "fasta")
 -> Returns: Upstream promoter/regulatory region
 
 Step 4: Batch fetch multiple regions
-mcp__ensembl__ensembl_data(method: "batch_sequence_fetch", regions: ["17:7661779-7687550", "13:32315086-32400266", "7:140424943-140624564"], format: "fasta")
+mcp__ensembl__batch_sequence_fetch(regions: ["17:7661779-7687550", "13:32315086-32400266", "7:140424943-140624564"], format: "fasta")
 -> Returns: Genomic sequences for TP53, BRCA2, and BRAF loci
 ```
 
@@ -472,11 +472,11 @@ Mapping between gene symbols, Ensembl IDs, and UniProt accessions is critical fo
 
 ```
 Step 1: Resolve gene symbol to Ensembl ID
-mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "BRCA1")
+mcp__ensembl__lookup_gene(gene_id: "BRCA1")
 -> Returns: ENSG00000012048
 
 Step 2: Get UniProt cross-reference from Ensembl
-mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000012048", external_db: "Uniprot/SWISSPROT")
+mcp__ensembl__get_xrefs(gene_id: "ENSG00000012048", external_db: "Uniprot/SWISSPROT")
 -> Returns: P38398 (BRCA1_HUMAN)
 
 Step 3: Verify via UniProt
@@ -492,7 +492,7 @@ mcp__uniprot__uniprot_data(method: "get_external_references", accession: "P04637
 -> Returns: Ensembl gene ENSG00000141510, Ensembl transcript ENST00000269305, RefSeq NM_000546
 
 Step 2: Confirm in Ensembl
-mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "ENSG00000141510", expand: true)
+mcp__ensembl__lookup_gene(gene_id: "ENSG00000141510", expand: true)
 -> Returns: TP53 gene details with transcripts
 ```
 
@@ -500,13 +500,13 @@ mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "ENSG00000141510", ex
 
 ```
 Step 1: Batch lookup Ensembl genes
-mcp__ensembl__ensembl_data(method: "batch_gene_lookup", gene_ids: ["ENSG00000012048", "ENSG00000139618", "ENSG00000141510"])
+mcp__ensembl__batch_gene_lookup(gene_ids: ["ENSG00000012048", "ENSG00000139618", "ENSG00000141510"])
 -> Returns: BRCA1, BRCA2, TP53 gene info
 
 Step 2: Get cross-references for each
-mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000012048", external_db: "Uniprot/SWISSPROT")
-mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000139618", external_db: "Uniprot/SWISSPROT")
-mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000141510", external_db: "Uniprot/SWISSPROT")
+mcp__ensembl__get_xrefs(gene_id: "ENSG00000012048", external_db: "Uniprot/SWISSPROT")
+mcp__ensembl__get_xrefs(gene_id: "ENSG00000139618", external_db: "Uniprot/SWISSPROT")
+mcp__ensembl__get_xrefs(gene_id: "ENSG00000141510", external_db: "Uniprot/SWISSPROT")
 -> Returns: P38398, P51587, P04637
 ```
 
@@ -514,11 +514,11 @@ mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000141510", exte
 
 ```
 Step 1: Search by gene name in both databases
-mcp__ensembl__ensembl_data(method: "search_genes", query: "KRAS", species: "homo_sapiens", limit: 5)
+mcp__ensembl__search_genes(query: "KRAS", species: "homo_sapiens", limit: 5)
 mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "KRAS", organism: "homo_sapiens")
 
 Step 2: Cross-validate IDs
-mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000133703")
+mcp__ensembl__get_xrefs(gene_id: "ENSG00000133703")
 -> Ensembl ID: ENSG00000133703
 -> UniProt:    P01116
 -> RefSeq:     NM_004985

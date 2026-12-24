@@ -164,7 +164,7 @@ Use ClinVar to look up clinical significance of stratification biomarker variant
 | `batch_get_hpo_terms` | Resolve multiple phenotypes at once | `ids` |
 | `compare_hpo_terms` | Measure similarity between phenotypes | `id1`, `id2` |
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -190,7 +190,7 @@ Use COSMIC for somatic mutation stratification when computing the Molecular Feat
 | `get_file_download_url` | Get authenticated URL for COSMIC bulk data files | `filepath` |
 | `list_fields` | List all searchable fields, common sites, and histologies |
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -259,10 +259,10 @@ Use COSMIC for somatic mutation stratification when computing the Molecular Feat
 5. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL germline variant penetrance", num_results: 10)
    → Published penetrance and risk data
 
-6. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
+6. mcp__ensembl__lookup_gene(gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
    → Gene coordinates, biotype, canonical transcript for variant mapping
 
-7. mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["ENST00000xxxxx:c.XXX>Y"])
+7. mcp__ensembl__get_variant_consequences(variants: ["ENST00000xxxxx:c.XXX>Y"])
    → VEP consequence prediction for germline variants — impact, SIFT, PolyPhen
 ```
 
@@ -334,10 +334,10 @@ Apply disease-category-specific scoring (see Disease-Specific Routing below):
 4. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    → Pathway involvement of patient's mutated genes
 
-5. mcp__gtex__gtex_data(method: "search_genes", query: "GENE_SYMBOL")
+5. mcp__gtex__search_genes(query: "GENE_SYMBOL")
    → Get GENCODE ID for GTEx tissue expression queries
 
-6. mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "ENSG00000xxxxx.xx")
+6. mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    → Tissue expression profile of mutated gene — tissue-specific expression informs which organs are at risk and guides monitoring strategy
 
 7. Identify actionable pathway nodes:

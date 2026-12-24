@@ -5,7 +5,7 @@ description: GTEx gene expression and eQTL specialist. Query tissue-specific gen
 
 # GTEx Expression Specialist
 
-Genotype-tissue expression data via the GTEx Portal API (v2). Uses the `mcp__gtex__gtex_data` tool for all queries.
+Genotype-tissue expression data via the GTEx Portal API (v2). Each operation is a separate MCP tool.
 
 ## Report-First Workflow
 
@@ -23,9 +23,9 @@ Genotype-tissue expression data via the GTEx Portal API (v2). Uses the `mcp__gte
 - Querying Ensembl for gene/variant annotations → use `ensembl-genomics`
 - Drug target discovery from genetic associations → use `gwas-drug-discoverer`
 
-## Available MCP Tool: `mcp__gtex__gtex_data`
+## Available GTEx MCP tools
 
-All GTEx queries go through this single tool. Always use it instead of web searches for GTEx data.
+Use the tool prefix `mcp__gtex__` followed by the operation name. Pass the arguments directly.
 
 ### Methods
 
@@ -43,7 +43,6 @@ All GTEx queries go through this single tool. Always use it instead of web searc
 
 | Parameter | Used With | Description |
 |-----------|-----------|-------------|
-| `method` | All | Required. One of the 9 methods above |
 | `query` | `search_genes` | Gene search query (symbol, name, GENCODE ID) |
 | `gencodeId` | Expression/eQTL methods, `get_gene_info` | GENCODE gene ID (e.g., ENSG00000141510.16) |
 | `geneSymbol` | `get_gene_info` | Gene symbol (e.g., TP53) |
@@ -66,19 +65,19 @@ Use `get_tissue_info` to get the complete list.
 
 ```
 # Search for a gene
-mcp__gtex__gtex_data(method: "search_genes", query: "TP53")
+mcp__gtex__search_genes(query: "TP53")
 
 # Get expression across all tissues
-mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "ENSG00000141510.16")
+mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000141510.16")
 
 # Get top expressed genes in brain cortex
-mcp__gtex__gtex_data(method: "get_top_expressed_genes", tissueSiteDetailId: "Brain_Cortex", limit: 20)
+mcp__gtex__get_top_expressed_genes(tissueSiteDetailId: "Brain_Cortex")
 
 # Get eQTL for a gene in a tissue
-mcp__gtex__gtex_data(method: "get_single_tissue_eqtls", gencodeId: "ENSG00000141510.16", tissueSiteDetailId: "Whole_Blood")
+mcp__gtex__get_single_tissue_eqtls(gencodeId: "ENSG00000141510.16", tissueSiteDetailId: "Whole_Blood")
 
 # Look up variants in a region
-mcp__gtex__gtex_data(method: "get_variants", chr: "chr17", start: 7668402, end: 7687550)
+mcp__gtex__get_variants(chr: "chr17", start: 7668402, end: 7687550)
 ```
 
 ---
@@ -114,7 +113,7 @@ Find key genes in a tissue:
 
 ## Cross-Reference with Other Skills
 
-- Use `mcp__ensembl__ensembl_data` for gene/variant annotations
+- Use Ensembl tools for gene/variant annotations
 - Use `mcp__uniprot__uniprot_data` for protein-level information of expressed genes
 - Use `mcp__opentargets__opentargets_info` for disease associations of eQTL genes
 - Use `mcp__geneontology__go_data` for functional annotations of tissue-specific genes

@@ -50,7 +50,7 @@ Specialist in non-coding genome interpretation and gene regulation. Analyzes reg
 
 ## Available MCP Tools
 
-### `mcp__ensembl__ensembl_data` (Regulatory Element Annotation)
+### Ensembl tools (Regulatory Element Annotation)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -60,7 +60,7 @@ Specialist in non-coding genome interpretation and gene regulation. Analyzes reg
 | `get_variant_consequences` | Predict regulatory and coding variant effects via VEP (consequence type, impact, regulatory annotations) | `variants` (HGVS array) |
 | `get_overlap_region` | All features overlapping a genomic interval (genes, regulatory elements, constrained elements, motifs) | `region`, `species`, `feature_type` |
 
-### `mcp__gtex__gtex_data` (eQTL Data & Tissue Expression)
+### GTEx tools (eQTL Data & Tissue Expression)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -133,7 +133,7 @@ Specialist in non-coding genome interpretation and gene regulation. Analyzes reg
 Query gnomAD for variants within regulatory elements to assess constraint
 and population frequency of regulatory variants:
 
-1. mcp__gnomad__gnomad_data(method: "search_variants_by_region", region: "1:12000-12500", dataset: "gnomad_r4")
+1. mcp__gnomad__gnomad_data(method: "search_variants_by_region", chrom: "1", start: 12000, stop: 12500, dataset: "gnomad_r4")
    -> All population variants overlapping the regulatory element
    -> Identify common vs. rare variation density across the element
    -> Depleted variation in constrained regulatory regions suggests purifying selection
@@ -142,7 +142,7 @@ and population frequency of regulatory variants:
    -> Allele frequency, population breakdown, filtering status for specific regulatory variant
    -> Ultra-rare (AF < 0.0001) variants in active regulatory elements are higher priority
 
-3. mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene_id: "ENSG00000xxxxx")
+3. mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "GENE_SYMBOL")
    -> Constraint metrics for the target gene regulated by the element
    -> Highly constrained genes (LOEUF < 0.35) imply regulatory variants may also be deleterious
 ```
@@ -199,11 +199,11 @@ Systematically score and rank non-coding variants for regulatory impact using mu
 #### Step 1: Variant Annotation with Regulatory Features
 
 ```
-1. mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["chr1:g.12345A>G"])
+1. mcp__ensembl__get_variant_consequences(variants: ["chr1:g.12345A>G"])
    -> VEP annotation: regulatory_region_variant, TF_binding_site_variant, upstream_gene_variant, etc.
-2. mcp__ensembl__ensembl_data(method: "get_regulatory_features", region: "1:12000-12500", species: "homo_sapiens")
+2. mcp__ensembl__get_regulatory_features(region: "1:12000-12500", species: "homo_sapiens")
    -> Overlapping ENCODE regulatory elements: promoter, enhancer, CTCF_binding_site, open_chromatin_region
-3. mcp__ensembl__ensembl_data(method: "get_overlap_region", region: "1:12000-12500", species: "homo_sapiens", feature_type: "constrained")
+3. Check overlapping features separately. General interval overlap is unavailable in this server.
    -> GERP constrained elements overlapping the variant position
 4. mcp__opentargets__ot_data(method: "search_target", query: "NEAREST_GENE", size: 5)
    -> Ensembl gene ID for downstream queries and genetic constraint metrics
@@ -272,13 +272,13 @@ Connect distal regulatory elements to their target genes using multiple orthogon
 #### eQTL-Based Linking
 
 ```
-1. mcp__gtex__gtex_data(method: "search_genes", query: "GENE_SYMBOL")
+1. mcp__gtex__search_genes(query: "GENE_SYMBOL")
    -> Get GENCODE ID for GTEx queries
-2. mcp__gtex__gtex_data(method: "get_single_tissue_eqtls", gencodeId: "ENSG00000xxxxx.xx", tissueSiteDetailId: "Liver")
+2. mcp__gtex__get_single_tissue_eqtls(gencodeId: "ENSG00000xxxxx.xx", tissueSiteDetailId: "Liver")
    -> cis-eQTLs within 1Mb of gene TSS; p-value, normalized effect size (NES), MAF
-3. mcp__gtex__gtex_data(method: "get_multi_tissue_eqtls", gencodeId: "ENSG00000xxxxx.xx")
+3. mcp__gtex__get_multi_tissue_eqtls(gencodeId: "ENSG00000xxxxx.xx")
    -> Cross-tissue eQTL comparison; identifies tissue-specific vs. shared regulatory effects
-4. mcp__gtex__gtex_data(method: "get_gene_expression", gencodeId: "ENSG00000xxxxx.xx")
+4. mcp__gtex__get_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    -> Tissue expression profile to identify disease-relevant tissues for interpretation
 ```
 
@@ -328,7 +328,7 @@ Assess how variants affect transcription factor binding and downstream gene regu
 #### Step 1: Identify TF Binding Context
 
 ```
-1. mcp__ensembl__ensembl_data(method: "get_regulatory_features", region: "1:12000-12500", species: "homo_sapiens")
+1. mcp__ensembl__get_regulatory_features(region: "1:12000-12500", species: "homo_sapiens")
    -> Check for TF_binding_site features from ENCODE ChIP-seq compendium
 2. mcp__uniprot__uniprot_data(method: "search_proteins", query: "transcription factor DNA-binding zinc finger", organism: "9606", size: 10)
    -> Identify TFs with known binding at locus; retrieve protein family information
@@ -406,13 +406,13 @@ Integrate eQTL data with GWAS signals to identify causal regulatory variants and
 #### cis-eQTL Analysis Pipeline
 
 ```
-1. mcp__gtex__gtex_data(method: "search_genes", query: "SORT1")
+1. mcp__gtex__search_genes(query: "SORT1")
    -> Get GENCODE ID (e.g., ENSG00000134243.12) for GTEx queries
-2. mcp__gtex__gtex_data(method: "get_single_tissue_eqtls", gencodeId: "ENSG00000134243.12", tissueSiteDetailId: "Liver")
+2. mcp__gtex__get_single_tissue_eqtls(gencodeId: "ENSG00000134243.12", tissueSiteDetailId: "Liver")
    -> cis-eQTLs: variant ID, p-value, normalized effect size (NES), MAF
-3. mcp__gtex__gtex_data(method: "get_multi_tissue_eqtls", gencodeId: "ENSG00000134243.12")
+3. mcp__gtex__get_multi_tissue_eqtls(gencodeId: "ENSG00000134243.12")
    -> Multi-tissue eQTL map for cross-tissue comparison of regulatory effects
-4. mcp__gtex__gtex_data(method: "get_gene_expression", gencodeId: "ENSG00000134243.12")
+4. mcp__gtex__get_gene_expression(gencodeId: "ENSG00000134243.12")
    -> Tissue expression profile (TPM) to identify tissues where gene is expressed
 ```
 
@@ -614,11 +614,11 @@ TAD boundary disruption consequences:
 #### CTCF Binding and Loop Extrusion
 
 ```
-1. mcp__ensembl__ensembl_data(method: "get_regulatory_features", region: "1:1000000-2000000", species: "homo_sapiens")
+1. mcp__ensembl__get_regulatory_features(region: "1:1000000-2000000", species: "homo_sapiens")
    -> Identify CTCF_Binding_Site features within the region
 2. mcp__uniprot__uniprot_data(method: "get_protein", accession: "P49711")
    -> CTCF protein: 11 zinc finger domains, context-dependent binding, ~55,000 sites genome-wide
-3. mcp__ensembl__ensembl_data(method: "get_overlap_region", region: "1:1000000-2000000", species: "homo_sapiens", feature_type: "regulatory")
+3. Check overlapping features separately. General interval overlap is unavailable in this server.
    -> All regulatory features including CTCF in the interval
 
 CTCF loop extrusion model:

@@ -103,7 +103,7 @@ Navigate the GO hierarchy:
 
 ## Cross-Reference with Other Skills
 
-- Use `mcp__ensembl__ensembl_data` for genes annotated with GO terms
+- Use Ensembl tools for genes annotated with GO terms
 - Use `mcp__uniprot__uniprot_data` for protein GO annotations
 - Use `mcp__kegg__kegg_data` for complementary pathway annotations
 - Use `mcp__reactome__reactome_data` for pathway-level functional context

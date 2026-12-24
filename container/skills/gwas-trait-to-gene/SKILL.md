@@ -147,7 +147,7 @@ mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "TCF7L2")
 mcp__gnomad__gnomad_data(method: "batch_gene_constraint", genes: ["TCF7L2", "VTI1A", "HABP2"])
 
 # Explore the variant landscape in a prioritized gene
-mcp__gnomad__gnomad_data(method: "get_gene_variants", gene: "TCF7L2", consequence_type: "lof")
+mcp__gnomad__gnomad_data(method: "get_gene_variants", gene: "TCF7L2") Filter returned records by consequence separately.
 ```
 
 ### `mcp__monarch__monarch_data` (Gene-Disease-Phenotype Associations)
@@ -171,7 +171,7 @@ mcp__gnomad__gnomad_data(method: "get_gene_variants", gene: "TCF7L2", consequenc
    → Phenotype associations that corroborate GWAS trait biology
 ```
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -181,7 +181,7 @@ mcp__gnomad__gnomad_data(method: "get_gene_variants", gene: "TCF7L2", consequenc
 | `get_xrefs` | Get cross-database references | `gene_id`, `external_db`, `all_levels` |
 | `get_transcripts` | Get transcripts for a gene | `gene_id`, `canonical_only` |
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -288,19 +288,19 @@ Map each genome-wide significant locus to candidate causal genes using multiple 
 5. External lookup required (search omim, query: "GENE_SYMBOL"). This operation is unavailable in NLM Clinical Tables.
    -> Mendelian disease associations (strongest form of gene-disease evidence)
 
-6. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
+6. mcp__ensembl__lookup_gene(gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
    -> Gene boundaries, biotype, strand — confirm positional mapping
 
-7. mcp__ensembl__ensembl_data(method: "get_homologs", gene_id: "ENSG00000xxxxx", type: "orthologues")
+7. mcp__ensembl__get_homologs(gene_id: "ENSG00000xxxxx", type: "orthologues")
    -> Orthologs across species — supports conservation-based gene prioritization
 
-8. mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000xxxxx", all_levels: true)
+8. mcp__ensembl__get_xrefs(gene_id: "ENSG00000xxxxx", all_levels: true)
    -> Cross-references to UniProt, HGNC, RefSeq for ID reconciliation
 
-9. mcp__gtex__gtex_data(method: "search_genes", query: "GENE_SYMBOL")
+9. mcp__gtex__search_genes(query: "GENE_SYMBOL")
    -> Get GENCODE ID for GTEx eQTL and expression queries
 
-10. mcp__gtex__gtex_data(method: "get_single_tissue_eqtls", gencodeId: "ENSG00000xxxxx.xx", tissueSiteDetailId: "RELEVANT_TISSUE")
+10. mcp__gtex__get_single_tissue_eqtls(gencodeId: "ENSG00000xxxxx.xx", tissueSiteDetailId: "RELEVANT_TISSUE")
     -> eQTL evidence for causal gene assignment — variant affecting gene expression in disease-relevant tissue is strong mapping evidence
 ```
 

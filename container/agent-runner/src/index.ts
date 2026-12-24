@@ -376,7 +376,7 @@ async function runQuery(
   sessionId: string | undefined,
   mcpServerPath: string,
   containerInput: ContainerInput,
-  { sdkEnv, openalexEnv }: ReturnType<typeof splitServerEnv>,
+  { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv }: ReturnType<typeof splitServerEnv>,
   resumeAt?: string,
 ): Promise<{ newSessionId?: string; lastAssistantUuid?: string; closedDuringQuery: boolean }> {
   const stream = new MessageStream();
@@ -727,7 +727,7 @@ async function runQuery(
           geo: {
             command: 'node',
             args: ['/tmp/geo-mcp-server/build/index.js'],
-            env: {},
+            env: ncbiEnv,
           },
         } : {}),
         ...(fs.existsSync('/tmp/clinpgx-mcp-server/build/index.js') ? {
@@ -755,14 +755,14 @@ async function runQuery(
           clinvar: {
             command: 'node',
             args: ['/tmp/clinvar-mcp-server/build/index.js'],
-            env: {},
+            env: ncbiEnv,
           },
         } : {}),
         ...(fs.existsSync('/tmp/cosmic-mcp-server/build/index.js') ? {
           cosmic: {
             command: 'node',
             args: ['/tmp/cosmic-mcp-server/build/index.js'],
-            env: {},
+            env: cosmicEnv,
           },
         } : {}),
         ...(fs.existsSync('/tmp/gwas-mcp-server/build/index.js') ? {

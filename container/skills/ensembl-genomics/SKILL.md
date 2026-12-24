@@ -5,7 +5,7 @@ description: Ensembl genomic data specialist. Access genes, transcripts, sequenc
 
 # Ensembl Genomics Specialist
 
-Genomic data retrieval and analysis via the Ensembl REST API. Uses the `mcp__ensembl__ensembl_data` tool for all queries.
+Genomic data retrieval and analysis via the Ensembl REST API. Each operation is a separate MCP tool.
 
 ## Report-First Workflow
 
@@ -24,16 +24,16 @@ Genomic data retrieval and analysis via the Ensembl REST API. Uses the `mcp__ens
 - Protein structure and druggability assessment → use `protein-structure-retrieval`
 - Regulatory genomics and epigenetic analysis → use `regulatory-genomics`
 
-## Available MCP Tool: `mcp__ensembl__ensembl_data`
+## Available Ensembl MCP tools
 
-All Ensembl data queries go through this single tool. Always use it instead of web searches for Ensembl data.
+Use the tool prefix `mcp__ensembl__` followed by the operation name. Pass the arguments directly.
 
 ### Methods
 
 **Gene & Transcript Information:**
 - `lookup_gene` -- Get detailed gene information by stable ID or symbol
 - `get_transcripts` -- Get all transcripts for a gene with structural details
-- `search_genes` -- Search for genes by name, description, or identifier
+- `search_genes` -- Look up a symbol or synonym
 
 **Sequence Data:**
 - `get_sequence` -- Fetch DNA sequence for genomic coordinates or gene/transcript ID
@@ -42,7 +42,7 @@ All Ensembl data queries go through this single tool. Always use it instead of w
 
 **Comparative Genomics:**
 - `get_homologs` -- Find orthologous genes across species
-- `get_gene_tree` -- Get phylogenetic tree for gene family (Newick, PhyloXML)
+- `get_gene_tree` -- Get phylogenetic tree for gene family (JSON, PhyloXML)
 
 **Variant Analysis:**
 - `get_variants` -- Get genetic variants in a genomic region
@@ -69,21 +69,20 @@ All Ensembl data queries go through this single tool. Always use it instead of w
 
 | Parameter | Used With | Description |
 |-----------|-----------|-------------|
-| `method` | All | Required. One of the 19 methods above |
 | `gene_id` | `lookup_gene`, `get_transcripts`, `get_homologs`, `get_gene_tree`, `get_xrefs` | Ensembl gene ID or symbol (e.g., ENSG00000139618, BRCA2) |
-| `query` | `search_genes` | Search term (gene name, description, partial match) |
+| `query` | `search_genes` | Exact gene symbol or synonym |
 | `region` | `get_sequence`, `get_variants`, `get_regulatory_features`, `get_motif_features`, `map_coordinates` | Genomic region (chr:start-end) or feature ID |
 | `transcript_id` | `get_cds_sequence` | Ensembl transcript ID |
 | `sequence` | `translate_sequence` | DNA sequence to translate |
 | `species` | Most methods | Species name (default: homo_sapiens) |
-| `format` | Various | Output format (json, fasta, gff, vcf, newick, phyloxml) |
+| `format` | Various | Output format (json, fasta, gff, phyloxml) |
 | `expand` | `lookup_gene` | Include transcript/exon details (default: false) |
 | `canonical_only` | `get_transcripts` | Return only canonical transcript (default: false) |
 | `feature` | `search_genes` | Feature type: gene or transcript (default: gene) |
 | `biotype` | `search_genes` | Filter by biotype (e.g., protein_coding, lncRNA) |
 | `limit` | `search_genes` | Max results 1-200 (default: 25) |
 | `target_species` | `get_homologs` | Target species for ortholog search |
-| `target_assembly` | `map_coordinates` | Target assembly name |
+| `source_assembly`, `target_assembly` | `map_coordinates` | Source and target assembly names |
 | `variants` | `get_variant_consequences` | Array of variant IDs or HGVS notation |
 | `gene_ids` | `batch_gene_lookup` | Array of gene IDs (max 200) |
 | `regions` | `batch_sequence_fetch` | Array of regions or feature IDs (max 50) |
@@ -92,61 +91,61 @@ All Ensembl data queries go through this single tool. Always use it instead of w
 
 ```
 # Look up a gene by Ensembl ID
-mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "ENSG00000139618", expand: true)
+mcp__ensembl__lookup_gene(gene_id: "ENSG00000139618", expand: true)
 
 # Look up a gene by symbol
-mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "BRCA2")
+mcp__ensembl__lookup_gene(gene_id: "BRCA2")
 
 # Search for genes
-mcp__ensembl__ensembl_data(method: "search_genes", query: "BRCA", species: "homo_sapiens", limit: 10)
+mcp__ensembl__search_genes(query: "BRCA2", species: "homo_sapiens", limit: 10)
 
 # Get transcripts for a gene
-mcp__ensembl__ensembl_data(method: "get_transcripts", gene_id: "ENSG00000139618", canonical_only: true)
+mcp__ensembl__get_transcripts(gene_id: "ENSG00000139618", canonical_only: true)
 
 # Fetch DNA sequence by region
-mcp__ensembl__ensembl_data(method: "get_sequence", region: "7:140424943-140624564", species: "homo_sapiens", format: "fasta")
+mcp__ensembl__get_sequence(region: "7:140424943-140624564", species: "homo_sapiens", format: "fasta")
 
 # Get CDS for a transcript
-mcp__ensembl__ensembl_data(method: "get_cds_sequence", transcript_id: "ENST00000380152")
+mcp__ensembl__get_cds_sequence(transcript_id: "ENST00000380152")
 
 # Translate DNA to protein
-mcp__ensembl__ensembl_data(method: "translate_sequence", sequence: "ATGCGATCGATCG")
+mcp__ensembl__translate_sequence(sequence: "ATGCGATCGATCG")
 
 # Find orthologs
-mcp__ensembl__ensembl_data(method: "get_homologs", gene_id: "ENSG00000139618", target_species: "mus_musculus")
+mcp__ensembl__get_homologs(gene_id: "ENSG00000139618", target_species: "mus_musculus")
 
 # Get gene tree
-mcp__ensembl__ensembl_data(method: "get_gene_tree", gene_id: "ENSG00000139618", format: "newick")
+mcp__ensembl__get_gene_tree(gene_id: "ENSG00000139618", format: "json")
 
 # Get variants in a region
-mcp__ensembl__ensembl_data(method: "get_variants", region: "7:140424943-140425943", species: "homo_sapiens")
+mcp__ensembl__get_variants(region: "7:140424943-140425943", species: "homo_sapiens")
 
 # Predict variant consequences (VEP)
-mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["rs699"])
+mcp__ensembl__get_variant_consequences(variants: ["rs699"])
 
 # Get regulatory features
-mcp__ensembl__ensembl_data(method: "get_regulatory_features", region: "7:140424943-140625943")
+mcp__ensembl__get_regulatory_features(region: "7:140424943-140625943")
 
 # Get cross-references
-mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000139618", external_db: "PDB")
+mcp__ensembl__get_xrefs(gene_id: "ENSG00000139618", external_db: "PDB")
 
 # Map coordinates between assemblies
-mcp__ensembl__ensembl_data(method: "map_coordinates", region: "7:140424943-140624564", target_assembly: "GRCh37")
+mcp__ensembl__map_coordinates(region: "7:140424943-140624564", source_assembly: "GRCh38", target_assembly: "GRCh37")
 
 # List available species
-mcp__ensembl__ensembl_data(method: "list_species", division: "vertebrates")
+mcp__ensembl__list_species(division: "vertebrates")
 
 # Get assembly info
-mcp__ensembl__ensembl_data(method: "get_assembly_info", species: "homo_sapiens", bands: true)
+mcp__ensembl__get_assembly_info(species: "homo_sapiens", bands: true)
 
 # Get karyotype
-mcp__ensembl__ensembl_data(method: "get_karyotype", species: "homo_sapiens")
+mcp__ensembl__get_karyotype(species: "homo_sapiens")
 
 # Batch gene lookup
-mcp__ensembl__ensembl_data(method: "batch_gene_lookup", gene_ids: ["ENSG00000139618", "ENSG00000141510"])
+mcp__ensembl__batch_gene_lookup(gene_ids: ["ENSG00000139618", "ENSG00000141510"])
 
 # Batch sequence fetch
-mcp__ensembl__ensembl_data(method: "batch_sequence_fetch", regions: ["ENSG00000139618", "ENSG00000141510"], format: "fasta")
+mcp__ensembl__batch_sequence_fetch(regions: ["ENSG00000139618", "ENSG00000141510"], format: "fasta")
 ```
 
 ---

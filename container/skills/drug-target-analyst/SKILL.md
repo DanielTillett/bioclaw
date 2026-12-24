@@ -95,7 +95,7 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 | `get_pathway_details` | Full pathway info | `pathway_id` |
 | `get_pathway_hierarchy` | Parent/child pathway tree | `pathway_id` |
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -105,7 +105,7 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 | `get_top_expressed_genes` | Top expressed genes in a tissue | `tissueSiteDetailId`, `limit` |
 | `get_tissue_info` | Available tissue metadata | — |
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -193,19 +193,19 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 4. mcp__drugbank__drugbank_info(method: "search_by_target", target: "target_name")
    → Existing drugs that modulate this target
 
-5. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
+5. mcp__ensembl__lookup_gene(gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
    → Gene coordinates, biotype, description, transcript count
 
-6. mcp__ensembl__ensembl_data(method: "get_transcripts", gene_id: "ENSG00000xxxxx", canonical_only: true)
+6. mcp__ensembl__get_transcripts(gene_id: "ENSG00000xxxxx", canonical_only: true)
    → Canonical transcript ID, protein length, exon structure
 
-7. mcp__ensembl__ensembl_data(method: "get_xrefs", gene_id: "ENSG00000xxxxx", external_db: "UniProt/SWISSPROT")
+7. mcp__ensembl__get_xrefs(gene_id: "ENSG00000xxxxx", external_db: "UniProt/SWISSPROT")
    → Cross-references to UniProt for structural/functional annotation
 
-8. mcp__gtex__gtex_data(method: "search_genes", query: "GENE_SYMBOL")
+8. mcp__gtex__search_genes(query: "GENE_SYMBOL")
    → Get GENCODE ID for GTEx expression queries
 
-9. mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "ENSG00000xxxxx.xx")
+9. mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    → Tissue expression profile — identify tissues where target is selectively expressed vs ubiquitous (key for target selectivity)
 
 10. mcp__uniprot__uniprot_data(method: "search_by_gene", gene: "GENE_SYMBOL", organism: "human", size: 5)

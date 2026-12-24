@@ -130,7 +130,7 @@ Understand a drug target in pathway context:
 
 ## Cross-Reference with Other Skills
 
-- Use `mcp__ensembl__ensembl_data` for genomic details of pathway genes
+- Use Ensembl tools for genomic details of pathway genes
 - Use `mcp__uniprot__uniprot_data` for protein details of pathway participants
 - Use `mcp__stringdb__stringdb_data` for interaction networks beyond Reactome
 - Use `mcp__kegg__kegg_data` for complementary pathway data from KEGG

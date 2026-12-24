@@ -107,7 +107,7 @@ Systematically formulates, evaluates, and ranks competing scientific hypotheses 
 | `get_enrichment` | Functional enrichment of a gene set | `identifiers`, `species` |
 | `get_functional_annotation` | GO/KEGG annotations for proteins | `identifiers`, `species` |
 
-### `mcp__ensembl__ensembl_data` (Genomic Context)
+### Ensembl tools (Genomic Context)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -205,8 +205,8 @@ Gather existing evidence using MCP tools to understand the current state of know
    -> Functional domains, post-translational modifications, known variants
 
 7. Genomic and evolutionary context:
-   mcp__ensembl__ensembl_data(method: "lookup_gene", symbol: "GENE_SYMBOL", species: "homo_sapiens")
-   mcp__ensembl__ensembl_data(method: "get_homologues", id: "ENSEMBL_ID", type: "orthologues")
+   mcp__ensembl__lookup_gene(gene_id: "GENE_SYMBOL", species: "homo_sapiens")
+   mcp__ensembl__get_homologs(gene_id: "ENSEMBL_ID", type: "orthologues")
    -> Conservation, regulatory elements, model organism data
 
 8. Compound and pharmacological data (if drug-related):
@@ -692,7 +692,7 @@ Null expectation: "If gene X has no role in disease Y, then:"
 Check each expectation with MCP tools:
   mcp__opentargets__opentargets_info(method: "get_target_disease_associations", ...)
   mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_X knockout phenotype", ...)
-  mcp__ensembl__ensembl_data(method: "get_variants", id: "ENSEMBL_ID")
+  mcp__ensembl__get_variants(region: "[chromosome:start-end]")
 
 Each violated expectation supports an alternative hypothesis.
 Each confirmed expectation supports the null.

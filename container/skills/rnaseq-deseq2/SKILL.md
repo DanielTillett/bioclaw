@@ -62,7 +62,7 @@ Production-ready RNA-seq differential expression analysis using PyDESeq2. The ag
 | `ncbi-genes` | Resolve gene symbols to NCBI Gene IDs, retrieve gene info | `terms` |
 | `icd-10-cm` | Search ICD-10 diagnosis codes | `terms`, `maxList` |
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -85,8 +85,8 @@ Production-ready RNA-seq differential expression analysis using PyDESeq2. The ag
 
 ```
 mcp__geo__geo_data(method: "search_datasets", query: "DISEASE RNA-seq differential expression")
-mcp__geo__geo_data(method: "get_series_info", series_id: "GSExxxxxx")
-mcp__geo__geo_data(method: "get_download_links", series_id: "GSExxxxxx")
+mcp__geo__geo_data(method: "get_series_info", accession: "GSExxxxxx")
+mcp__geo__geo_data(method: "get_download_links", accession: "GSExxxxxx")
 ```
 
 ---
@@ -301,10 +301,10 @@ print(top_genes[['baseMean', 'log2FoldChange', 'lfcSE', 'pvalue', 'padj']])
    → Is this DE gene already linked to the disease of interest?
 
 3. Reference expression context:
-   mcp__gtex__gtex_data(method: "search_genes", query: "TOP_GENE_SYMBOL")
+   mcp__gtex__search_genes(query: "TOP_GENE_SYMBOL")
    → Get GENCODE ID for GTEx reference expression
 
-   mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "ENSG00000xxxxx.xx")
+   mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    → Normal tissue expression baseline — compare DE results against GTEx reference to assess whether changes are tissue-appropriate or aberrant
 
 4. Literature evidence:

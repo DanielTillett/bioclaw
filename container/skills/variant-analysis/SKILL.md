@@ -30,7 +30,7 @@ Python 3 with pandas, numpy, scipy, matplotlib, seaborn, and standard library (r
 
 ## Available MCP Tools
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -296,13 +296,13 @@ def variant_level_qc(df, sample_cols, hwe_thresh=1e-6, min_cr=0.95, min_maf=0.01
 Query Ensembl for gene context and VEP consequence predictions:
 
 ```
-1. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "GENE_SYMBOL", species: "homo_sapiens")
+1. mcp__ensembl__lookup_gene(gene_id: "GENE_SYMBOL", species: "homo_sapiens")
    -> Gene coordinates, biotype, Ensembl ID for annotation context
 
-2. mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["9:g.22125504G>C"])
+2. mcp__ensembl__get_variant_consequences(variants: ["9:g.22125504G>C"])
    -> VEP consequence predictions: impact, SIFT, PolyPhen scores
 
-3. mcp__ensembl__ensembl_data(method: "get_variants", region: "7:140453100-140453200", species: "homo_sapiens")
+3. mcp__ensembl__get_variants(region: "7:140453100-140453200", species: "homo_sapiens")
    -> Known variants in a region for comparison with called variants
 ```
 
@@ -597,16 +597,16 @@ Compare per-ancestry frequencies to detect population-specific enrichment. Varia
 **Step 3: Gene constraint for burden test interpretation**
 
 ```
-mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene_symbol: "BRAF")
-mcp__gnomad__gnomad_data(method: "batch_gene_constraint", gene_symbols: ["BRAF", "TP53", "EGFR", "KRAS"])
+mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "BRAF")
+mcp__gnomad__gnomad_data(method: "batch_gene_constraint", genes: ["BRAF", "TP53", "EGFR", "KRAS"])
 ```
 Genes with high pLI (>0.9) or low LOEUF (<0.35) are intolerant to loss-of-function variation. Use constraint scores to weight burden test results — significant burden in a constrained gene is more likely to be biologically meaningful.
 
 **Step 4: Gene-level variant landscape**
 
 ```
-mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene_symbol: "BRAF", max_af: 0.001)
-mcp__gnomad__gnomad_data(method: "get_gene_variants", gene_symbol: "BRAF")
+mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "BRAF", max_af: 0.001)
+mcp__gnomad__gnomad_data(method: "get_gene_variants", gene: "BRAF")
 ```
 Retrieve all known variants in a gene to compare against called variants. Positions with no gnomAD variation are more likely to be functionally constrained.
 

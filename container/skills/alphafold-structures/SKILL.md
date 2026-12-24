@@ -127,7 +127,7 @@ Prepare structures for molecular viewers:
 - Use `mcp__uniprot__uniprot_data` to get UniProt accessions for gene names
 - Use `mcp__pdb__pdb_data` for experimental (X-ray/cryo-EM) structures
 - Use `mcp__stringdb__stringdb_data` for protein interaction context
-- Use `mcp__ensembl__ensembl_data` for gene/transcript mapping
+- Use Ensembl tools for gene/transcript mapping
 - Use `mcp__reactome__reactome_data` for pathway context of the protein
 
 ## Fallback: ColabFold for Missing Proteins

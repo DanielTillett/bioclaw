@@ -500,7 +500,7 @@ def calculate_tau_index(expression_by_tissue):
     }
 
 
-# Example usage with GTEx data (obtained from mcp__gtex__gtex_data)
+# Example usage with GTEx data (obtained from GTEx tools)
 example_expression = {
     "Brain - Cortex": 85.3,
     "Brain - Cerebellum": 92.1,

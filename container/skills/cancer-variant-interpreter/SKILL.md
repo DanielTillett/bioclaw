@@ -96,7 +96,7 @@ Precision oncology molecular tumor board workflow. Interprets somatic cancer mut
 | `get_approvals` | Approval history and timeline | `drug_name` |
 | `search_devices` | Companion diagnostic device search | `query`, `limit` |
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -183,10 +183,10 @@ Use COSMIC to assess somatic mutation recurrence and frequency across cancer typ
 3. mcp__chembl__chembl_info(method: "target_search", query: "GENE_SYMBOL")
    -> Get ChEMBL target ID for downstream bioactivity queries
 
-4. mcp__ensembl__ensembl_data(method: "get_transcripts", gene_id: "ENSG00000xxxxx", canonical_only: true)
+4. mcp__ensembl__get_transcripts(gene_id: "ENSG00000xxxxx", canonical_only: true)
    -> Get canonical transcript for variant annotation (MANE Select)
 
-5. mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["ENST00000xxxxx:c.1799T>A"])
+5. mcp__ensembl__get_variant_consequences(variants: ["ENST00000xxxxx:c.1799T>A"])
    -> VEP consequence prediction: impact, SIFT, PolyPhen, regulatory overlap
 ```
 

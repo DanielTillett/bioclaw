@@ -135,7 +135,7 @@ To find hub proteins in a network:
 ## Cross-Reference with Other Skills
 
 - Use `mcp__uniprot__uniprot_data` for detailed protein info on STRING results
-- Use `mcp__ensembl__ensembl_data` for genomic context of interacting genes
+- Use Ensembl tools for genomic context of interacting genes
 - Use `mcp__opentargets__opentargets_info` for disease associations of network members
 - Use `mcp__chembl__chembl_info` for drug data on identified targets
 - Use `mcp__pubmed__pubmed_articles` for literature on protein interactions

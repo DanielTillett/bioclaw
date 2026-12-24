@@ -219,7 +219,7 @@ To assess a protein as a drug target:
 
 ## Cross-Reference with Other Skills
 
-- Use `mcp__ensembl__ensembl_data` for genomic context of UniProt genes
+- Use Ensembl tools for genomic context of UniProt genes
 - Use `mcp__opentargets__opentargets_info` for disease associations
 - Use `mcp__chembl__chembl_info` for drug activity data on protein targets
 - Use `mcp__pubmed__pubmed_articles` for literature on proteins

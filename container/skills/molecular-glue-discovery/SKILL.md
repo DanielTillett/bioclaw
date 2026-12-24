@@ -964,7 +964,7 @@ TPD advantages for "undruggable" targets:
 
 | Tool | Method | Use in TPD |
 |------|--------|-----------|
-| `mcp__gtex__gtex_data` | `get_median_gene_expression` | E3 ligase tissue expression (is CRBN/VHL expressed in target tissue?) |
+| GTEx tools | `get_median_gene_expression` | E3 ligase tissue expression (is CRBN/VHL expressed in target tissue?) |
 | `mcp__gnomad__gnomad_data` | `get_gene_constraint` | Target gene essentiality (safety risk if degraded systemically) |
 | `mcp__cbioportal__cbioportal_data` | `get_mutation_frequency` | Target mutations in cancer (resistance prediction) |
 
@@ -1019,10 +1019,10 @@ TPD advantages for "undruggable" targets:
 ### Step 3: E3 Ligase Selection
 
 ```
-1. mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "CRBN_GENCODE_ID")
+1. mcp__gtex__get_median_gene_expression(gencodeId: "CRBN_GENCODE_ID")
    → Is CRBN expressed in target tissue?
 
-2. mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "VHL_GENCODE_ID")
+2. mcp__gtex__get_median_gene_expression(gencodeId: "VHL_GENCODE_ID")
    → Is VHL expressed in target tissue? (Note: VHL lost in ccRCC)
 
 3. mcp__pdb__pdb_data(method: "search_structures", query: "cereblon thalidomide", limit: 10)

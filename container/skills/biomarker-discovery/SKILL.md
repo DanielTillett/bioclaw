@@ -65,7 +65,7 @@ Identifies, characterizes, and validates biomarkers across the full translationa
 | `get_target_info` | Full target profile including function, pathways, tractability, and known drug modalities | `id` (Ensembl ID) |
 | `get_associations` | Evidence-scored target-disease association data across genetic, somatic, literature, and pathway evidence types | `targetId`, `diseaseId`, `minScore`, `size` |
 
-### `mcp__gtex__gtex_data` (Tissue Expression Patterns)
+### GTEx tools (Tissue Expression Patterns)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -73,7 +73,7 @@ Identifies, characterizes, and validates biomarkers across the full translationa
 | `get_median_gene_expression` | Median TPM expression across all GTEx tissues for tissue-specificity profiling | `gene_id` |
 | `search_genes` | Search GTEx gene annotations by symbol or name | `query`, `limit` |
 
-### `mcp__ensembl__ensembl_data` (Genomic Context)
+### Ensembl tools (Genomic Context)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -150,7 +150,7 @@ mcp__cbioportal__cbioportal_data(method: "get_mutations", study_id: "msk_impact_
 ```
 mcp__geo__geo_data(method: "search_datasets", query: "DISEASE biomarker expression profiling")
 mcp__geo__geo_data(method: "search_by_gene", gene: "BIOMARKER_GENE")
-mcp__geo__geo_data(method: "get_dataset_summary", dataset_id: "GDSxxxxxx")
+mcp__geo__geo_data(method: "get_dataset_summary", ids: ["NUMERIC_UID"])
 ```
 
 ### `mcp__hmdb__hmdb_data` (Metabolite Biomarker Validation)
@@ -184,7 +184,7 @@ A structured five-stage pipeline from omics screening through clinical utility d
 3. mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
    -> Genetic, somatic mutation, literature, and pathway evidence linking target to disease
 
-4. mcp__gtex__gtex_data(method: "get_median_gene_expression", gene_id: "ENSG00000xxxxx")
+4. mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx")
    -> Tissue expression profile: is the candidate expressed in relevant tissue?
    -> Flag tissue-restricted vs ubiquitous expression (specificity assessment)
 
@@ -212,16 +212,16 @@ Candidate prioritization criteria:
 2. mcp__uniprot__uniprot_data(method: "get_protein_features", accession: "UNIPROT_ID")
    -> Domain architecture, PTMs, epitopes for immunoassay development
 
-3. mcp__ensembl__ensembl_data(method: "get_gene_info", gene_id: "ENSG00000xxxxx")
+3. mcp__ensembl__lookup_gene(gene_id: "ENSG00000xxxxx")
    -> Genomic context, transcript variants, regulatory regions
 
-4. mcp__ensembl__ensembl_data(method: "get_variants", gene_id: "ENSG00000xxxxx")
+4. mcp__ensembl__get_variants(region: "[chromosome:start-end]")
    -> Known variants that may affect biomarker measurement or interpretation
 
 5. mcp__hpo__hpo_data(method: "search_hpo_terms", query: "CLINICAL_PHENOTYPE")
    -> Link candidate biomarker to observable clinical phenotypes
 
-6. mcp__gtex__gtex_data(method: "get_gene_expression", gene_id: "ENSG00000xxxxx", tissue: "TARGET_TISSUE")
+6. mcp__gtex__get_gene_expression(gencodeId: "ENSG00000xxxxx")
    -> Expression level and variability in disease-relevant tissue
 
 Selection criteria for advancement:
@@ -343,7 +343,7 @@ Examples:
 - Polygenic risk scores (PRS) -> cardiovascular disease, type 2 diabetes, breast cancer
 - Family history + FH genetic panel -> familial hypercholesterolemia
 
-1. mcp__ensembl__ensembl_data(method: "get_variants", gene_id: "RISK_GENE_ID")
+1. mcp__ensembl__get_variants(region: "[chromosome:start-end]")
    -> Known risk variants with population frequencies and clinical significance
 
 2. mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG00000xxxxx", diseaseId: "EFO_xxxxxxx")
@@ -1543,7 +1543,7 @@ For each biomarker assessed, follow this systematic grading procedure:
 4. Check computational and database evidence only:
    mcp__opentargets__ot_data(method: "get_associations", targetId: "ENSG...", diseaseId: "EFO...")
    mcp__kegg__kegg_data(method: "find_pathway", query: "DISEASE_PATHWAY")
-   mcp__gtex__gtex_data(method: "get_median_gene_expression", gene_id: "ENSG...")
+   mcp__gtex__get_median_gene_expression(gencodeId: "ENSG...")
    -> If only computational, pathway, or expression data without clinical studies: T4
 
 Downgrade rules (apply regardless of study design claims):

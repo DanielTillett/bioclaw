@@ -121,7 +121,7 @@ mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "PCSK9")
 mcp__gnomad__gnomad_data(method: "batch_gene_constraint", genes: ["PCSK9", "ANGPTL3", "APOC3"])
 
 # Find rare LoF carriers as natural knockouts
-mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "PCSK9", max_af: 0.001, consequence_type: "lof")
+mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "PCSK9", max_af: 0.001) Filter returned records by consequence separately.
 ```
 
 ### `mcp__nlm__nlm_ct_codes` (Disease Coding & Gene Lookups)

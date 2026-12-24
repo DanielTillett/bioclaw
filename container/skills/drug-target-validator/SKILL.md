@@ -106,7 +106,7 @@ Comprehensive computational validation of drug targets for early-stage drug disc
 | `get_protein_domains_detailed` | Detailed domain architecture | `accession` |
 | `get_protein_variants` | Known protein variants | `accession` |
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -182,7 +182,7 @@ Comprehensive computational validation of drug targets for early-stage drug disc
 | | `get_multi_gene_profile` | Co-dependency analysis for pathway members |
 | | `get_context_info` | Available cancer lineages and subtypes |
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -253,10 +253,10 @@ Quantify the strength of target-disease causal evidence.
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL disease_name genetic association GWAS", num_results: 15)
    -> Published human genetic evidence
 
-5. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
+5. mcp__ensembl__lookup_gene(gene_id: "GENE_SYMBOL", species: "homo_sapiens", expand: true)
    -> Gene coordinates, biotype, description for validation context
 
-6. mcp__ensembl__ensembl_data(method: "get_homologs", gene_id: "ENSG00000xxxxx", type: "orthologues")
+6. mcp__ensembl__get_homologs(gene_id: "ENSG00000xxxxx", type: "orthologues")
    -> Conservation across species — highly conserved targets suggest essential function (safety consideration)
 ```
 
@@ -373,13 +373,13 @@ Evaluate on-target and pathway-related safety risks.
 4. mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "GENE_SYMBOL knockout phenotype toxicity", num_results: 10)
    -> Genetic knockout phenotypes — proxy for on-target effects
 
-5. mcp__ensembl__ensembl_data(method: "get_regulatory_features", region: "CHR:START-END", species: "homo_sapiens")
+5. mcp__ensembl__get_regulatory_features(region: "CHR:START-END", species: "homo_sapiens")
    -> Regulatory elements in gene region — assess regulatory complexity and tissue-specific expression context
 
-6. mcp__gtex__gtex_data(method: "search_genes", query: "GENE_SYMBOL")
+6. mcp__gtex__search_genes(query: "GENE_SYMBOL")
    -> Get GENCODE ID for GTEx expression queries
 
-7. mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "ENSG00000xxxxx.xx")
+7. mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    -> Tissue expression profile — ubiquitous expression = higher on-target toxicity risk in critical tissues (heart, liver, kidney, brain, bone marrow)
 ```
 

@@ -88,7 +88,7 @@ Interprets genetic variants (SNPs) from genome-wide association studies by aggre
 | `drug_search` | Search drugs by indication or name | `query`, `limit` |
 | `get_admet` | ADMET/drug-likeness properties | `chembl_id` |
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -135,7 +135,7 @@ mcp__gnomad__gnomad_data(method: "get_population_frequencies", variant_id: "1-55
 mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "PCSK9")
 ```
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -187,10 +187,10 @@ mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "PCSK9")
 3. External lookup required (ncbi clinvar, query: "rs12345678"). This operation is unavailable in NLM Clinical Tables.
    → ClinVar pathogenicity classifications, review status, associated conditions
 
-4. mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["rs12345678"])
+4. mcp__ensembl__get_variant_consequences(variants: ["rs12345678"])
    → VEP consequence prediction: impact, affected genes, SIFT/PolyPhen scores
 
-5. mcp__ensembl__ensembl_data(method: "get_regulatory_features", region: "CHR:START-END", species: "homo_sapiens")
+5. mcp__ensembl__get_regulatory_features(region: "CHR:START-END", species: "homo_sapiens")
    → Regulatory elements (enhancers, promoters, CTCF) overlapping variant position
 
 6. Classify functional consequence:
@@ -246,13 +246,13 @@ mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "PCSK9")
 4. Rank candidate genes by L2G score and supporting evidence:
    → Combine L2G with: distance to variant, eQTL colocalization, chromatin interaction, coding consequence
 
-5. mcp__gtex__gtex_data(method: "search_genes", query: "CANDIDATE_GENE")
+5. mcp__gtex__search_genes(query: "CANDIDATE_GENE")
    → Get GENCODE ID for GTEx eQTL queries
 
-6. mcp__gtex__gtex_data(method: "get_single_tissue_eqtls", gencodeId: "ENSG00000xxxxx.xx", tissueSiteDetailId: "RELEVANT_TISSUE")
+6. mcp__gtex__get_single_tissue_eqtls(gencodeId: "ENSG00000xxxxx.xx", tissueSiteDetailId: "RELEVANT_TISSUE")
    → eQTL evidence linking variant to gene expression change in disease-relevant tissue — supports causal gene assignment
 
-7. mcp__gtex__gtex_data(method: "get_multi_tissue_eqtls", gencodeId: "ENSG00000xxxxx.xx")
+7. mcp__gtex__get_multi_tissue_eqtls(gencodeId: "ENSG00000xxxxx.xx")
    → Cross-tissue eQTL patterns — tissue-shared eQTLs strengthen gene prioritization
 ```
 

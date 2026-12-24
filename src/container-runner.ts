@@ -362,6 +362,9 @@ function readSecrets(): Record<string, string> {
     'ANTHROPIC_AUTH_TOKEN',
     'OPENALEX_API_KEY',
     'OPENALEX_MAILTO',
+    'COSMIC_EMAIL',
+    'COSMIC_PASSWORD',
+    'NCBI_EMAIL',
   ]);
 }
 

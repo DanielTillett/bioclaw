@@ -112,7 +112,7 @@ Map symptoms to HPO for diagnosis:
 ## Cross-Reference with Other Skills
 
 - Use `mcp__opentargets__opentargets_info` for disease-phenotype associations
-- Use `mcp__ensembl__ensembl_data` for genes associated with phenotypes
+- Use Ensembl tools for genes associated with phenotypes
 - Use `mcp__pubmed__pubmed_articles` for literature on clinical phenotypes
 - Use `mcp__geneontology__go_data` for molecular function context of phenotype genes
 

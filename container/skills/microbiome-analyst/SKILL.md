@@ -94,7 +94,7 @@ Orientation heuristic: if column names look like sample IDs (e.g., SRR*, S1, S2)
 | `search_pathways` | Search host pathways affected by microbiome (immune, metabolism) | `query`, `species` |
 | `get_pathway` | Get full pathway details | `pathway_id` |
 
-### `mcp__ensembl__ensembl_data` (Host Genes in Microbiome Interactions)
+### Ensembl tools (Host Genes in Microbiome Interactions)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -1074,7 +1074,7 @@ mcp__pubmed__pubmed_articles(method: "search_keywords", keywords: "metformin gut
 mcp__clinicaltrials__ct_data(method: "search_studies", query: "fecal microbiota transplantation Clostridioides difficile", max_results: 5)
 -> Active FMT clinical trials for CDI
 
-mcp__ensembl__ensembl_data(method: "get_gene_by_symbol", symbol: "NOD2", species: "homo_sapiens")
+mcp__ensembl__lookup_gene(gene_id: "NOD2", species: "homo_sapiens")
 -> Host NOD2 gene info (innate immune receptor for bacterial peptidoglycan)
 
 mcp__reactome__reactome_data(method: "search_pathways", query: "toll-like receptor signaling", species: "Homo sapiens")

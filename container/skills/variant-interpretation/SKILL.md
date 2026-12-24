@@ -53,7 +53,7 @@ Systematic clinical variant interpretation that classifies genetic variants acco
 | `search_by_target` | All drugs acting on a target | `target`, `limit` |
 | `get_pathways` | Metabolic/signaling pathways | `drugbank_id` |
 
-### `mcp__ensembl__ensembl_data` (Genomic Data)
+### Ensembl tools (Genomic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -85,7 +85,7 @@ Systematic clinical variant interpretation that classifies genetic variants acco
 | `get_gene_variants` | All known variants in a gene with frequencies | `gene_symbol` or `gene_id` |
 | `batch_gene_constraint` | Constraint scores for gene panels (up to 20) | `gene_symbols` (array) |
 
-### `mcp__gtex__gtex_data` (Tissue Expression & eQTLs)
+### GTEx tools (Tissue Expression & eQTLs)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
@@ -247,9 +247,9 @@ Parse and normalize to canonical HGVS notation. Map to gene and transcript.
    -> Ensembl gene ID for downstream queries
 3. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    -> Gene function, protein class, pathways, constraint metrics
-4. mcp__ensembl__ensembl_data(method: "lookup_gene", gene_id: "ENSG00000xxxxx", species: "homo_sapiens", expand: true)
+4. mcp__ensembl__lookup_gene(gene_id: "ENSG00000xxxxx", species: "homo_sapiens", expand: true)
    -> Canonical gene coordinates, biotype, strand, description
-5. mcp__ensembl__ensembl_data(method: "get_transcripts", gene_id: "ENSG00000xxxxx", canonical_only: true)
+5. mcp__ensembl__get_transcripts(gene_id: "ENSG00000xxxxx", canonical_only: true)
    -> MANE Select / canonical transcript for HGVS notation
 6. Establish: Gene symbol (HGNC), Transcript (MANE Select), HGVS c./p., GRCh38 coordinates
 ```
@@ -358,7 +358,7 @@ Check at least 3 ancestry groups. Account for founder mutations (high in one pop
 **Step 3: Get gene constraint for PP2/PVS1 assessment**
 
 ```
-mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene_symbol: "BRCA1")
+mcp__gnomad__gnomad_data(method: "get_gene_constraint", gene: "BRCA1")
 ```
 Returns pLI, LOEUF, and missense z-score.
 
@@ -370,8 +370,8 @@ Apply to ACMG criteria:
 **Step 4: Contextualize with gene-level variant landscape**
 
 ```
-mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene_symbol: "BRCA1", max_af: 0.001)
-mcp__gnomad__gnomad_data(method: "get_gene_variants", gene_symbol: "BRCA1")
+mcp__gnomad__gnomad_data(method: "filter_rare_variants", gene: "BRCA1", max_af: 0.001)
+mcp__gnomad__gnomad_data(method: "get_gene_variants", gene: "BRCA1")
 ```
 Compare the variant under review against the full spectrum of known variation in the gene. Identify whether the position is devoid of common variation (supports PM2) or sits in a region with many benign variants (argues against PM1).
 
@@ -481,13 +481,13 @@ print(f"Score: {result['computational_score']}/20")
 3. mcp__opentargets__opentargets_info(method: "get_target_details", id: "ENSG00000xxxxx")
    -> Protein domains, functional regions
 
-4. mcp__gtex__gtex_data(method: "search_genes", query: "GENE_SYMBOL")
+4. mcp__gtex__search_genes(query: "GENE_SYMBOL")
    -> Get GENCODE ID for tissue expression context
 
-5. mcp__gtex__gtex_data(method: "get_median_gene_expression", gencodeId: "ENSG00000xxxxx.xx")
+5. mcp__gtex__get_median_gene_expression(gencodeId: "ENSG00000xxxxx.xx")
    -> Tissue expression profile — variants in genes with tissue-restricted expression inform clinical phenotype expectations and penetrance assessment
 
-6. mcp__ensembl__ensembl_data(method: "get_variant_consequences", variants: ["ENST00000xxxxx:c.XXX>Y"])
+6. mcp__ensembl__get_variant_consequences(variants: ["ENST00000xxxxx:c.XXX>Y"])
    -> VEP consequence prediction: impact, SIFT, PolyPhen, affected transcript features
 
 PS3 requires well-established assay with validated controls measuring relevant biological function.
