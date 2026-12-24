@@ -112,31 +112,17 @@ result = calculate_patient_population(
 
 ---
 
-## Recipe 2: Biomarker Prevalence Estimation from TCGA/cBioPortal
+## Recipe 2: Recorded mutation frequency in TCGA cohorts
 
-Estimate mutation frequency across cancer types using cBioPortal data.
+This example uses BioClaw’s cBioPortal server. Add `container/skills/clinical-trial-landscape/scripts` to `PYTHONPATH` from the repository root and set `CBIOPORTAL_MCP_SERVER_PATH` to the built server directory. The denominator is the study’s mutation cohort. Panel coverage can vary by gene, so these percentages cannot establish population prevalence.
 
 ```python
-import requests
 import pandas as pd
+from mcp_client import McpClient
+
 
 def estimate_biomarker_prevalence(gene_symbol, cancer_types=None):
-    """
-    Estimate mutation prevalence from cBioPortal pan-cancer data.
-
-    Parameters
-    ----------
-    gene_symbol : str
-        Gene symbol (e.g., "BRAF", "KRAS", "EGFR")
-    cancer_types : list, optional
-        Specific cancer type IDs to query (default: major cancer types)
-
-    Returns
-    -------
-    DataFrame with mutation frequency per cancer type
-    """
-    base_url = "https://www.cbioportal.org/api"
-
+    '''Return one row per study, including any lookup error.'''
     if cancer_types is None:
         # Major TCGA pan-cancer study IDs
         cancer_types = [
@@ -157,52 +143,34 @@ def estimate_biomarker_prevalence(gene_symbol, cancer_types=None):
         ]
 
     results = []
+    with McpClient("cbioportal") as client:
+        for study_id in cancer_types:
+            row = {"study_id": study_id, "cancer_type": study_id.split("_tcga")[0].upper()}
+            try:
+                response = client.call(
+                    "cbioportal_data",
+                    method="get_mutation_frequency",
+                    studyId=study_id,
+                    genes=[gene_symbol],
+                )
+                if not response or "error" in response:
+                    raise ValueError((response or {}).get("error", "Empty response"))
+                item = response["frequencies"][0]
+                fraction = item["mutatedSamples"] / item["totalSamples"]
+                row.update(
+                    n_mutant=item["mutatedSamples"],
+                    n_total=item["totalSamples"],
+                    prevalence=round(fraction, 4),
+                    prevalence_pct=f"{fraction:.1%}",
+                )
+            except (RuntimeError, ValueError, KeyError, IndexError, ZeroDivisionError) as exc:
+                row["error"] = str(exc)
+            results.append(row)
 
-    for study_id in cancer_types:
-        try:
-            # Get molecular profile ID
-            profile_id = f"{study_id}_mutations"
-
-            # Query mutation count for gene
-            url = f"{base_url}/molecular-profiles/{profile_id}/genes/{gene_symbol}/mutations"
-            params = {"projection": "SUMMARY"}
-            resp = requests.get(url, params=params, timeout=10)
-
-            if resp.status_code != 200:
-                continue
-
-            mutations = resp.json()
-            n_mutant_samples = len(set(m.get("sampleId") for m in mutations))
-
-            # Get total samples in study
-            samples_url = f"{base_url}/studies/{study_id}/samples"
-            samples_resp = requests.get(samples_url, params={"projection": "SUMMARY"}, timeout=10)
-            n_total = len(samples_resp.json()) if samples_resp.ok else 0
-
-            if n_total > 0:
-                prevalence = n_mutant_samples / n_total
-                cancer_name = study_id.split("_tcga")[0].upper()
-
-                results.append({
-                    "cancer_type": cancer_name,
-                    "study_id": study_id,
-                    "n_mutant": n_mutant_samples,
-                    "n_total": n_total,
-                    "prevalence": round(prevalence, 4),
-                    "prevalence_pct": f"{prevalence:.1%}",
-                })
-        except Exception as e:
-            continue
-
-    results_df = pd.DataFrame(results).sort_values("prevalence", ascending=False).reset_index(drop=True)
-
-    print(f"Biomarker Prevalence: {gene_symbol} mutations")
-    print(f"Source: cBioPortal / TCGA PanCancer Atlas\n")
-    if not results_df.empty:
-        print(results_df[["cancer_type", "n_mutant", "n_total", "prevalence_pct"]].to_string(index=False))
-    else:
-        print("No mutation data found")
-
+    columns = ["cancer_type", "study_id", "n_mutant", "n_total", "prevalence", "prevalence_pct", "error"]
+    results_df = pd.DataFrame(results, columns=columns).sort_values(
+        "prevalence", ascending=False, ignore_index=True
+    )
     return results_df
 
 
@@ -216,7 +184,7 @@ def estimate_biomarker_prevalence(gene_symbol, cancer_types=None):
 - Reports mutation prevalence as fraction and percentage
 
 **Expected Output:**
-- Per-cancer-type mutation prevalence with sample counts, sorted by frequency
+- One row per study, sorted by recorded frequency. Failed lookups have an error and no frequency.
 
 ---
 

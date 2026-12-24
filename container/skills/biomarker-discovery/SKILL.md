@@ -115,9 +115,9 @@ Identifies, characterizes, and validates biomarkers across the full translationa
 
 | Tool | Method | Use |
 |------|--------|-----|
-| `mcp__depmap__depmap_data` | `get_biomarker_analysis` | Functional biomarker discovery -- test if mutation predicts gene dependency |
+| `mcp__depmap__depmap_data` | `get_biomarker_analysis` | Compare recorded scores for two specified genes. This cannot establish a drug response or causal effect. |
 | | `get_gene_dependency` | Dependency as a functional readout for biomarker validation |
-| | `get_drug_sensitivity` | Drug response biomarkers -- mutation-sensitivity correlations |
+| | `get_drug_sensitivity` | Observed scores for a supplied compound |
 | | `get_gene_expression` | Expression biomarkers across cancer cell lines |
 | | `get_mutations` | Mutation landscape for biomarker candidate genes |
 
@@ -125,16 +125,16 @@ Identifies, characterizes, and validates biomarkers across the full translationa
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_mutation_frequency` | Biomarker prevalence in cancer — mutation frequency across TCGA/MSK-IMPACT cohorts | `study_id`, `gene`, `profile_id` |
-| `search_studies` | Find validation cohorts for cancer biomarkers across curated datasets | `keyword`, `cancer_type` |
-| `get_mutations` | Mutation-outcome associations — detailed variant data for biomarker candidates | `study_id`, `gene`, `sample_id` |
+| `get_mutation_frequency` | Recorded mutation frequency in the selected cohort | `studyId`, `genes` |
+| `search_studies` | Find validation cohorts for cancer biomarkers across curated datasets | `query`, `pageSize`, `pageNumber` |
+| `get_mutations` | Recorded mutation events for the selected genes | `studyId`, `genes` |
 
-**cBioPortal workflow:** Use cBioPortal to assess cancer biomarker prevalence and find validation cohorts across TCGA/MSK-IMPACT. Query mutation frequencies to determine how common a candidate biomarker alteration is in a given cancer type, identify independent cohorts for cross-validation, and retrieve mutation-level data to analyze biomarker-outcome associations.
+Select a study with `search_studies`. Report the sample list, counts and coverage limitations with each gene-level percentage. These figures cannot establish population prevalence, variant-specific frequency, tumour mutation burden or treatment response.
 
 ```
-mcp__cbioportal__cbioportal_data(method: "search_studies", cancer_type: "lung")
-mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", study_id: "luad_tcga", gene: "EGFR")
-mcp__cbioportal__cbioportal_data(method: "get_mutations", study_id: "msk_impact_2017", gene: "KRAS")
+mcp__cbioportal__cbioportal_data(method: "search_studies", query: "lung")
+mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", studyId: "luad_tcga", genes: ["EGFR"])
+mcp__cbioportal__cbioportal_data(method: "get_mutations", studyId: "msk_impact_2017", genes: ["KRAS"])
 ```
 
 ### `mcp__geo__geo_data` (GEO Public Datasets)
@@ -1018,7 +1018,7 @@ Use Open Targets and PubMed to establish biological rationale:
 Use DepMap to test whether the candidate biomarker (e.g., mutation) predicts
 dependency on the target gene across hundreds of cancer cell lines.
 
-1. mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "TARGET_GENE", biomarker_gene: "BIOMARKER_GENE")
+1. mcp__depmap__depmap_data(method: "get_biomarker_analysis", target_gene: "TARGET_GENE", biomarker_gene: "BIOMARKER_GENE")
    -> Statistical test: do cell lines with BIOMARKER_GENE mutation show greater
       dependency on TARGET_GENE than wild-type lines?
    -> Returns effect size (difference in mean dependency score), p-value, and
@@ -1032,7 +1032,7 @@ Interpretation:
 - Larger sample sizes (more cell lines in both groups) increase statistical confidence
 
 Example call:
-  mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "PTPN11", biomarker_gene: "KRAS")
+  mcp__depmap__depmap_data(method: "get_biomarker_analysis", target_gene: "PTPN11", biomarker_gene: "KRAS")
   -> Tests whether KRAS-mutant cell lines are more dependent on SHP2 (PTPN11) than KRAS-wild-type lines
 ```
 
@@ -1043,9 +1043,7 @@ Cross-validate the functional dependency finding with drug sensitivity data.
 If a biomarker predicts gene dependency, it should also predict sensitivity to
 drugs targeting that gene or pathway.
 
-1. mcp__depmap__depmap_data(method: "get_drug_sensitivity", gene: "BIOMARKER_GENE")
-   -> Drug sensitivity correlations for cell lines with BIOMARKER_GENE alterations
-   -> Identifies compounds whose efficacy correlates with the biomarker
+1. Drug sensitivity lookups require a compound name. A gene symbol cannot return compound correlations.
 
 2. mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "TARGET_GENE")
    -> Dependency scores across all cell lines for the target gene
@@ -1073,7 +1071,7 @@ Lineage-specific vs pan-cancer biomarkers have different clinical development pa
    -> Expression levels of the target gene across cell lines and lineages
    -> Low expression may indicate lineages where the target is not relevant
 
-3. mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "TARGET_GENE", biomarker_gene: "BIOMARKER_GENE")
+3. mcp__depmap__depmap_data(method: "get_biomarker_analysis", target_gene: "TARGET_GENE", biomarker_gene: "BIOMARKER_GENE")
    -> Re-examine the biomarker-dependency association stratified by lineage
    -> Identify lineages where the effect is strongest vs absent
 
@@ -1090,7 +1088,7 @@ Clinical development implications:
 Compile quantitative evidence for the biomarker-target relationship with
 formal statistical assessment.
 
-1. mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "TARGET_GENE", biomarker_gene: "BIOMARKER_GENE")
+1. mcp__depmap__depmap_data(method: "get_biomarker_analysis", target_gene: "TARGET_GENE", biomarker_gene: "BIOMARKER_GENE")
    -> Primary statistical output:
       - Effect size (Cohen's d or difference in means)
       - P-value (t-test or Wilcoxon rank-sum)
@@ -1102,8 +1100,7 @@ formal statistical assessment.
    -> Essential in all lines (pan-essential) = poor therapeutic target
    -> Selectively essential in biomarker-positive lines = ideal biomarker-target pair
 
-3. mcp__depmap__depmap_data(method: "get_drug_sensitivity", gene: "BIOMARKER_GENE")
-   -> Pharmacological validation effect sizes and significance
+3. Report pharmacological validation as unavailable unless independently supported.
 
 Reporting template:
 - Biomarker: [GENE mutation/amplification/expression]

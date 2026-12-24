@@ -219,8 +219,8 @@ On each delta scan, compare current results against this state to identify new o
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_studies` | Cancer cohorts and datasets | `keyword`, `cancer_type` |
-| `get_mutation_frequency` | Target mutation prevalence | `study_id`, `gene`, `profile_id` |
+| `search_studies` | Cancer cohorts and datasets | `query`, `pageSize`, `pageNumber` |
+| `get_mutation_frequency` | Recorded mutation frequency in the selected cohort | `studyId`, `genes` |
 
 ---
 

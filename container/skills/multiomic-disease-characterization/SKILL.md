@@ -140,37 +140,39 @@ Comprehensive multi-omics disease characterization integrating genomics, transcr
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_gene_expression` | Cancer cell line expression data as additional transcriptomic layer | `gene`, `lineage`, `dataset` |
-| `get_mutations` | Mutation profiles across cancer cell lines | `gene`, `lineage`, `dataset` |
-| `get_copy_number` | Copy number alteration data across cancer lines | `gene`, `lineage`, `dataset` |
+| `get_gene_expression` | Expression measurements by cell line | `gene`, `lineage`, `cellLineIds` |
+| `get_mutations` | Mutation profiles across cancer cell lines | `gene`, `lineage`, `mutation_type` |
+| `get_copy_number` | Copy number alteration data across cancer lines | `gene`, `lineage`, `cellLineIds` |
 | `get_gene_dependency` | Functional dependency layer -- gene essentiality from CRISPR screens | `gene`, `lineage`, `dataset` |
 
 **DepMap workflow:** Integrate DepMap expression, mutation, and copy number data as additional omic layers to complement patient-derived datasets. The dependency layer adds a unique functional dimension -- identifying which genomic/transcriptomic alterations actually drive cell viability -- that cannot be obtained from observational omics alone.
 
+Replace `PRIMARY_LINEAGE` with the exact primary label from the dataset. If a label is unavailable, check the labels returned in the error before retrying.
+
 ```
-mcp__depmap__depmap_data(method: "get_gene_expression", gene: "TP53", lineage: "breast")
-mcp__depmap__depmap_data(method: "get_mutations", gene: "BRCA1", lineage: "ovary")
-mcp__depmap__depmap_data(method: "get_copy_number", gene: "MYC", lineage: "lung")
+mcp__depmap__depmap_data(method: "get_gene_expression", gene: "TP53", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_mutations", gene: "BRCA1", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_copy_number", gene: "MYC", lineage: "PRIMARY_LINEAGE")
 ```
 
 ### `mcp__cbioportal__cbioportal_data` (Cancer Multi-Omic Data)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_studies` | Cancer cohort discovery across TCGA, MSK-IMPACT, and curated datasets | `keyword`, `cancer_type` |
-| `get_molecular_profiles` | Available omics layers (mutations, CNA, mRNA, methylation) for a study | `study_id` |
-| `get_mutations` | Somatic mutation data for cancer genomics characterization | `study_id`, `gene`, `sample_id` |
-| `get_copy_number` | Copy number alteration data across cancer cohorts | `study_id`, `gene`, `profile_id` |
-| `get_clinical_attributes` | Clinical outcomes and patient annotations (survival, stage, treatment) | `study_id`, `attribute_id` |
+| `search_studies` | Cancer cohort discovery across TCGA, MSK-IMPACT, and curated datasets | `query`, `pageSize`, `pageNumber` |
+| `get_molecular_profiles` | Available omics layers (mutations, CNA, mRNA, methylation) for a study | `studyId` |
+| `get_mutations` | Somatic mutation data for cancer genomics characterization | `studyId`, `genes` |
+| `get_copy_number` | Copy number alteration data across cancer cohorts | `studyId`, `genes`, `cnaType` |
+| `get_clinical_attributes` | Available clinical attribute definitions | `studyId` |
 
-**cBioPortal workflow:** Integrate cBioPortal multi-omic cancer data (mutations, CNA, clinical) for disease characterization. Use `search_studies` to find relevant cancer cohorts, `get_molecular_profiles` to identify available omics layers, then pull mutation, copy number, and clinical data to complement patient-derived and DepMap datasets in the cross-layer concordance analysis.
+Select a study with `search_studies`. Report the sample list, counts and coverage limitations with each gene-level percentage. These figures cannot establish population prevalence, variant-specific frequency, tumour mutation burden or treatment response.
 
 ```
-mcp__cbioportal__cbioportal_data(method: "search_studies", cancer_type: "breast")
-mcp__cbioportal__cbioportal_data(method: "get_molecular_profiles", study_id: "brca_tcga")
-mcp__cbioportal__cbioportal_data(method: "get_mutations", study_id: "brca_tcga", gene: "TP53")
-mcp__cbioportal__cbioportal_data(method: "get_copy_number", study_id: "brca_tcga", gene: "MYC")
-mcp__cbioportal__cbioportal_data(method: "get_clinical_attributes", study_id: "brca_tcga")
+mcp__cbioportal__cbioportal_data(method: "search_studies", query: "breast")
+mcp__cbioportal__cbioportal_data(method: "get_molecular_profiles", studyId: "brca_tcga")
+mcp__cbioportal__cbioportal_data(method: "get_mutations", studyId: "brca_tcga", genes: ["TP53"])
+mcp__cbioportal__cbioportal_data(method: "get_copy_number", studyId: "brca_tcga", genes: ["MYC"])
+mcp__cbioportal__cbioportal_data(method: "get_clinical_attributes", studyId: "brca_tcga")
 ```
 
 ---

@@ -126,7 +126,7 @@ Use ClinVar to distinguish germline pathogenic variants from somatic-only altera
 | Tool | Method | Use |
 |------|--------|-----|
 | `mcp__depmap__depmap_data` | `get_mutations` | Mutation prevalence across 1000+ cancer cell lines |
-| | `get_biomarker_analysis` | Test if a mutation predicts dependency on specific genes (functional impact) |
+| | `get_biomarker_analysis` | Compare recorded scores for two specified genes. This cannot establish a drug response or causal effect. |
 | | `get_gene_dependency` | Is the mutated gene essential? Loss-of-function tolerance |
 | | `get_copy_number` | Copy number context for the variant's gene |
 | | `get_gene_expression` | Expression levels across cancer contexts |
@@ -375,11 +375,7 @@ Use DepMap data to assess whether a variant has functional consequences across c
    -> Compare dependency across lineages to identify cancer-type-specific essentiality
    -> Essential genes with activating mutations are strong oncogene addiction candidates
 
-3. Test if the mutation predicts dependency on other genes (synthetic lethality / oncogene addiction):
-   mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "GENE_SYMBOL")
-   -> Does mutation status in GENE predict dependency on specific other genes?
-   -> Identifies synthetic lethal partners (e.g., BRCA1-mutant lines depend on PARP1)
-   -> Identifies oncogene addiction (e.g., KRAS-mutant lines depend on KRAS itself)
+3. A single gene lookup cannot identify synthetic lethal partners or establish mutation-specific effects.
 
 4. Cross-reference with copy number to distinguish driver vs passenger:
    mcp__depmap__depmap_data(method: "get_copy_number", gene: "GENE_SYMBOL")
@@ -418,7 +414,7 @@ Use gnomAD population frequencies and cBioPortal cancer cohort data to distingui
    mcp__cbioportal__cbioportal_data(method="search_studies", query="breast cancer")
    -> Find relevant TCGA/MSK-IMPACT studies for the patient's cancer type
 
-   mcp__cbioportal__cbioportal_data(method="get_mutations", studyId="brca_tcga", gene="BRAF")
+   mcp__cbioportal__cbioportal_data(method="get_mutations", studyId="brca_tcga", genes=["BRAF"])
    -> Examine specific mutation patterns — hotspot clustering supports oncogene, truncating distribution supports tumor suppressor
 
 3. Check gene constraint (LoF intolerant = tumor suppressor candidate):

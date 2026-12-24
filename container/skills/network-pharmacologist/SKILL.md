@@ -207,7 +207,7 @@ mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", uniprot_id: "UNIPROT_
 | Tool | Method | Use |
 |------|--------|-----|
 | `mcp__depmap__depmap_data` | `get_multi_gene_profile` | Co-dependency profiles for network nodes (up to 20 genes) — functional validation of network connections |
-| | `get_biomarker_analysis` | Synthetic lethality detection — network-based combination therapy rationale |
+| | `get_biomarker_analysis` | Compare recorded scores for two specified genes. This cannot establish a drug response or causal effect. |
 | | `get_gene_dependency` | Node essentiality in the network |
 | | `get_gene_dependency_summary` | Prioritize network nodes by essentiality |
 | | `get_drug_sensitivity` | Drug response for network-targeted therapies |
@@ -454,15 +454,12 @@ Validate network pharmacology findings with functional dependency data from the 
    → Negative correlation in dependency scores indicates synthetic lethal interaction
    → These pairs represent network edges validated by functional data
 
-4. Test specific synthetic lethality hypotheses with biomarker analysis:
-   mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "BRAF")
-   → Identifies genomic features (mutations, expression, copy number) that predict dependency
-   → Confirms network-predicted vulnerabilities with functional evidence
+4. Treat scores as descriptive. A single gene lookup cannot establish an interaction or causal relationship.
 
    mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "KRAS")
    → Detailed dependency profile for a specific network node across cell lines
 
-   mcp__depmap__depmap_data(method: "get_gene_dependency_summary", gene: "MAP2K1")
+   mcp__depmap__depmap_data(method: "get_gene_dependency_summary", genes: ["MAP2K1"])
    → Quick essentiality assessment to prioritize network nodes for targeting
 
 5. Map drug sensitivity to network topology:

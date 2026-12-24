@@ -156,9 +156,9 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_gene_dependency` | Functional essentiality — is the target required for cancer cell survival? | `gene`, `lineage`, `dataset` |
-| `get_gene_dependency_summary` | Pan-cancer dependency profile — common essential vs context-specific | `gene` |
-| `get_biomarker_analysis` | Predictive biomarkers for target dependency | `gene`, `feature_type`, `limit` |
-| `get_gene_expression` | Expression-dependency correlation | `gene`, `lineage`, `dataset` |
+| `get_gene_dependency_summary` | Pan-cancer dependency profile — common essential vs context-specific | `genes`, `dataset`, `limit` |
+| `get_biomarker_analysis` | Exploratory comparison of two recorded groups | `target_gene`, `biomarker_gene`, `lineage` |
+| `get_gene_expression` | Expression measurements by cell line | `gene`, `lineage`, `cellLineIds` |
 | `get_multi_gene_profile` | Pathway-level dependency assessment | `genes`, `lineage`, `dataset` |
 
 ### `mcp__ncbi__ncbi_data` (NCBI Gene — Gene Details & Cross-Database Links)
@@ -279,35 +279,28 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 
 ### DepMap Target Assessment
 
+Replace `PRIMARY_LINEAGE` with the exact primary label from the dataset. If a label is unavailable, check the labels returned in the error before retrying.
+
 ```
 1. Query target dependency across all cancer lineages:
-   mcp__depmap__depmap_data(method: "get_gene_dependency_summary", gene: "GENE_SYMBOL")
-   → Pan-cancer dependency scores; negative scores indicate essentiality
+   mcp__depmap__depmap_data(method: "get_gene_dependency_summary", genes: ["GENE_SYMBOL"])
+   → Compare dataset counts and the reported common-essential and strongly selective flags.
 
-2. Classify the target:
-   - Common essential: dependency score < -0.5 across most lineages (unfavorable — toxicity risk)
-   - Selective dependency: strong dependency in specific lineages only (favorable — therapeutic window)
-   - Non-essential: dependency score near 0 across all lineages (target modulation unlikely to kill cancer cells)
+2. Check how many models have data before comparing datasets. Cell line results cannot establish a therapeutic window.
 
-3. Identify lineages with strongest dependency (therapeutic window):
-   mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "GENE_SYMBOL", lineage: "lung")
-   mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "GENE_SYMBOL", lineage: "breast")
-   mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "GENE_SYMBOL", lineage: "pancreas")
-   → Compare dependency scores across lineages to find where target is most essential
+3. Repeat the query for each primary lineage of interest.
+   mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "GENE_SYMBOL", lineage: "PRIMARY_LINEAGE")
+   → Compare the number of measured lines and mean scores within the same dataset.
 
-4. Find predictive biomarkers for target dependency:
-   mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "GENE_SYMBOL", feature_type: "mutation")
-   mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "GENE_SYMBOL", feature_type: "expression")
-   → Identify mutations or expression patterns that predict which tumors depend on the target
+4. A gene alone cannot establish a predictive biomarker. The server only compares two supplied genes.
 
 5. Assess pathway redundancy via multi-gene profiles:
-   mcp__depmap__depmap_data(method: "get_multi_gene_profile", genes: ["GENE_A", "GENE_B", "GENE_C"], lineage: "lung")
-   → Compare dependency of pathway members; if paralogs are also essential, synthetic lethality may apply;
-     if paralogs are non-essential, compensatory mechanisms are unlikely
+   mcp__depmap__depmap_data(method: "get_multi_gene_profile", genes: ["GENE_A", "GENE_B", "GENE_C"], lineage: "PRIMARY_LINEAGE")
+   → Check the truncation flag before interpreting the preview. A shared dependency alone cannot establish a genetic interaction.
 
-6. Correlate expression with dependency:
-   mcp__depmap__depmap_data(method: "get_gene_expression", gene: "GENE_SYMBOL", lineage: "lung")
-   → Determine whether target expression level predicts dependency (expression-addiction)
+6. Review expression in the same lineage:
+   mcp__depmap__depmap_data(method: "get_gene_expression", gene: "GENE_SYMBOL", lineage: "PRIMARY_LINEAGE")
+   → Separate summaries do not measure a correlation.
 ```
 
 ---
@@ -327,12 +320,12 @@ Combine gnomAD, cBioPortal, and BindingDB to build a comprehensive druggability 
    -> Identify which family members are most/least constrained (selectivity window)
 
 3. Check somatic mutation landscape (cBioPortal):
-   mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", gene: "GENE_SYMBOL")
-   -> High mutation frequency = oncogene evidence (gain-of-function target)
-   -> Low mutation frequency in cancer = less likely oncology driver
+   Replace `STUDY_ID` with a study identifier returned by `search_studies`.
+   mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", studyId: "STUDY_ID", genes: ["GENE_SYMBOL"])
+   -> Report the study, cohort size and panel coverage limitations with the percentage.
 
 4. Find relevant cancer datasets:
-   mcp__cbioportal__cbioportal_data(method: "search_studies", keyword: "disease_name")
+   mcp__cbioportal__cbioportal_data(method: "search_studies", query: "disease_name")
    -> Identify cancer types where target is most frequently mutated
 
 5. Retrieve known binders and druggability evidence (BindingDB):

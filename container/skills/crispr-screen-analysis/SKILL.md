@@ -56,7 +56,7 @@ Python 3 with pandas, numpy, scipy, matplotlib, seaborn, and standard library (r
 | `mcp__depmap__depmap_data` | `get_gene_dependency` | CRISPR Chronos scores — reference essentiality from 1000+ cell lines |
 | | `get_gene_dependency_summary` | Pan-cancer essentiality summary — common essential vs selective |
 | | `get_multi_gene_profile` | Compare hit list against DepMap profiles (up to 20 genes) |
-| | `get_biomarker_analysis` | Validate screen hits: does genotype predict dependency? |
+| | `get_biomarker_analysis` | Compare recorded scores for two specified genes. This cannot establish a drug response or causal effect. |
 | | `get_mutations` | Cross-reference screen hits with DepMap mutation data |
 | | `get_copy_number` | Copy number context for screen hits |
 | | `get_context_info` | Cancer lineages for context-specific analysis |
@@ -632,7 +632,7 @@ mcp__depmap__depmap_data(method: "get_multi_gene_profile", genes: ["MYC", "TP53"
 Determine whether each hit is a common essential (depleted everywhere) or selectively essential (context-specific):
 
 ```
-mcp__depmap__depmap_data(method: "get_gene_dependency_summary", gene: "CDK4")
+mcp__depmap__depmap_data(method: "get_gene_dependency_summary", genes: ["CDK4"])
 ```
 
 - **Common essential** (depleted in >90% of lines): likely a general fitness gene, not a novel hit
@@ -649,7 +649,7 @@ selective = []        # Selectively essential — context-specific
 
 for gene in screen_hits:
     # Query DepMap summary
-    # mcp__depmap__depmap_data(method: "get_gene_dependency_summary", gene: gene)
+    # mcp__depmap__depmap_data(method: "get_gene_dependency_summary", genes: [gene])
     # Classify based on fraction of cell lines with Chronos < -0.5
     if depmap_fraction_dependent < 0.1:
         novel_hits.append(gene)      # Rarely essential in DepMap
@@ -663,12 +663,14 @@ for gene in screen_hits:
 
 For selectively essential genes, determine which cancer lineages show dependency:
 
+Replace `PRIMARY_LINEAGE` with the exact primary label from the dataset. If a label is unavailable, check the labels returned in the error before retrying.
+
 ```
 # Get available lineages and disease contexts
 mcp__depmap__depmap_data(method: "get_context_info")
 
 # Check dependency in specific lineage
-mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "BRAF", lineage: "skin")
+mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "BRAF", lineage: "PRIMARY_LINEAGE")
 ```
 
 Compare your screen's cell line lineage against DepMap lineage-specific profiles. A gene essential in your melanoma screen that is also selectively essential in DepMap skin lineage lines increases confidence in the finding.
@@ -678,8 +680,7 @@ Compare your screen's cell line lineage against DepMap lineage-specific profiles
 For validated hits, identify genomic features that predict dependency — this reveals the patient population most likely to respond:
 
 ```
-# Find mutations/features that predict dependency on a gene
-mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "BRAF")
+# Single-gene requests cannot establish predictive biomarker associations.
 
 # Cross-reference with mutation data
 mcp__depmap__depmap_data(method: "get_mutations", gene: "BRAF")

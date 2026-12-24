@@ -184,7 +184,7 @@ Generates comprehensive drug research reports with compound disambiguation, evid
 |--------|-------------|----------------|
 | `get_drug_sensitivity` | Preclinical drug efficacy across cancer cell lines | `drug`, `lineage`, `dataset` |
 | `get_gene_dependency` | Target validation via gene essentiality | `gene`, `lineage`, `dataset` |
-| `get_biomarker_analysis` | Identify predictive biomarkers for drug response | `gene`, `biomarker_gene`, `lineage` |
+| `get_biomarker_analysis` | Exploratory comparison of two recorded groups | `target_gene`, `biomarker_gene`, `lineage` |
 
 ### `mcp__bindingdb__bindingdb_data` (Binding Affinity Data)
 
@@ -201,12 +201,14 @@ mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNI
 mcp__bindingdb__bindingdb_data(method: "get_ki_by_target", uniprot_id: "UNIPROT_ACCESSION")
 ```
 
-**DepMap workflow:** Query drug sensitivity data from large-scale cancer cell line screens (PRISM, GDSC) to gather preclinical efficacy evidence, validate that the drug's target is essential in relevant lineages, and identify biomarkers that predict response or resistance.
+**DepMap workflow:** Review preclinical cell line measurements. Check dataset coverage and units before interpreting drug sensitivity or gene dependency.
+
+Replace `PRIMARY_LINEAGE` with the exact primary label from the dataset. If a label is unavailable, check the labels returned in the error before retrying.
 
 ```
-mcp__depmap__depmap_data(method: "get_drug_sensitivity", drug: "semaglutide", lineage: "pancreas")
-mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "EGFR", lineage: "lung")
-mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "BRAF", biomarker_gene: "KRAS", lineage: "colorectal")
+mcp__depmap__depmap_data(method: "get_drug_sensitivity", drug: "semaglutide", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "EGFR", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_biomarker_analysis", target_gene: "BRAF", biomarker_gene: "KRAS", lineage: "PRIMARY_LINEAGE")
 ```
 
 ---

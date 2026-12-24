@@ -68,8 +68,8 @@ Systematic frameworks for evaluating scientific evidence, detecting biases, and 
 
 | Method | Critical thinking use |
 |--------|----------------------|
-| `get_study_summary` | Validate study data availability and cohort details |
-| `get_clinical_data` | Cross-check reported clinical characteristics |
+| `get_study` | Validate study data availability and cohort details |
+| `get_clinical_attributes` | Check which clinical variables are available |
 
 ---
 

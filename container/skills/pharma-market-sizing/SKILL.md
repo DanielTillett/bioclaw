@@ -120,8 +120,8 @@ No single source covers all diseases. Use a multi-source approach and cross-refe
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_studies` | Cancer cohorts and datasets | `keyword`, `cancer_type` |
-| `get_mutation_frequency` | Mutation prevalence in cancer datasets | `study_id`, `gene`, `profile_id` |
+| `search_studies` | Cancer cohorts and datasets | `query`, `pageSize`, `pageNumber` |
+| `get_mutation_frequency` | Recorded mutation frequency in the selected cohort | `studyId`, `genes` |
 
 **Market sizing workflow:** Query mutation frequencies across TCGA and MSK-IMPACT datasets to size biomarker-defined patient segments (e.g., KRAS G12C prevalence in NSCLC = ~13%, BRAF V600E in melanoma = ~50%).
 
@@ -224,8 +224,8 @@ Produce a comprehensive epidemiology summary for a disease.
 - From PubMed: search for `"[disease] age distribution"`, `"[disease] sex differences"`
 
 **Step 5: For oncology — mutation prevalence**
-- `search_studies(keyword: "[cancer type]")` in cBioPortal → find relevant datasets
-- `get_mutation_frequency(study_id: "[TCGA study]", gene: "[target gene]")` → biomarker prevalence
+- `mcp__cbioportal__cbioportal_data(method: "search_studies", query: "[cancer type]")` → find relevant datasets
+- `mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", studyId: "[TCGA study]", genes: ["[target gene]"])` → recorded sample frequency in that cohort. Check assay coverage and representativeness before extrapolating.
 
 **Output:** Epidemiology summary table:
 

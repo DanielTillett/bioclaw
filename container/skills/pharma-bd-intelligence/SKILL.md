@@ -215,8 +215,8 @@ When a workflow below says "use competitive-intelligence patterns" or "use marke
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_studies` | Cancer cohorts | `keyword`, `cancer_type` |
-| `get_mutation_frequency` | Mutation prevalence | `study_id`, `gene`, `profile_id` |
+| `search_studies` | Cancer cohorts | `query`, `pageSize`, `pageNumber` |
+| `get_mutation_frequency` | Recorded mutation frequency in the selected cohort | `studyId`, `genes` |
 
 ### Payer & Commercial
 

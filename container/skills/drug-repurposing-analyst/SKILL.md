@@ -90,9 +90,9 @@ Literature evidence and clinical trial landscape for repurposing candidates.
 | Tool | Method | Use |
 |------|--------|-----|
 | `mcp__depmap__depmap_data` | `get_drug_sensitivity` | Drug sensitivity across lineages — find new indications for existing drugs |
-| | `get_biomarker_analysis` | Identify genotype-drug sensitivity associations for repurposing |
+| | `get_biomarker_analysis` | Compare recorded scores for two specified genes. This cannot establish a drug response or causal effect. |
 | | `get_gene_dependency` | Target essentiality in new disease contexts |
-| | `get_context_info` | Discover sensitive lineages/subtypes for a drug |
+| | `get_context_info` | List available context labels |
 | | `get_multi_gene_profile` | Pathway dependency for mechanism-based repurposing |
 
 ### BindingDB — Binding Affinity Data
@@ -200,14 +200,9 @@ Use cancer dependency data to discover new indications for existing drugs. Start
    mcp__depmap__depmap_data(method: "get_drug_sensitivity", drug: "drug_name")
    → Sensitivity scores across all cancer lineages (lower AUC = more sensitive)
 
-2. Identify unexpectedly sensitive lineages (new indications):
-   mcp__depmap__depmap_data(method: "get_context_info", drug: "drug_name")
-   → Lineages/subtypes with strongest response — are any outside the approved indication?
+2. List available context labels with mcp__depmap__depmap_data(method: "get_context_info").
 
-3. Find predictive biomarkers in sensitive lines:
-   mcp__depmap__depmap_data(method: "get_biomarker_analysis", drug: "drug_name")
-   → Mutations, CNVs, or expression patterns that predict sensitivity
-   → These biomarkers define the patient population for the new indication
+3. The context catalogue contains no drug response rankings. The gene comparison tool does not accept drugs or establish predictive biomarkers.
 
 4. Validate target dependency in sensitive vs resistant lines:
    mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "target_gene")
@@ -229,11 +224,10 @@ Use cancer dependency data to discover new indications for existing drugs. Start
 1. mcp__depmap__depmap_data(method: "get_drug_sensitivity", drug: "vemurafenib")
    → Find sensitivity beyond melanoma (e.g., hairy cell leukemia, colorectal with BRAF V600E)
 
-2. mcp__depmap__depmap_data(method: "get_context_info", drug: "vemurafenib")
-   → Discover that certain thyroid and colorectal lines are unexpectedly sensitive
+2. mcp__depmap__depmap_data(method: "get_context_info")
+   → Check available context labels.
 
-3. mcp__depmap__depmap_data(method: "get_biomarker_analysis", drug: "vemurafenib")
-   → Confirm BRAF V600E mutation as the predictive biomarker across lineages
+3. No drug-specific biomarker inference is available from this method.
 
 4. mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "BRAF")
    → BRAF dependency score in thyroid cancer lines vs pan-cancer baseline

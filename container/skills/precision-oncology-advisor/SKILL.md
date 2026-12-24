@@ -109,7 +109,7 @@ Clinical decision support for cancer treatment via molecular profiling, biomarke
 |------|--------|-----|
 | `mcp__depmap__depmap_data` | `get_drug_sensitivity` | Drug sensitivity across cancer cell lines — preclinical efficacy evidence |
 | | `get_gene_dependency` | Gene dependency in patient's tumor lineage — targetability evidence |
-| | `get_biomarker_analysis` | Does patient's mutation predict sensitivity to a target/drug? |
+| | `get_biomarker_analysis` | Compare recorded scores for two specified genes. This cannot establish a drug response or causal effect. |
 | | `get_mutations` | Mutation landscape across cell lines for context |
 | | `get_context_info` | Match patient lineage to DepMap cell line contexts |
 | | `get_copy_number` | Copy number amplification/deletion patterns |
@@ -119,7 +119,7 @@ Clinical decision support for cancer treatment via molecular profiling, biomarke
 | Tool | Method | Use |
 |------|--------|-----|
 | `mcp__cbioportal__cbioportal_data` | `search_studies` | Find TCGA/MSK-IMPACT studies matching patient tumor |
-| | `get_mutation_frequency` | Prevalence of patient's mutations across cohorts |
+| | `get_mutation_frequency` | Gene-level sample frequency within a cohort |
 | | `get_mutations` | Mutation landscape in matching studies |
 | | `get_copy_number` | CNA patterns (amplifications for targeted therapy) |
 | | `get_clinical_attributes` | Available clinical outcomes data |
@@ -354,50 +354,21 @@ When multiple actionable alterations co-exist:
    mcp__biorxiv__biorxiv_info(method: "search_preprints", query: "DRUG resistance overcome novel", limit: 10)
 ```
 
-### DepMap-Guided Treatment Prioritization
+### DepMap cell line context
 
-Use DepMap preclinical data to strengthen or challenge treatment recommendations with cell line evidence.
+Keep preclinical findings separate from treatment tiers. Cell line summaries cannot establish patient response or validate an off-label treatment.
 
-**Workflow:**
+Replace `PRIMARY_LINEAGE` with the exact primary label from the dataset. If a label is unavailable, check the labels returned in the error before retrying.
 
-1. **Identify patient's tumor lineage and key mutations**
-   ```
-   mcp__depmap__depmap_data(method: "get_context_info", query: "lung adenocarcinoma")
-   -> Match patient lineage to DepMap contexts (e.g., lung NSCLC, breast luminal)
-   ```
+```
+mcp__depmap__depmap_data(method: "get_context_info")
+mcp__depmap__depmap_data(method: "get_drug_sensitivity", drug: "osimertinib", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "EGFR", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_mutations", gene: "KRAS", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_copy_number", gene: "MET", lineage: "PRIMARY_LINEAGE")
+```
 
-2. **Query drug sensitivity for candidate therapies in matching lineages**
-   ```
-   mcp__depmap__depmap_data(method: "get_drug_sensitivity", drug: "osimertinib", lineage: "lung")
-   -> IC50/AUC distribution across lung cancer cell lines — does the drug show selective activity?
-   ```
-
-3. **Check if patient's mutations predict dependency on specific targets**
-   ```
-   mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "EGFR", lineage: "lung")
-   -> CRISPR/RNAi dependency scores — is the target essential in this lineage?
-
-   mcp__depmap__depmap_data(method: "get_biomarker_analysis", mutation: "EGFR_L858R", target: "EGFR")
-   -> Do cell lines with this mutation show stronger dependency on the target?
-   ```
-
-4. **Cross-reference with clinical trial data for translational evidence**
-   ```
-   mcp__depmap__depmap_data(method: "get_mutations", gene: "KRAS", lineage: "colorectal")
-   -> Mutation landscape across cell lines — identify co-occurring alterations that modulate response
-
-   mcp__depmap__depmap_data(method: "get_copy_number", gene: "MET", lineage: "lung")
-   -> Copy number patterns — correlate amplification with drug sensitivity
-
-   mcp__ctgov__ctgov_info(method: "search_studies", query: "GENE biomarker-selected basket trial", limit: 15)
-   -> Match DepMap findings to active clinical trials validating the preclinical signal
-   ```
-
-**Integration with Treatment Tiers:**
-
-- DepMap dependency + drug sensitivity data can **upgrade Tier 4 to Tier 3** when preclinical signal is strong and consistent across multiple cell lines in the patient's lineage
-- Absence of dependency in matching lineage cell lines is a **caution flag** even for Tier 1-2 therapies (may indicate subpopulation non-response)
-- DepMap biomarker analysis linking patient's specific mutation to drug sensitivity provides **mechanistic support** for off-label or trial-based recommendations
+Report the dataset and number of measured lines for each query. Mutation flags describe the selected event type. Relative copy number does not establish absolute amplification or deletion.
 
 ### cBioPortal Tumor Context
 
@@ -411,23 +382,21 @@ Use cBioPortal to contextualize the patient's molecular profile against large ca
 
 2. Check how common the patient's mutations are in matching cohorts:
    mcp__cbioportal__cbioportal_data(method="get_mutation_frequency", studyId="luad_tcga", genes=["EGFR", "KRAS", "TP53"])
-   -> High-frequency mutations are well-characterized with established treatment algorithms
-   -> Low-frequency mutations may require off-label or trial-based approaches
+   -> Report sample counts and cohort limitations. Frequency alone cannot determine therapy.
 
 3. Examine mutation landscape for co-occurrence and exclusivity patterns:
-   mcp__cbioportal__cbioportal_data(method="get_mutations", studyId="luad_tcga", gene="EGFR")
+   mcp__cbioportal__cbioportal_data(method="get_mutations", studyId="luad_tcga", genes=["EGFR"])
    -> Identify hotspot distribution (e.g., exon 19 del vs L858R prevalence)
    -> Co-mutation patterns that impact treatment selection (e.g., TP53 co-mutation reduces TKI benefit)
 
 4. Assess copy number alteration context:
-   mcp__cbioportal__cbioportal_data(method="get_copy_number", studyId="luad_tcga", gene="MET")
+   mcp__cbioportal__cbioportal_data(method="get_copy_number", studyId="luad_tcga", genes=["MET"])
    -> Amplification frequency in the cohort — informs combination therapy rationale
    -> Homozygous deletion patterns for tumor suppressors
 
 5. Check available clinical outcomes data:
    mcp__cbioportal__cbioportal_data(method="get_clinical_attributes", studyId="luad_tcga")
-   -> Available survival, response, and treatment data for correlative analysis
-   -> Enables cohort-level outcome context for the patient's mutation profile
+   -> This call returns variable definitions only. It contains no outcome values.
 ```
 
 **Integration with Treatment Prioritization:**

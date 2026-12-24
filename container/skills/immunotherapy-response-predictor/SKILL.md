@@ -108,31 +108,34 @@ Predicts patient response to immune checkpoint inhibitors (ICIs) through systema
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_gene_dependency` | Immune gene essentiality across cancer cell lines | `gene`, `lineage`, `dataset` |
-| `get_gene_expression` | Immune checkpoint expression levels in cancer lines | `gene`, `lineage`, `dataset` |
-| `get_biomarker_analysis` | Link immune biomarkers to gene dependency | `gene`, `biomarker_gene`, `lineage` |
+| `get_gene_expression` | Expression measurements by cell line | `gene`, `lineage`, `cellLineIds` |
+| `get_biomarker_analysis` | Exploratory comparison of two recorded groups | `target_gene`, `biomarker_gene`, `lineage` |
 
-**DepMap workflow:** Check whether immune targets (PD-L1/CD274, CTLA4, PD-1/PDCD1) show dependency in specific cancer lineages to identify tumors intrinsically reliant on immune checkpoint pathways. This helps prioritize which cancer types may respond to ICI based on functional dependency data rather than expression alone.
+**DepMap workflow:** Describe dependencies measured in cell lines. These data cannot establish a patient’s response to immune checkpoint therapy.
+
+Replace `PRIMARY_LINEAGE` with the exact primary label from the dataset. If a label is unavailable, check the labels returned in the error before retrying.
 
 ```
-mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "CD274", lineage: "lung")
-mcp__depmap__depmap_data(method: "get_gene_expression", gene: "CTLA4", lineage: "skin")
-mcp__depmap__depmap_data(method: "get_biomarker_analysis", gene: "CD274", biomarker_gene: "STK11", lineage: "lung")
+mcp__depmap__depmap_data(method: "get_gene_dependency", gene: "CD274", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_gene_expression", gene: "CTLA4", lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_biomarker_analysis", target_gene: "CD274", biomarker_gene: "STK11", lineage: "PRIMARY_LINEAGE")
 ```
 
-### `mcp__cbioportal__cbioportal_data` (Cancer Genomics — TMB & Mutation Patterns)
+### `mcp__cbioportal__cbioportal_data` (Cancer Genomics — Recorded Mutation Patterns)
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `get_mutation_frequency` | TMB proxy — mutation count across cancer cohorts | `study_id`, `gene`, `profile_id` |
-| `search_studies` | Find immunotherapy cohorts in cBioPortal | `keyword`, `cancer_type` |
-| `get_mutations` | Neoantigen landscape — detailed mutation data for specific genes/samples | `study_id`, `gene`, `sample_id` |
+| `get_mutation_frequency` | Recorded mutation frequency in the selected cohort | `studyId`, `genes` |
+| `search_studies` | Find immunotherapy cohorts in cBioPortal | `query`, `pageSize`, `pageNumber` |
+| `get_mutations` | Recorded mutation events for the selected genes | `studyId`, `genes` |
 
-**cBioPortal workflow:** Use cBioPortal to assess tumor mutation burden and mutation patterns in immunotherapy cohorts. Query mutation frequencies across TCGA and MSK-IMPACT datasets to contextualize a patient's TMB relative to cancer-type-specific distributions, and retrieve mutation-level data for neoantigen landscape assessment.
+Select a study with `search_studies`. Report the sample list, counts and coverage limitations with each gene-level percentage. These figures cannot establish population prevalence, variant-specific frequency, tumour mutation burden or treatment response.
 
 ```
-mcp__cbioportal__cbioportal_data(method: "search_studies", keyword: "immunotherapy")
-mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", study_id: "nsclc_tcga", gene: "TP53")
-mcp__cbioportal__cbioportal_data(method: "get_mutations", study_id: "tmb_mskcc_2017", gene: "STK11")
+mcp__cbioportal__cbioportal_data(method: "search_studies", query: "immunotherapy")
+   Replace `STUDY_ID` with a study identifier returned by `search_studies`.
+mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", studyId: "STUDY_ID", genes: ["TP53"])
+mcp__cbioportal__cbioportal_data(method: "get_mutations", studyId: "STUDY_ID", genes: ["STK11"])
 ```
 
 ---

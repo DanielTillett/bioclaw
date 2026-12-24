@@ -145,13 +145,15 @@ Integrated pathway analysis across multiple biological databases for gene set en
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
 | `get_multi_gene_profile` | Functional validation of systems models via multi-gene dependency profiles | `genes`, `lineage`, `dataset` |
-| `get_gene_dependency_summary` | Pan-cancer essentiality scores for pathway members | `gene`, `dataset` |
+| `get_gene_dependency_summary` | Pan-cancer essentiality scores for pathway members | `genes`, `dataset`, `limit` |
 
 **DepMap workflow:** Validate systems model predictions with functional dependency data -- check whether genes predicted as essential by network topology or pathway models are actually required for cell viability in large-scale CRISPR screens. Pan-cancer essentiality profiles reveal context-dependent vs constitutive pathway dependencies.
 
+Replace `PRIMARY_LINEAGE` with the exact primary label from the dataset. If a label is unavailable, check the labels returned in the error before retrying.
+
 ```
-mcp__depmap__depmap_data(method: "get_multi_gene_profile", genes: ["BRAF", "MAP2K1", "MAPK1"], lineage: "skin")
-mcp__depmap__depmap_data(method: "get_gene_dependency_summary", gene: "KRAS")
+mcp__depmap__depmap_data(method: "get_multi_gene_profile", genes: ["BRAF", "MAP2K1", "MAPK1"], lineage: "PRIMARY_LINEAGE")
+mcp__depmap__depmap_data(method: "get_gene_dependency_summary", genes: ["KRAS"])
 ```
 
 ---

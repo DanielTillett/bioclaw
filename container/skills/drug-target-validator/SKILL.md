@@ -173,7 +173,7 @@ Comprehensive computational validation of drug targets for early-stage drug disc
 |------|--------|-----|
 | `mcp__depmap__depmap_data` | `get_gene_dependency` | CRISPR Chronos dependency scores for a target gene across cancer cell lines — THE gold standard for essentiality validation |
 | | `get_gene_dependency_summary` | Pan-cancer dependency stats — identify common essential vs selective dependencies |
-| | `get_biomarker_analysis` | Test if a biomarker mutation predicts dependency on the target (synthetic lethality) |
+| | `get_biomarker_analysis` | Compare recorded scores for two specified genes. This cannot establish a drug response or causal effect. |
 | | `get_mutations` | Mutation status across cell lines for the target gene |
 | | `get_gene_expression` | Expression correlation with dependency |
 | | `get_multi_gene_profile` | Co-dependency analysis for pathway members |
@@ -688,15 +688,13 @@ Combine gnomAD, cBioPortal, and BindingDB for multi-dimensional target validatio
    -> If no LoF carriers exist, gene is likely essential (confirms constraint data)
 
 3. Check somatic mutation frequency (cBioPortal):
-   mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", gene: "GENE_SYMBOL")
-   -> High frequency across cancers = strong oncogene/TSG evidence
-   -> Mutation frequency validates the target for oncology indications
+   Replace `STUDY_ID` with a study identifier returned by `search_studies`.
+   mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", studyId: "STUDY_ID", genes: ["GENE_SYMBOL"])
+   -> Report the study and sequenced sample count. Frequency alone cannot validate a target.
 
 4. Identify hotspot mutations (cBioPortal):
-   mcp__cbioportal__cbioportal_data(method: "get_mutations", gene: "GENE_SYMBOL")
-   -> Recurrent hotspot mutations = gain-of-function evidence (oncogene)
-   -> Distributed truncating mutations = loss-of-function evidence (tumor suppressor)
-   -> Hotspot location informs drug binding site selection
+   mcp__cbioportal__cbioportal_data(method: "get_mutations", studyId: "STUDY_ID", genes: ["GENE_SYMBOL"])
+   -> These are recorded events. Review coverage and evidence separately before inferring function.
 
 5. Assess chemical tractability (BindingDB):
    mcp__bindingdb__bindingdb_data(method: "get_ligands_by_target", uniprot_id: "UNIPROT_ACCESSION")

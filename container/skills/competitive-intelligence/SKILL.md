@@ -173,15 +173,15 @@ Distinct from **drug-research** (which produces comprehensive single-drug monogr
 
 | Method | What it does | Key parameters |
 |--------|-------------|----------------|
-| `search_studies` | Cancer market landscape — find cancer cohorts and datasets for competitive sizing | `keyword`, `cancer_type` |
-| `get_mutation_frequency` | Target mutation prevalence = addressable patient population for oncology drugs | `study_id`, `gene`, `profile_id` |
+| `search_studies` | Cancer market landscape — find cancer cohorts and datasets for competitive sizing | `query`, `pageSize`, `pageNumber` |
+| `get_mutation_frequency` | Recorded mutation frequency in the selected cohort | `studyId`, `genes` |
 
-**cBioPortal workflow:** Use cBioPortal mutation frequencies to estimate addressable patient populations for oncology competitive analysis. Query mutation prevalence across TCGA and MSK-IMPACT datasets to size the biomarker-defined patient segments that competitor drugs target (e.g., KRAS G12C prevalence in NSCLC, BRAF V600E in melanoma).
+Select a study with `search_studies`. Report the sample list, counts and coverage limitations with each gene-level percentage. These figures cannot establish population prevalence, variant-specific frequency, tumour mutation burden or treatment response.
 
 ```
-mcp__cbioportal__cbioportal_data(method: "search_studies", cancer_type: "non-small cell lung cancer")
-mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", study_id: "luad_tcga", gene: "KRAS")
-mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", study_id: "skcm_tcga", gene: "BRAF")
+mcp__cbioportal__cbioportal_data(method: "search_studies", query: "non-small cell lung cancer")
+mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", studyId: "luad_tcga", genes: ["KRAS"])
+mcp__cbioportal__cbioportal_data(method: "get_mutation_frequency", studyId: "skcm_tcga", genes: ["BRAF"])
 ```
 
 ---
