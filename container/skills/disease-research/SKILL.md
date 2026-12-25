@@ -121,29 +121,14 @@ Generates comprehensive disease intelligence reports by systematically investiga
 
 ### `mcp__cdc__cdc_health_data` (Epidemiology & Public Health)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_places_data` | CDC PLACES local health data | `measure`, `state`, `year`, `limit` |
-| `get_brfss_data` | Behavioral Risk Factor Surveillance | `question`, `year`, `state`, `limit` |
-| `get_vaccination_coverage` | Vaccine coverage rates | `vaccine`, `year`, `geography`, `limit` |
-| `get_overdose_surveillance` | Drug overdose data | `state`, `year`, `limit` |
-| `get_chronic_disease_indicators` | Chronic disease prevalence | `topic`, `question`, `state`, `limit` |
-| `get_youth_risk_behavior` | Youth health risk data | `topic`, `year`, `limit` |
-| `get_natality_data` | Birth/natality statistics | `year`, `state`, `limit` |
-| `get_mortality_data` | Death/mortality statistics | `cause`, `year`, `state`, `limit` |
-| `get_wonder_data` | CDC WONDER database queries | `query`, `limit` |
-| `get_covid_data` | COVID-19 surveillance data | `state`, `date`, `limit` |
-| `get_flu_surveillance` | Influenza surveillance | `region`, `season`, `limit` |
-| `get_sti_surveillance` | STI surveillance data | `disease`, `year`, `state`, `limit` |
-| `get_tb_surveillance` | Tuberculosis surveillance | `state`, `year`, `limit` |
-| `get_hepatitis_surveillance` | Hepatitis surveillance data | `type`, `year`, `state`, `limit` |
-| `get_foodborne_outbreaks` | Foodborne illness outbreaks | `pathogen`, `year`, `limit` |
-| `get_environmental_health` | Environmental health data | `topic`, `state`, `limit` |
-| `get_cancer_statistics` | Cancer incidence/mortality | `cancer_type`, `state`, `year`, `limit` |
-| `get_diabetes_surveillance` | Diabetes prevalence data | `indicator`, `state`, `year`, `limit` |
-| `get_heart_disease_data` | Heart disease statistics | `indicator`, `state`, `year`, `limit` |
-| `get_maternal_health` | Maternal health indicators | `indicator`, `state`, `year`, `limit` |
-| `get_injury_data` | Injury surveillance data | `mechanism`, `intent`, `state`, `limit` |
+| Method | Usage |
+|---|---|
+| `get_available_measures` | Look up codes by `dataset_name`, for example `places_county_2025`. |
+| `get_places_data` | Find local prevalence by `measure_id`, `geography_level` and release `year`. The observation year may differ. |
+| `get_brfss_data` | Query survey responses by `dataset_type`, `state` and `year`. |
+| `get_vaccination_coverage` | Check population coverage for `age_group` values `teen`, `pregnant` or `kindergarten`. |
+
+Use these results for population context. Consult the issuing authority for current screening recommendations and immunisation schedules.
 
 ### `mcp__hpo__search_hpo_terms` (Human Phenotype Ontology)
 
@@ -319,27 +304,21 @@ Generates comprehensive disease intelligence reports by systematically investiga
 ### Dimension 6: Epidemiology
 
 ```
-1. mcp__cdc__cdc_health_data(method: "get_chronic_disease_indicators", topic: "DISEASE_NAME")
-   → US prevalence and incidence data
+1. mcp__cdc__cdc_health_data(method: "get_available_measures", dataset_name: "places_county_2025")
+   → Select a measure code from this release.
 
-2. mcp__cdc__cdc_health_data(method: "get_places_data", measure: "DISEASE_MEASURE")
+2. mcp__cdc__cdc_health_data(method: "get_places_data", measure_id: "DISEASE_MEASURE")
    → Local-level prevalence (county/city)
 
-3. mcp__cdc__cdc_health_data(method: "get_brfss_data", question: "DISEASE_RELATED_QUESTION")
+3. mcp__cdc__cdc_health_data(method: "get_brfss_data", dataset_type: "comprehensive")
    → Population survey data on risk factors and prevalence
 
-4. mcp__cdc__cdc_health_data(method: "get_mortality_data", cause: "DISEASE_NAME")
-   → Mortality statistics and trends
+4. Check official mortality tables for the requested cause, geography and year.
 
 5. mcp__pubmed__pubmed_articles(method: "search_advanced", term: "DISEASE_NAME epidemiology prevalence incidence", num_results: 10)
    → Global epidemiological studies
 
-6. Disease-specific CDC endpoints (use as applicable):
-   - get_cancer_statistics for oncology
-   - get_diabetes_surveillance for metabolic disease
-   - get_heart_disease_data for cardiovascular
-   - get_overdose_surveillance for substance-related
-   - get_sti_surveillance / get_tb_surveillance / get_hepatitis_surveillance for infectious disease
+6. Check the dataset description and reporting period before interpreting results.
 ```
 
 ### Dimension 7: Similar & Related Diseases
@@ -361,8 +340,7 @@ Generates comprehensive disease intelligence reports by systematically investiga
 ### Dimension 8: Cancer-Specific Data (if applicable)
 
 ```
-1. mcp__cdc__cdc_health_data(method: "get_cancer_statistics", cancer_type: "CANCER_TYPE")
-   → Incidence, mortality, survival rates
+1. Check cancer registry tables for the relevant cancer type, location and year.
 
 2. mcp__opentargets__opentargets_info(method: "get_disease_targets_summary", diseaseId: "EFO_CANCER_ID", minScore: 0.3, size: 50)
    → Somatic mutation drivers, oncogenes, tumor suppressors
@@ -573,17 +551,16 @@ Every factual claim must include its source inline:
 ### US Prevalence Workflow
 
 ```
-1. mcp__cdc__cdc_health_data(method: "get_chronic_disease_indicators", topic: "DISEASE_TOPIC")
-   → National prevalence, trends over time
+1. mcp__cdc__cdc_health_data(method: "get_available_measures", dataset_name: "places_county_2025")
+   → Select a measure code from this release.
 
-2. mcp__cdc__cdc_health_data(method: "get_places_data", measure: "DISEASE_MEASURE", state: "US")
+2. mcp__cdc__cdc_health_data(method: "get_places_data", measure_id: "DISEASE_MEASURE")
    → County/city-level prevalence maps
 
-3. mcp__cdc__cdc_health_data(method: "get_brfss_data", question: "RISK_FACTOR_QUESTION")
+3. mcp__cdc__cdc_health_data(method: "get_brfss_data", dataset_type: "comprehensive")
    → Risk factor prevalence by demographics
 
-4. mcp__cdc__cdc_health_data(method: "get_mortality_data", cause: "DISEASE_ICD_CODE")
-   → Age-adjusted mortality rates, trends
+4. Check official mortality tables for the requested cause, geography and year.
 ```
 
 ### Demographic Stratification

@@ -61,12 +61,23 @@ Commercial launch planning specialist covering the full journey from regulatory 
 | `search_drugs` | Approval date, indication, formulation |
 | `get_drug_label` | Dosing, administration route (field force implications) |
 
-### `mcp__medicare__medicare_data` / `mcp__medicaid__medicaid_data` (Payer Data)
+### `mcp__medicare__medicare_info`
 
-| Method | Launch strategy use |
-|--------|-------------------|
-| `get_drug_spending` | Revenue trajectory of launch analogs |
-| `get_drug_utilization` | Prescription uptake curves for analogs |
+| Method | Usage |
+|---|---|
+| `search_formulary` | Check a dated formulary entry by `formulary_drug_name` or `ndc_code`. Use `plan_id` and `plan_state` to narrow the match. |
+| `get_asp_pricing` | Look up the CMS payment limit by `hcpcs_code_asp` and optional `quarter`. |
+| `search_spending` | Find reported spending by `spending_drug_name` and `spending_type` (`part_b` or `part_d`). |
+| `get_formulary_trend` | Compare distinct formularies using `rxcui`, `start_month` and `end_month` in YYYYMM format. |
+
+### `mcp__medicaid__medicaid_info`
+
+| Method | Usage |
+|---|---|
+| `get_nadac_pricing` | Look up an acquisition cost benchmark using `drug_name` or `ndc_code`. |
+| `get_drug_utilization` | Query reported utilisation by `state`, `year` and `quarter`. Suppressed values are unknown. |
+| `search_state_formulary` | Check a published list using `state` and `generic_name`. Verify the plan and effective date separately. |
+| `get_drug_rebate_info` | Look up programme participation by `ndc_code`. Rebate amounts are unavailable. |
 
 ---
 

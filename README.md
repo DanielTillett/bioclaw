@@ -26,7 +26,9 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | **Cancer & Dependencies** | [DepMap](https://github.com/DanielTillett/depmap-mcp-server), [cBioPortal](https://github.com/DanielTillett/cbioportal-mcp-server) |
 | **Metabolomics** | [HMDB](https://github.com/DanielTillett/hmdb-mcp-server) |
 | **Pharmacogenomics** | [ClinPGx](https://github.com/DanielTillett/clinpgx-mcp-server) |
-| **Healthcare** | [Medicare](https://github.com/openpharma-org/medicare-mcp), [Medicaid](https://github.com/openpharma-org/medicaid-mcp-server), [CDC](https://github.com/openpharma-org/cdc-mcp), [EU Filings](https://github.com/openpharma-org/eu-filings-mcp-server) |
+| **Healthcare** | [Medicare](https://github.com/DanielTillett/medicare-mcp), [Medicaid](https://github.com/DanielTillett/medicaid-mcp-server), [CDC](https://github.com/DanielTillett/cdc-mcp), [EU Filings](https://github.com/DanielTillett/eu-filings-mcp-server) |
+
+For Healthcare, clone the four linked servers alongside BioClaw. With Node.js 26, run `npm ci && npm test` in each checkout and `npm run test:healthcare` in BioClaw. The tests use offline fixtures and the Medicare snapshots. Set `MEDICARE_MCP_SERVER_PATH`, `MEDICAID_MCP_SERVER_PATH`, `CDC_MCP_SERVER_PATH` and `EU_FILINGS_MCP_SERVER_PATH` in `.env` to the corresponding checkout directories. Keep the Medicare `data/asp` and `data/formulary` directories alongside `build`. Check the dates returned by each source before comparing figures.
 
 For Pharmacogenomics, clone the linked ClinPGx server alongside BioClaw. With Node.js 26, run `npm ci && npm test` there and `npm run test:pharmacogenomics` in BioClaw. The tests run offline. Set `CLINPGX_MCP_SERVER_PATH` in `.env` to the server directory. Live queries use the [ClinPGx API](https://api.clinpgx.org/). Allele lookups also send the public gene symbol to [CPIC](https://api.cpicpgx.org/).
 

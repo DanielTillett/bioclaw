@@ -110,31 +110,16 @@ Searches and retrieves evidence-based clinical practice guidelines from multiple
 | `drug_search` | Search drugs by indication or name | `query`, `limit` |
 | `get_admet` | ADMET/drug-likeness properties | `chembl_id` |
 
-### `mcp__cdc__cdc_health_data` (Public Health Guidelines, Vaccination, Screening)
+### `mcp__cdc__cdc_health_data` (Population health data)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_places_data` | Local disease prevalence by county/ZIP | `measure_id`, `state`, `geography_level` |
-| `get_brfss_data` | Behavioral risk factors | `dataset_type`, `state` |
-| `get_vaccination_coverage` | Vaccination rates by age/vaccine/state | `age_group`, `vaccine_type`, `state` |
-| `get_overdose_surveillance` | Overdose monitoring | `drug_type`, `state` |
-| `get_respiratory_surveillance` | RSV/COVID/flu surveillance | `virus`, `state` |
-| `get_nndss_surveillance` | Notifiable disease tracking | `nndss_disease`, `state` |
-| `get_yrbss_data` | Youth risk behaviors | `topic`, `state` |
-| `get_birth_statistics` | Birth/preterm data | `indicator`, `state` |
-| `get_environmental_health` | Air quality & health impacts | `pollutant`, `state` |
-| `get_immunization_schedule` | Recommended immunization schedules | `age_group`, `vaccine` |
-| `get_screening_guidelines` | Preventive screening recommendations | `condition`, `age_group`, `sex` |
-| `get_travel_health` | Travel health notices and recommendations | `destination`, `disease` |
-| `get_sti_surveillance` | STI surveillance data | `sti_type`, `state` |
-| `get_chronic_disease_indicators` | Chronic disease indicators by state | `indicator`, `state` |
-| `get_cancer_statistics` | Cancer incidence and mortality | `cancer_type`, `state` |
-| `get_mortality_data` | Mortality statistics | `cause`, `state`, `age_group` |
-| `get_nutrition_data` | Nutrition and physical activity data | `indicator`, `state` |
-| `get_maternal_health` | Maternal morbidity/mortality data | `indicator`, `state` |
-| `get_hiv_surveillance` | HIV surveillance data | `indicator`, `state` |
-| `get_tb_surveillance` | Tuberculosis surveillance data | `indicator`, `state` |
-| `get_hepatitis_surveillance` | Viral hepatitis surveillance data | `type`, `state` |
+| Method | Usage |
+|---|---|
+| `get_available_measures` | Look up codes by `dataset_name`, for example `places_county_2025`. |
+| `get_places_data` | Find local prevalence by `measure_id`, `geography_level` and release `year`. The observation year may differ. |
+| `get_brfss_data` | Query survey responses by `dataset_type`, `state` and `year`. |
+| `get_vaccination_coverage` | Check population coverage for `age_group` values `teen`, `pregnant` or `kindergarten`. |
+
+Use these results for population context. Consult the issuing authority for current screening recommendations and immunisation schedules.
 
 ---
 
@@ -152,10 +137,8 @@ Searches and retrieves evidence-based clinical practice guidelines from multiple
    → FDA-approved labeling with dosing, indications, contraindications
 
 3. CDC — Public health / vaccination / screening:
-   mcp__cdc__cdc_health_data(method: "get_screening_guidelines", condition: "condition_name", age_group: "adult")
-   → Preventive screening recommendations
-   mcp__cdc__cdc_health_data(method: "get_immunization_schedule", age_group: "adult")
-   → Current immunization schedule
+   Verify the current screening recommendation with the issuing authority.
+   Check the current immunisation schedule published by the responsible health authority.
 
 4. NLM — ICD coding guidance and terminology:
    mcp__nlm__nlm_ct_codes(method: "icd-10-cm", terms: "condition_name", maxList: 10)
@@ -180,10 +163,9 @@ FDA strategy:
   mcp__fda__fda_info(method: "get_adverse_events", drug_name: "drug_name", limit: 20)
 
 CDC strategy:
-- Use specific data endpoints for public health guidelines
-- Vaccination coverage data to assess guideline adherence
-  mcp__cdc__cdc_health_data(method: "get_vaccination_coverage", age_group: "adult", vaccine_type: "influenza", state: "US")
-  mcp__cdc__cdc_health_data(method: "get_screening_guidelines", condition: "colorectal_cancer", age_group: "adult")
+- Check the issuing authority's current recommendations separately.
+- Use aggregate data only for population context.
+  mcp__cdc__cdc_health_data(method: "get_vaccination_coverage", age_group: "teen", vaccine_type: "hpv")
 
 NLM strategy:
 - Map conditions to ICD codes for guideline context
@@ -421,12 +403,11 @@ NLM strategy:
 
 ```
 1. Retrieve current immunization schedule:
-   mcp__cdc__cdc_health_data(method: "get_immunization_schedule", age_group: "adult")
-   → CDC-recommended immunization schedule
+   Check the current immunisation schedule published by the responsible health authority.
 
 2. Check vaccination coverage in population:
-   mcp__cdc__cdc_health_data(method: "get_vaccination_coverage", age_group: "adult", vaccine_type: "vaccine_name", state: "XX")
-   → Current coverage rates
+   mcp__cdc__cdc_health_data(method: "get_vaccination_coverage", age_group: "teen", vaccine_type: "hpv")
+   → Check the survey period and population before interpreting coverage.
 
 3. Search for guideline updates:
    mcp__pubmed__pubmed_articles(method: "search_advanced", term: "ACIP vaccine_name recommendation", start_date: "2024/01/01", num_results: 10)
@@ -442,16 +423,14 @@ NLM strategy:
 
 ```
 1. Retrieve USPSTF / CDC screening recommendations:
-   mcp__cdc__cdc_health_data(method: "get_screening_guidelines", condition: "cancer_type", age_group: "adult", sex: "female")
-   → Preventive screening recommendation
+   Verify the current screening recommendation with the issuing authority.
 
 2. Search for guideline publication:
    mcp__pubmed__pubmed_articles(method: "search_advanced", term: "USPSTF cancer_type screening recommendation statement", num_results: 10)
    → USPSTF recommendation statement with evidence review
 
 3. Check disease prevalence for risk context:
-   mcp__cdc__cdc_health_data(method: "get_cancer_statistics", cancer_type: "breast", state: "XX")
-   → Cancer incidence/mortality in relevant population
+   Check cancer registry tables for the relevant cancer type, location and year.
 
 4. Map screening to procedure codes:
    mcp__nlm__nlm_ct_codes(method: "hcpcs-LII", terms: "screening_procedure", maxList: 10)

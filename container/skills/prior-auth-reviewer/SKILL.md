@@ -114,7 +114,7 @@ Literature evidence for off-label use requests.
    → Tier, prior auth requirement, step therapy, quantity limits
 
 2. For Medicaid:
-   mcp__medicaid__medicaid_info(method: "search_state_formulary", state: "XX", drug_name: "drug_name")
+   mcp__medicaid__medicaid_info(method: "search_state_formulary", state: "CA", generic_name: "drug_name")
    → State formulary coverage status
 
 3. Check coverage policies:

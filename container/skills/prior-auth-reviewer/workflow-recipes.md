@@ -73,10 +73,10 @@ const validation = {
   provider_specialty: npiResult.results[0]?.taxonomy_description ?? "UNKNOWN",
   diagnosis_valid: icdResult.results.length > 0,
   diagnosis_description: icdResult.results[0]?.name ?? "UNKNOWN",
-  formulary_tier: coverageResult.results[0]?.tier ?? null,
-  pa_required: coverageResult.results[0]?.prior_authorization === "Y",
-  step_therapy: coverageResult.results[0]?.step_therapy === "Y",
-  quantity_limit: coverageResult.results[0]?.quantity_limit === "Y",
+  formulary_tier: coverageResult.formulary_entries[0]?.tier_level ?? null,
+  pa_required: coverageResult.formulary_entries[0]?.prior_authorization ?? null,
+  step_therapy: coverageResult.formulary_entries[0]?.step_therapy ?? null,
+  quantity_limit: coverageResult.formulary_entries[0]?.quantity_limit ?? null,
   timestamp: new Date().toISOString()
 };
 ```
@@ -192,63 +192,54 @@ else:
 
 ---
 
-## Recipe 5: Medicare Coverage Policy Lookup (NCD/LCD by Procedure)
+## Recipe 5: Medicare pricing and formulary context
 
-**Description:** Search for National Coverage Determinations (NCDs) and Local Coverage Determinations (LCDs) relevant to the requested procedure or drug. Uses the Medicare MCP to find applicable policies by CPT/HCPCS code.
+Check the applicable coverage policy separately. Medicare payment limits, spending and Part D formulary entries cannot establish a national or local coverage determination.
 
 ```
 # Step 1: Validate the procedure code
 mcp__nlm__nlm_ct_codes(
   method: "hcpcs-LII",
-  terms: "J0135",            # HCPCS code for adalimumab
+  terms: "J9271",            # HCPCS code for pembrolizumab
   maxList: 5
 )
-# Confirms: J0135 = "Injection, adalimumab, 20 mg"
+# Confirms: J9271 = "Injection, pembrolizumab, 1 mg"
 
 # Step 2: Search Medicare formulary for the drug
 mcp__medicare__medicare_info(
   method: "search_formulary",
-  formulary_drug_name: "adalimumab"
+  formulary_drug_name: "pembrolizumab"
 )
-# Returns: tier, PA flag, step therapy flag, quantity limits
+# A Part D match does not determine Part B coverage.
 
 # Step 3: Check Part B ASP pricing (for buy-and-bill drugs)
 mcp__medicare__medicare_info(
   method: "get_asp_pricing",
-  search_term: "adalimumab"
+  hcpcs_code_asp: "J9271"
 )
-# Returns: ASP per unit, payment limit, effective quarter
+# Check the returned payment limit, dosage and effective quarter.
 
 # Step 4: Check spending data for cost context
 mcp__medicare__medicare_info(
   method: "search_spending",
-  spending_drug_name: "adalimumab",
+  spending_drug_name: "Keytruda",
   spending_type: "part_b"
 )
 
-# Step 5: Assemble coverage determination
+# Step 5: Record the evidence for review
 coverage_policy = {
-  "hcpcs_code": "J0135",
-  "hcpcs_description": "Injection, adalimumab, 20 mg",
+  "hcpcs_code": "J9271",
+  "hcpcs_description": "Injection, pembrolizumab, 1 mg",
   "formulary_status": formulary_result,
   "asp_pricing": asp_result,
   "annual_spending": spending_result,
-  "coverage_conditions": [
-    "Diagnosis must be FDA-approved indication",
-    "Step therapy: must have tried methotrexate for >=3 months",
-    "Quantity limit: 40mg every other week (standard dosing)"
-  ],
-  "ncd_reference": "NCD 110.5 (if applicable)",
-  "lcd_reference": "LCD L38865 (contractor-specific)"
+  "coverage_conditions": null,
+  "ncd_reference": null,
+  "lcd_reference": null
 }
 ```
 
-**Key Parameters:**
-- `hcpcs_code`: the CPT or HCPCS Level II code for the procedure/drug
-- `formulary_drug_name`: generic name for formulary search
-- `spending_type`: `"part_b"` for physician-administered drugs, `"part_d"` for self-administered
-
-**Expected Output:** A `coverage_policy` object containing formulary status, pricing, applicable NCDs/LCDs, and coverage conditions that must be met.
+Use `hcpcs_code_asp` for the payment file and `spending_drug_name` for the brand name in the spending file. Record the source dates. Leave policy fields empty until verified with the responsible payer.
 
 ---
 

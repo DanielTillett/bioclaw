@@ -83,17 +83,14 @@ Evidence-based clinical decision support for drug selection, interaction checkin
 
 ### `mcp__cdc__cdc_health_data` (Population Health)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_places_data` | Local disease prevalence by county/ZIP | `measure_id`, `state`, `geography_level` |
-| `get_brfss_data` | Behavioral risk factors | `dataset_type`, `state` |
-| `get_vaccination_coverage` | Vaccination rates | `age_group`, `vaccine_type`, `state` |
-| `get_overdose_surveillance` | Overdose monitoring | `drug_type`, `state` |
-| `get_respiratory_surveillance` | RSV/COVID/flu surveillance | `virus`, `state` |
-| `get_nndss_surveillance` | Notifiable disease tracking | `nndss_disease`, `state` |
-| `get_yrbss_data` | Youth risk behaviors | `topic`, `state` |
-| `get_birth_statistics` | Birth/preterm data | `indicator`, `state` |
-| `get_environmental_health` | Air quality & health impacts | `pollutant`, `state` |
+| Method | Usage |
+|---|---|
+| `get_available_measures` | Look up codes by `dataset_name`, for example `places_county_2025`. |
+| `get_places_data` | Find local prevalence by `measure_id`, `geography_level` and release `year`. The observation year may differ. |
+| `get_brfss_data` | Query survey responses by `dataset_type`, `state` and `year`. |
+| `get_vaccination_coverage` | Check population coverage for `age_group` values `teen`, `pregnant` or `kindergarten`. |
+
+Use these results for population context. Consult the issuing authority for current screening recommendations and immunisation schedules.
 
 ### `mcp__monarch__monarch_data` (Disease-Phenotype-Gene Associations)
 
@@ -302,11 +299,11 @@ Evidence-based clinical decision support for drug selection, interaction checkin
 ### Surveillance Workflows
 
 ```
-1. mcp__cdc__cdc_health_data(method: "get_respiratory_surveillance", virus: "combined", state: "FL")
-   → Current RSV/COVID/flu activity
+1. mcp__cdc__cdc_health_data(method: "get_respiratory_surveillance", virus: "combined", state: "CA")
+   → Check the surveillance network and most recent reporting date.
 
-2. mcp__cdc__cdc_health_data(method: "get_overdose_surveillance", drug_type: "fentanyl", overdose_geography: "state")
-   → Fentanyl overdose trends by state
+2. mcp__cdc__cdc_health_data(method: "get_overdose_surveillance", drug_type: "fentanyl", overdose_geography: "national")
+   → National fentanyl overdose records
 
 3. mcp__cdc__cdc_health_data(method: "get_nndss_surveillance", nndss_disease: "hepatitis", state: "PA")
    → Hepatitis case surveillance

@@ -33,23 +33,23 @@ Pricing, reimbursement, and payer strategy specialist for drug commercialization
 
 ## Available MCP Tools
 
-### `mcp__medicare__medicare_data` (US Medicare — Part B/D Pricing & Coverage)
+### `mcp__medicare__medicare_info` (US Medicare — Part B/D Pricing & Coverage)
 
-| Method | Market access use |
-|--------|-----------------|
-| `search_drugs` | Find drug in Medicare Part B/D coverage |
-| `get_drug_spending` | Medicare spending per drug (total, per claim, per beneficiary) |
-| `get_drug_utilization` | Prescription volume and trends |
-| `get_nadac` | National Average Drug Acquisition Cost (pharmacy benchmark) |
-| `get_asp` | Average Sales Price (Part B reimbursement rate) |
+| Method | Usage |
+|---|---|
+| `search_formulary` | Check a dated formulary entry by `formulary_drug_name` or `ndc_code`. Use `plan_id` and `plan_state` to narrow the match. |
+| `get_asp_pricing` | Look up the CMS payment limit by `hcpcs_code_asp` and optional `quarter`. |
+| `search_spending` | Find reported spending by `spending_drug_name` and `spending_type` (`part_b` or `part_d`). |
+| `get_formulary_trend` | Compare distinct formularies using `rxcui`, `start_month` and `end_month` in YYYYMM format. |
 
-### `mcp__medicaid__medicaid_data` (US Medicaid — State Coverage & Rebates)
+### `mcp__medicaid__medicaid_info` (US Medicaid — State Coverage & Rebates)
 
-| Method | Market access use |
-|--------|-----------------|
-| `search_drugs` | Medicaid drug utilization by state |
-| `get_drug_utilization` | State-level Rx volume and spending |
-| `get_nadac_pricing` | Pharmacy acquisition cost benchmark |
+| Method | Usage |
+|---|---|
+| `get_nadac_pricing` | Look up an acquisition cost benchmark using `drug_name` or `ndc_code`. |
+| `get_drug_utilization` | Query reported utilisation by `state`, `year` and `quarter`. Suppressed values are unknown. |
+| `search_state_formulary` | Check a published list using `state` and `generic_name`. Verify the plan and effective date separately. |
+| `get_drug_rebate_info` | Look up programme participation by `ndc_code`. Rebate amounts are unavailable. |
 
 ### `mcp__fda__fda_data` (FDA — Regulatory & Orange Book Context)
 
@@ -81,11 +81,16 @@ Pricing, reimbursement, and payer strategy specialist for drug commercialization
 | `search` | Find clinical trials with PRO/QoL endpoints (payer-relevant) |
 | `get_study` | Trial design details for evidence gap analysis |
 
-### `mcp__cdc__cdc_data` (CDC — Disease Burden Context)
+### `mcp__cdc__cdc_health_data` (CDC — Disease Burden Context)
 
-| Method | Market access use |
-|--------|-----------------|
-| `search_data` | Disease prevalence and burden data for budget impact models |
+| Method | Usage |
+|---|---|
+| `get_available_measures` | Look up codes by `dataset_name`, for example `places_county_2025`. |
+| `get_places_data` | Find local prevalence by `measure_id`, `geography_level` and release `year`. The observation year may differ. |
+| `get_brfss_data` | Query survey responses by `dataset_type`, `state` and `year`. |
+| `get_vaccination_coverage` | Check population coverage for `age_group` values `teen`, `pregnant` or `kindergarten`. |
+
+Use these results for population context. Consult the issuing authority for current screening recommendations and immunisation schedules.
 
 ---
 

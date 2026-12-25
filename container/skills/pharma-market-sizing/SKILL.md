@@ -61,23 +61,19 @@ No single source covers all diseases. Use a multi-source approach and cross-refe
 
 ### `mcp__cdc__cdc_health_data` (US Epidemiology — Primary)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_chronic_disease_indicators` | Chronic disease prevalence and incidence | `topic`, `question`, `state`, `limit` |
-| `get_places_data` | Local health data (county/city level) | `measure`, `state`, `year`, `limit` |
-| `get_brfss_data` | Behavioral risk factor survey | `question`, `year`, `state`, `limit` |
-| `get_mortality_data` | Death/mortality statistics by cause | `cause`, `year`, `state`, `limit` |
-| `get_cancer_statistics` | Cancer incidence and mortality | `cancer_type`, `state`, `year`, `limit` |
-| `get_diabetes_surveillance` | Diabetes prevalence indicators | `indicator`, `state`, `year`, `limit` |
-| `get_heart_disease_data` | Heart disease statistics | `indicator`, `state`, `year`, `limit` |
-| `get_wonder_data` | CDC WONDER database queries | `query`, `limit` |
+| Method | Usage |
+|---|---|
+| `get_available_measures` | Look up codes by `dataset_name`, for example `places_county_2025`. |
+| `get_places_data` | Find local prevalence by `measure_id`, `geography_level` and release `year`. The observation year may differ. |
+| `get_brfss_data` | Query survey responses by `dataset_type`, `state` and `year`. |
+| `get_vaccination_coverage` | Check population coverage for `age_group` values `teen`, `pregnant` or `kindergarten`. |
+
+Use these results for population context. Consult the issuing authority for current screening recommendations and immunisation schedules.
 
 **Market sizing usage:**
-- `get_chronic_disease_indicators(topic: "[disease]")` → US prevalence and incidence
-- `get_places_data(measure: "[disease measure]", state: "[state]")` → geographic variation at county level
-- `get_mortality_data(cause: "[disease]")` → burden/severity indicator
-- `get_cancer_statistics(cancer_type: "[cancer]")` → oncology incidence/mortality by state
-- `get_brfss_data(question: "[risk factor]")` → risk factor prevalence for comorbidity analysis
+- Use `get_available_measures(dataset_name: "places_county_2025")` to check which prevalence measures are available.
+- Use `get_brfss_data(dataset_type: "comprehensive")` for survey responses. Check the denominator, subgroup and year before using an estimate.
+- Consult official registry or mortality tables for incidence and cause-specific deaths.
 
 ### `mcp__pubmed__pubmed_articles` (Global Epidemiology via Literature)
 
@@ -170,11 +166,12 @@ No single source covers all diseases. Use a multi-source approach and cross-refe
 
 ### `mcp__medicare__medicare_info` (US Payer — Pricing & Utilization)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `formulary` | Medicare formulary coverage | query varies |
-| `asp_pricing` | Average Sales Price data | query varies |
-| `prescriber_data` | Prescriber utilization patterns | query varies |
+| Method | Usage |
+|---|---|
+| `search_formulary` | Check a dated formulary entry by `formulary_drug_name` or `ndc_code`. Use `plan_id` and `plan_state` to narrow the match. |
+| `get_asp_pricing` | Look up the CMS payment limit by `hcpcs_code_asp` and optional `quarter`. |
+| `search_spending` | Find reported spending by `spending_drug_name` and `spending_type` (`part_b` or `part_d`). |
+| `get_formulary_trend` | Compare distinct formularies using `rxcui`, `start_month` and `end_month` in YYYYMM format. |
 
 **Market sizing usage:**
 - ASP pricing for current therapies → revenue benchmarking
@@ -183,12 +180,12 @@ No single source covers all diseases. Use a multi-source approach and cross-refe
 
 ### `mcp__medicaid__medicaid_info` (Medicaid Coverage & Pricing)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `formulary` | Medicaid formulary coverage | query varies |
-| `nadac_pricing` | National Average Drug Acquisition Cost | query varies |
-| `state_coverage` | State-level coverage data | query varies |
-| `utilization_data` | Drug utilization statistics | query varies |
+| Method | Usage |
+|---|---|
+| `get_nadac_pricing` | Look up an acquisition cost benchmark using `drug_name` or `ndc_code`. |
+| `get_drug_utilization` | Query reported utilisation by `state`, `year` and `quarter`. Suppressed values are unknown. |
+| `search_state_formulary` | Check a published list using `state` and `generic_name`. Verify the plan and effective date separately. |
+| `get_drug_rebate_info` | Look up programme participation by `ndc_code`. Rebate amounts are unavailable. |
 
 **Market sizing usage:**
 - Utilization data → treatment volume proxy for Medicaid population
@@ -204,14 +201,12 @@ No single source covers all diseases. Use a multi-source approach and cross-refe
 Produce a comprehensive epidemiology summary for a disease.
 
 **Step 1: US prevalence/incidence (CDC)**
-- `get_chronic_disease_indicators(topic: "[disease]")` for prevalence and incidence
-- For cancer: `get_cancer_statistics(cancer_type: "[cancer]")`
-- For diabetes: `get_diabetes_surveillance(indicator: "prevalence")`
-- For cardiovascular: `get_heart_disease_data(indicator: "prevalence")`
-- `get_mortality_data(cause: "[disease]")` for mortality burden
+- Use `get_available_measures(dataset_name: "places_county_2025")` to check which prevalence measures are available.
+- Use `get_brfss_data(dataset_type: "comprehensive")` for survey responses. Check the denominator, subgroup and year before using an estimate.
+- Consult official registry or mortality tables for incidence and cause-specific deaths.
 
 **Step 2: Geographic variation (CDC)**
-- `get_places_data(measure: "[disease measure]")` for county/city level variation
+- `get_places_data(measure_id: "[disease measure]")` for county/city level variation
 - Note states/regions with highest and lowest prevalence
 
 **Step 3: Global epidemiology (PubMed)**

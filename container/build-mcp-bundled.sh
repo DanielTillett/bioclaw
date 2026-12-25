@@ -62,6 +62,11 @@ for srv in "${MCP_SERVERS[@]}"; do
     if [ "$srv" = fda ] && [ -f "$srv_path/fda-config.json" ]; then
       cp "$srv_path/fda-config.json" "$dest/"
     fi
+    if [ "$srv" = medicare ]; then
+      mkdir -p "$dest/data/asp" "$dest/data/formulary"
+      cp "$srv_path"/data/asp/*_ASP_Pricing.csv.gz "$dest/data/asp/"
+      cp "$srv_path"/data/formulary/{plans,formulary,??????*_formulary}.txt.gz "$dest/data/formulary/"
+    fi
     staged=$((staged + 1))
     echo "  ✓ ${srv} (from $srv_path)"
   elif [ "$srv" = fda ]; then

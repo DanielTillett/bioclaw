@@ -222,21 +222,23 @@ When a workflow below says "use competitive-intelligence patterns" or "use marke
 
 #### `mcp__medicare__medicare_info` (US Pricing & Access)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `formulary` | Medicare formulary coverage | query varies |
-| `asp_pricing` | Average Sales Price | query varies |
-| `prescriber_data` | Prescriber utilization | query varies |
+| Method | Usage |
+|---|---|
+| `search_formulary` | Check a dated formulary entry by `formulary_drug_name` or `ndc_code`. Use `plan_id` and `plan_state` to narrow the match. |
+| `get_asp_pricing` | Look up the CMS payment limit by `hcpcs_code_asp` and optional `quarter`. |
+| `search_spending` | Find reported spending by `spending_drug_name` and `spending_type` (`part_b` or `part_d`). |
+| `get_formulary_trend` | Compare distinct formularies using `rxcui`, `start_month` and `end_month` in YYYYMM format. |
 
 **BD usage:** Pricing benchmarks for commercial assessment, prescriber data for market penetration estimates.
 
 #### `mcp__medicaid__medicaid_info` (Medicaid Landscape)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `formulary` | Medicaid coverage | query varies |
-| `nadac_pricing` | Acquisition cost data | query varies |
-| `utilization_data` | Drug utilization stats | query varies |
+| Method | Usage |
+|---|---|
+| `get_nadac_pricing` | Look up an acquisition cost benchmark using `drug_name` or `ndc_code`. |
+| `get_drug_utilization` | Query reported utilisation by `state`, `year` and `quarter`. Suppressed values are unknown. |
+| `search_state_formulary` | Check a published list using `state` and `generic_name`. Verify the plan and effective date separately. |
+| `get_drug_rebate_info` | Look up programme participation by `ndc_code`. Rebate amounts are unavailable. |
 
 ---
 

@@ -73,7 +73,7 @@ Pharma/biotech financial analysis specialist connecting drug pipelines to financ
 | `mcp__fda__fda_data` | Approval dates, label changes (catalysts) |
 | `mcp__ctgov__ctgov_data` | Pipeline readouts (binary events) |
 | `mcp__pubmed__pubmed_articles` | Publication catalysts |
-| `mcp__medicare__medicare_data` | Drug spending data (revenue validation) |
+| `mcp__medicare__medicare_info` | Reported Medicare spending as context for revenue estimates |
 
 ---
 

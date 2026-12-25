@@ -79,11 +79,14 @@ Risk management planning, risk-benefit assessment, and risk mitigation strategie
 
 ### `mcp__cdc__cdc_health_data` (Population Risk Data)
 
-| Method | What it does |
-|--------|-------------|
-| `get_places_data` | Local disease prevalence (county/ZIP level) |
-| `get_overdose_surveillance` | Drug overdose monitoring |
-| `get_nndss_surveillance` | Notifiable disease surveillance |
+| Method | Usage |
+|---|---|
+| `get_available_measures` | Look up codes by `dataset_name`, for example `places_county_2025`. |
+| `get_places_data` | Find local prevalence by `measure_id`, `geography_level` and release `year`. The observation year may differ. |
+| `get_brfss_data` | Query survey responses by `dataset_type`, `state` and `year`. |
+| `get_vaccination_coverage` | Check population coverage for `age_group` values `teen`, `pregnant` or `kindergarten`. |
+
+Use these results for population context. Consult the issuing authority for current screening recommendations and immunisation schedules.
 
 ---
 

@@ -959,6 +959,8 @@ def get_real_world_utilization_analysis(
     medicaid_data = []
     total_medicaid_spending = 0
     total_medicaid_prescriptions = 0
+    incomplete_utilization = False
+    seen_utilization = set()
 
     if include_medicaid:
         progress.start_step('medicaid_utilization', "Collecting Medicaid utilization data...")
@@ -981,31 +983,43 @@ def get_real_world_utilization_analysis(
 
         for i, search_name in enumerate(medicaid_search_names):
             try:
-                # Note: State filter now works with the fixed DKAN API
-                util_result = medicaid_info(method='get_drug_utilization', 
-                    drug_name=search_name,
-                    limit=5000  # Get all records (most drugs have <2000 records)
-                )
-
-                if util_result and 'data' in util_result:
-                    records = util_result.get('data', [])
-                    if records:
-                        print(f"  Found {len(records)} Medicaid records for '{search_name}'")
-
+                for offset in range(0, 5000, 1000):
+                    page = medicaid_info(
+                        method='get_drug_utilization', drug_name=search_name,
+                        limit=1000, offset=offset,
+                    )
+                    if not page or 'data' not in page:
+                        incomplete_utilization = True
+                        break
+                    records = page['data']
                     for record in records:
-                        state = record.get('state', '')
-                        if not state:
+                        state = record.get('state')
+                        key = tuple(record.get(k) for k in (
+                            'state', 'ndc', 'year', 'quarter', 'utilization_type'
+                        ))
+                        if not state or state == 'XX' or key in seen_utilization:
                             continue
-
-                        spending = float(record.get('total_amount_reimbursed', record.get('medicaid_amount_reimbursed', 0)) or 0)
-                        prescriptions = int(record.get('number_of_prescriptions', 0) or 0)
-
-                        state_aggregates_medicaid[state]['total_spending'] += spending
-                        state_aggregates_medicaid[state]['total_prescriptions'] += prescriptions
+                        seen_utilization.add(key)
+                        spending = record.get('total_amount_reimbursed')
+                        prescriptions = record.get('number_of_prescriptions')
+                        if spending is None or prescriptions is None:
+                            incomplete_utilization = True
+                            continue
+                        state_aggregates_medicaid[state]['total_spending'] += float(spending)
+                        state_aggregates_medicaid[state]['total_prescriptions'] += int(prescriptions)
+                    count = page.get('meta', {}).get('total_count')
+                    if count is not None and offset + len(records) >= int(count):
+                        break
+                    if len(records) < 1000:
+                        incomplete_utilization |= count is not None
+                        break
+                else:
+                    incomplete_utilization = True
 
                 progress.update_step_progress((i + 1) / len(medicaid_search_names))
 
             except Exception as e:
+                incomplete_utilization = True
                 print(f"    Warning: Error for '{search_name}' Medicaid: {e}")
                 continue
 
@@ -1036,12 +1050,14 @@ def get_real_world_utilization_analysis(
         progress.complete_step("Medicaid data complete")
 
     result['medicaid_utilization'] = {
+        'partial': incomplete_utilization,
         'total_spending': total_medicaid_spending,
         'total_prescriptions': total_medicaid_prescriptions,
         'by_state': medicaid_data,
     }
 
     result['spending_trends']['medicaid'] = {
+        'partial': incomplete_utilization,
         'total_spending': total_medicaid_spending,
         'total_prescriptions': total_medicaid_prescriptions,
         'by_state': medicaid_data,
@@ -1082,14 +1098,14 @@ def get_real_world_utilization_analysis(
                     for record in records:
                         ndc = record.get('ndc', '')
                         # Skip duplicates
-                        if ndc in seen_ndcs:
+                        if ndc in seen_ndcs or record.get('nadac_per_unit') is None:
                             continue
                         seen_ndcs.add(ndc)
 
                         nadac_data.append({
                             'ndc': ndc,
                             'description': record.get('description', record.get('ndc_description', search_name)),
-                            'nadac_per_unit': float(record.get('nadac_per_unit', 0) or 0),
+                            'nadac_per_unit': float(record['nadac_per_unit']),
                             'pricing_unit': record.get('pricing_unit', 'EA'),
                             'effective_date': record.get('effective_date', '')[:10] if record.get('effective_date') else '',
                         })
@@ -1169,15 +1185,15 @@ def get_real_world_utilization_analysis(
                     try:
                         asp_result = medicare_asp_pricing(hcpcs_code_asp=hcpcs['code'])
 
-                        if asp_result and 'data' in asp_result:
-                            data = asp_result.get('data', {})
-                            if data:
+                        if asp_result:
+                            data = asp_result.get('data', asp_result)
+                            if data and data.get('payment_limit') is not None:
                                 asp_data.append({
                                     'hcpcs_code': hcpcs['code'],
                                     'description': hcpcs['description'],
-                                    'asp_price': data.get('asp_price', data.get('payment_limit', 0)),
-                                    'payment_limit': data.get('payment_limit', 0),
-                                    'dosage_descriptor': data.get('dosage_descriptor', ''),
+                                    'asp_price': data.get('asp_price'),
+                                    'payment_limit': data['payment_limit'],
+                                    'dosage_descriptor': data.get('dosage', data.get('dosage_descriptor', '')),
                                     'effective_date': data.get('effective_date', data.get('quarter', '')),
                                 })
 
@@ -1186,9 +1202,9 @@ def get_real_world_utilization_analysis(
                         continue
 
                 if asp_data:
-                    print(f"\n  ASP Pricing ({len(asp_data)} codes):")
+                    print(f"\n  CMS payment limits ({len(asp_data)} codes):")
                     for item in asp_data[:3]:
-                        price = item.get('asp_price') or item.get('payment_limit', 0)
+                        price = item['payment_limit']
                         print(f"    {item['hcpcs_code']}: ${price:.2f} - {item['description'][:40]}")
             else:
                 print("  No HCPCS J-codes found for this drug")
@@ -1322,6 +1338,7 @@ def get_real_world_utilization_analysis(
     # =========================================================================
     fda_recalls = []
     fda_shortages = []
+    fda_adverse_events = []
 
     if include_fda_safety:
         progress.start_step('fda_safety', "Collecting FDA safety data...")
@@ -1398,7 +1415,6 @@ def get_real_world_utilization_analysis(
             print(f"  Warning: Error checking shortages: {e}")
 
         # Check adverse events (FAERS data) - use count aggregation
-        fda_adverse_events = []
         try:
             ae_result = fda_lookup_func(
                 search_term=drug_name,
@@ -1552,6 +1568,7 @@ def get_real_world_utilization_analysis(
         'total_medicare_spending': format_currency(combined_medicare_spending),
         'total_medicare_spending_raw': combined_medicare_spending,
         # Legacy fields for backward compatibility
+        'medicaid_partial': incomplete_utilization,
         'total_medicaid_spending': format_currency(total_medicaid_spending),
         'total_medicaid_spending_raw': total_medicaid_spending,
         'combined_spending': format_currency(combined_medicare_spending + total_medicaid_spending),
