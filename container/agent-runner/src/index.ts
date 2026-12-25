@@ -503,6 +503,7 @@ async function runQuery(
         'mcp__cbioportal__*',
         'mcp__bindingdb__*',
         'mcp__geo__*',
+        'mcp__ncbi__*',
         'mcp__clinpgx__*',
         'mcp__monarch__*',
         'mcp__jaspar__*',
@@ -727,6 +728,13 @@ async function runQuery(
           geo: {
             command: 'node',
             args: ['/tmp/geo-mcp-server/build/index.js'],
+            env: ncbiEnv,
+          },
+        } : {}),
+        ...(fs.existsSync('/tmp/ncbi-mcp-server/build/index.js') ? {
+          ncbi: {
+            command: 'node',
+            args: ['/tmp/ncbi-mcp-server/build/index.js'],
             env: ncbiEnv,
           },
         } : {}),

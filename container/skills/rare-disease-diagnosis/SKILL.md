@@ -129,18 +129,18 @@ Use ClinVar to retrieve known pathogenicity classifications for candidate varian
 
 ### `mcp__ncbi__ncbi_data` (NCBI Gene & OMIM — Gene Details and Genetic Disorders)
 
-Use NCBI for gene details (function, aliases, genomic context), cross-database links (pathways, diseases, literature), and OMIM genetic disorder lookups — the gold standard for Mendelian disease cataloging.
-
 | Method | Rare disease use |
 |--------|-----------------|
 | `search_gene` | Search NCBI Gene database by gene name/keyword |
 | `get_gene` | Get full gene details (function, aliases, location, summary) by NCBI Gene ID |
-| `get_gene_links` | Cross-database links: pathways, diseases, literature for a gene |
-| `search_omim` | CORE: Search OMIM for genetic disorders by keyword (phenotype, gene, syndrome name) |
+| `get_gene_links` | Look up linked IDs for a gene |
+| `search_omim` | Search OMIM for genetic disorders by keyword (phenotype, gene, syndrome name) |
 | `search_protein` | Search NCBI Protein database for additional protein context |
 | `get_protein` | Get protein details by accession |
 
-**OMIM integration**: Use `search_omim` to look up Mendelian disease entries, inheritance patterns, and gene-disease relationships. Cross-reference with Monarch `get_disease_genes` and ClinVar pathogenicity data for comprehensive diagnostic evidence.
+Pass a protein UID or accession as `protein_id` to `get_protein`.
+
+Search with `query` and an optional integer `limit` (1–100, default 10). Pass a `search_gene` result’s `uid` as a string in `gene_id` for `get_gene` or `get_gene_links`. The latter returns linked IDs in `linksets[].linksetdbs[].links` when available. The optional `link_db` defaults to `omim`. Use `pubmed` for literature links. If there are no links, use `get_gene` to distinguish a missing gene from a gene without links. Check the original records before drawing conclusions from a link or OMIM summary.
 
 ### `mcp__gnomad__gnomad_data` (gnomAD Population Genomics)
 

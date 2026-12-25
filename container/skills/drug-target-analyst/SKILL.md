@@ -167,8 +167,10 @@ Drug target identification, validation, and molecular pharmacology analysis. Use
 |--------|-------------|----------------|
 | `search_gene` | Search NCBI Gene database by name/keyword | `query`, `limit` |
 | `get_gene` | Full gene details: function, aliases, location, summary | `gene_id` |
-| `get_gene_links` | Cross-database links: pathways, diseases, literature | `gene_id`, `link_db` |
+| `get_gene_links` | Look up linked IDs for a gene | `gene_id`, `link_db` |
 | `search_omim` | OMIM genetic disorder entries for the target gene | `query`, `limit` |
+
+Search with `query` and an optional integer `limit` (1–100, default 10). Pass a `search_gene` result’s `uid` as a string in `gene_id` for `get_gene` or `get_gene_links`. The latter returns linked IDs in `linksets[].linksetdbs[].links` when available. The optional `link_db` defaults to `omim`. Use `pubmed` for literature links. If there are no links, use `get_gene` to distinguish a missing gene from a gene without links. Check the original records before drawing conclusions from a link or OMIM summary.
 
 ---
 

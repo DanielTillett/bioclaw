@@ -20,12 +20,12 @@ IMAGE_NAME="nanoclaw-agent-mcp"
 TAG="${1:-latest}"
 CONTAINER_RUNTIME="${CONTAINER_RUNTIME:-docker}"
 
-# All 38 MCP server names (must match entrypoint.sh loop)
+# MCP servers to stage from configured checkouts
 MCP_SERVERS=(
   fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem
   biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome
   kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal
-  bindingdb geo clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex
+  bindingdb geo ncbi clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex
 )
 
 echo "=== Staging MCP server build artifacts ==="
