@@ -174,37 +174,24 @@ mcp__chembl__chembl_data({
 })
 ```
 
-### `mcp__clinpgx__clinpgx_data` (PharmGKB / ClinPGx — Pharmacogenomic Dosing)
+### `mcp__clinpgx__clinpgx_data` (Pharmacogenomics)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_gene_drug_pairs` | All gene-drug pair guidelines — PGx-informed dosing recommendations | `gene`, `drug` |
-| `get_guidelines` | CPIC and DPWG dose adjustment guidelines for gene-drug pairs | `source`, `gene` |
-| `get_clinical_annotations` | Clinical annotations linking PGx evidence to drug response | `gene` |
-| `get_drug_labels` | FDA/EMA pharmacogenomic drug labeling (required/recommended testing) | `drug` |
+Use the annotation source and identifier to locate current guidance. Check the full guideline and applicable label before drawing dosing conclusions.
 
-#### ClinPGx Workflow: Pharmacogenomic Dose Adjustments
+| Method | Result | Filters |
+| --- | --- | --- |
+| `get_gene_drug_pairs` | Guideline annotations across sources | At least one of `gene` or `drug` |
+| `get_guidelines` | Guideline annotation metadata | `source` (required) CPIC or DPWG, optional `gene` and `drug` |
+| `get_clinical_annotations` | Summary annotations and evidence levels | At least one of `gene`, `drug` or `rsid` |
+| `get_drug_labels` | Label annotations by regulator | At least one of `gene` or `drug` |
 
-Check ClinPGx for pharmacogenomic dose adjustments before finalizing dosing recommendations:
+All methods accept `limit` (1–100, default 25) and `offset` (default 0). Filters apply together. While `has_more` is true, increase `offset` by `showing`. Annotation totals exclude retired records. Check `excluded_retired` and follow `record_url` for the ClinPGx record. An unresolved gene or drug filter returns an error.
 
 ```
-1. Query gene-drug pair guidelines for the target drug:
-   mcp__clinpgx__clinpgx_data(method="get_gene_drug_pairs", drug="drug_name")
-   → Identify all PGx genes with dosing implications
-
-2. Get CPIC dosing guidelines:
-   mcp__clinpgx__clinpgx_data(method="get_guidelines", source="CPIC", gene="CYP2D6")
-   → Phenotype-specific dose adjustments (PM, IM, NM, UM)
-
-3. Check clinical annotations for evidence strength:
-   mcp__clinpgx__clinpgx_data(method="get_clinical_annotations", gene="CYP2D6")
-   → Level of evidence for PGx-guided dosing
-
-4. Review FDA/EMA labeling for PGx requirements:
-   mcp__clinpgx__clinpgx_data(method="get_drug_labels", drug="drug_name")
-   → Mandatory vs recommended PGx testing before prescribing
-
-5. Integrate PGx dosing adjustment into final dose recommendation
+mcp__clinpgx__clinpgx_data(method="get_gene_drug_pairs", gene="CYP2D6", drug="DRUG_NAME")
+mcp__clinpgx__clinpgx_data(method="get_guidelines", source="CPIC", gene="CYP2D6")
+mcp__clinpgx__clinpgx_data(method="get_clinical_annotations", gene="CYP2D6", drug="DRUG_NAME")
+mcp__clinpgx__clinpgx_data(method="get_drug_labels", drug="DRUG_NAME")
 ```
 
 ### `mcp__hmdb__hmdb_data` (Human Metabolome Database)

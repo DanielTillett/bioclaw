@@ -112,18 +112,23 @@ Use ClinVar to retrieve clinical significance annotations for pharmacogenomic va
 | `combined_search` | Multi-filter: gene + condition + significance (`gene`, `condition`, `significance`, `retmax`, `retstart`) |
 | `get_gene_variants_summary` | Search gene then return summaries, max 50 (`gene`, `limit`) |
 
-### `mcp__clinpgx__clinpgx_data` (PharmGKB / ClinPGx — Core PGx Resource)
+### `mcp__clinpgx__clinpgx_data` (Pharmacogenomics)
 
-| Method | PGx use |
-|--------|---------|
-| `get_gene` | PGx gene info (CYP2D6, CYP2C19, VKORC1, etc.) |
-| `get_guidelines` | CPIC and DPWG clinical guidelines for gene-drug pairs |
-| `get_gene_drug_pairs` | All gene-drug pair guidelines |
-| `get_alleles` | Star alleles for a PGx gene (e.g., CYP2D6 *1-*100+) |
-| `get_clinical_annotations` | Clinical annotations for gene-drug-phenotype |
-| `get_drug_labels` | FDA/EMA pharmacogenomic drug labels |
-| `search_variants` | PGx variant lookup by rsID |
-| `get_chemical` | Drug PGx info |
+Look up public records before reviewing the original guidance. Allele lookups send the gene symbol to CPIC. Missing activity values or records do not establish normal function.
+
+| Method | Result | Filters |
+| --- | --- | --- |
+| `get_gene` | Gene record by symbol | `gene` (required) |
+| `search_genes` | Exact gene symbol or full name | `gene` (required) |
+| `get_chemical` | Chemical record by exact name | `drug` (required) |
+| `get_gene_drug_pairs` | Guideline annotations across sources | At least one of `gene` or `drug` |
+| `get_guidelines` | Guideline annotation metadata | `source` (required) CPIC or DPWG, optional `gene` and `drug` |
+| `get_alleles` | CPIC allele records for a ClinPGx gene | `gene` (required) |
+| `get_clinical_annotations` | Summary annotations and evidence levels | At least one of `gene`, `drug` or `rsid` |
+| `get_drug_labels` | Label annotations by regulator | At least one of `gene` or `drug` |
+| `search_variants` | Variant record by dbSNP identifier | `rsid` (required) |
+
+All methods accept `limit` (1–100, default 25) and `offset` (default 0). Filters apply together. While `has_more` is true, increase `offset` by `showing`. Annotation totals exclude retired records. Check `excluded_retired` and follow `record_url` for the ClinPGx record. An unresolved gene or drug filter returns an error.
 
 ---
 
@@ -254,30 +259,16 @@ When documenting adverse drug reactions linked to PGx variants, standardize to H
 4. Apply dosing recommendation based on phenotype
 ```
 
-### CPIC Guideline-Based Dosing Recommendation
+### Checking guideline and allele records
 
-Use ClinPGx (PharmGKB) as the primary source for CPIC guideline-based dosing:
+Replace `DRUG_NAME` with the exact ClinPGx chemical name. Check the source, gene and drug on each annotation. Review the current source document for applicability and dosing details. The allele table is paginated and cannot establish a patient’s diplotype.
 
 ```
-1. Look up gene information:
-   mcp__clinpgx__clinpgx_data(method="get_gene", gene="CYP2D6")
-   → Gene summary, PharmGKB annotations, clinical importance
-
-2. Get CPIC guidelines for the gene:
-   mcp__clinpgx__clinpgx_data(method="get_guidelines", source="CPIC", gene="CYP2D6")
-   → Full CPIC guideline text, dosing recommendations by phenotype
-
-3. Get star alleles for diplotype interpretation:
-   mcp__clinpgx__clinpgx_data(method="get_alleles", gene="CYP2D6")
-   → Complete allele function table (*1-*100+), activity scores
-
-4. Check clinical annotations for the specific drug:
-   mcp__clinpgx__clinpgx_data(method="get_clinical_annotations", gene="CYP2D6")
-   → Gene-drug-phenotype evidence with clinical significance levels
-
-5. Check FDA drug label for PGx language:
-   mcp__clinpgx__clinpgx_data(method="get_drug_labels", drug="drug_name")
-   → FDA/EMA pharmacogenomic labeling, required/recommended testing
+mcp__clinpgx__clinpgx_data(method="get_gene", gene="CYP2D6")
+mcp__clinpgx__clinpgx_data(method="get_guidelines", source="CPIC", gene="CYP2D6")
+mcp__clinpgx__clinpgx_data(method="get_alleles", gene="CYP2D6")
+mcp__clinpgx__clinpgx_data(method="get_clinical_annotations", gene="CYP2D6", drug="DRUG_NAME")
+mcp__clinpgx__clinpgx_data(method="get_drug_labels", drug="DRUG_NAME")
 ```
 
 ---

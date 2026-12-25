@@ -138,21 +138,20 @@ Generates comprehensive drug research reports with compound disambiguation, evid
 | `get_pathway_info` | Full pathway details | `pathway_id` |
 | `convert_identifiers` | Convert between KEGG and external IDs (DrugBank, PubChem, ChEMBL) | `identifiers`, `source_db`, `target_db` |
 
-### `mcp__clinpgx__clinpgx_data` (Pharmacogenomic Considerations)
+### `mcp__clinpgx__clinpgx_data` (Pharmacogenomics)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_gene_drug_pairs` | PGx considerations for gene-drug pairs | `gene`, `drug` |
-| `get_drug_labels` | PGx labeling requirements for a drug | `drug` |
+Compare label sources and associated guideline records. Check the original regulatory documents for testing requirements.
 
-**ClinPGx workflow:** Check ClinPGx for pharmacogenomic considerations that may affect drug development strategy.
+| Method | Result | Filters |
+| --- | --- | --- |
+| `get_gene_drug_pairs` | Guideline annotations across sources | At least one of `gene` or `drug` |
+| `get_drug_labels` | Label annotations by regulator | At least one of `gene` or `drug` |
+
+All methods accept `limit` (1–100, default 25) and `offset` (default 0). Filters apply together. While `has_more` is true, increase `offset` by `showing`. Annotation totals exclude retired records. Check `excluded_retired` and follow `record_url` for the ClinPGx record. An unresolved gene or drug filter returns an error.
 
 ```
-1. mcp__clinpgx__clinpgx_data(method: "get_drug_labels", drug: "DRUG_NAME")
-   → PGx labeling requirements (FDA, EMA, PMDA)
-
-2. mcp__clinpgx__clinpgx_data(method: "get_gene_drug_pairs", gene: "CYP2D6", drug: "DRUG_NAME")
-   → Specific PGx gene-drug interaction evidence
+mcp__clinpgx__clinpgx_data(method="get_drug_labels", drug="DRUG_NAME")
+mcp__clinpgx__clinpgx_data(method="get_gene_drug_pairs", gene="CYP2D6", drug="DRUG_NAME")
 ```
 
 ### `mcp__biorxiv__biorxiv_info` (Preprints & Emerging Research)

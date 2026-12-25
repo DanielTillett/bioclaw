@@ -83,25 +83,22 @@ Quantitative signal detection and disproportionality analysis for post-market dr
 | `search_advanced` | Filtered search by journal, date range | `term`, `journal`, `start_date`, `end_date`, `num_results` |
 | `get_article_metadata` | Full article metadata for a known PMID | `pmid` |
 
-### `mcp__clinpgx__clinpgx_data` (Pharmacogenomic ADE Risk)
+### `mcp__clinpgx__clinpgx_data` (Pharmacogenomics)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `get_clinical_annotations` | PGx-related adverse drug event risk annotations | `gene`, `drug` |
-| `get_gene_drug_pairs` | Gene-drug interactions that may cause ADEs | `gene`, `drug` |
-| `search_variants` | PGx variants associated with adverse events | `query`, `limit` |
+Check the annotation type and underlying evidence. An association alone cannot establish causality or quantify the risk of an adverse event.
 
-**ClinPGx workflow:** Check ClinPGx for pharmacogenomic variants that increase risk of adverse drug events.
+| Method | Result | Filters |
+| --- | --- | --- |
+| `get_clinical_annotations` | Summary annotations and evidence levels | At least one of `gene`, `drug` or `rsid` |
+| `get_gene_drug_pairs` | Guideline annotations across sources | At least one of `gene` or `drug` |
+| `search_variants` | Variant record by dbSNP identifier | `rsid` (required) |
+
+All methods accept `limit` (1–100, default 25) and `offset` (default 0). Filters apply together. While `has_more` is true, increase `offset` by `showing`. Annotation totals exclude retired records. Check `excluded_retired` and follow `record_url` for the ClinPGx record. An unresolved gene or drug filter returns an error.
 
 ```
-1. mcp__clinpgx__clinpgx_data(method: "get_gene_drug_pairs", gene: "CYP2D6", drug: "DRUG_NAME")
-   → Identify gene-drug pairs with known ADE risk
-
-2. mcp__clinpgx__clinpgx_data(method: "get_clinical_annotations", gene: "CYP2D6", drug: "DRUG_NAME")
-   → Clinical annotations linking PGx variants to adverse outcomes
-
-3. mcp__clinpgx__clinpgx_data(method: "search_variants", query: "DRUG_NAME adverse")
-   → Search for PGx variants associated with drug-specific adverse events
+mcp__clinpgx__clinpgx_data(method="get_gene_drug_pairs", gene="CYP2D6", drug="DRUG_NAME")
+mcp__clinpgx__clinpgx_data(method="get_clinical_annotations", rsid="rs4244285")
+mcp__clinpgx__clinpgx_data(method="search_variants", rsid="rs4244285")
 ```
 
 ### `mcp__chembl__chembl_info` (Mechanism & Bioactivity)

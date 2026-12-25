@@ -93,15 +93,22 @@ Systematic clinical variant interpretation that classifies genetic variants acco
 | `get_gene_expression` | Expression across tissues | `gencodeId`, `tissueSiteDetailId` |
 | `get_median_gene_expression` | Median expression per tissue | `gencodeId`, `tissueSiteDetailId` |
 
-### `mcp__clinpgx__clinpgx_data` (Pharmacogenomic Variant Significance)
+### `mcp__clinpgx__clinpgx_data` (Pharmacogenomics)
 
-| Method | What it does | Key parameters |
-|--------|-------------|----------------|
-| `search_variants` | PGx variant clinical significance lookup | `query`, `gene`, `limit` |
-| `get_clinical_annotations` | Gene-drug-variant clinical annotations (CPIC/DPWG evidence) | `gene`, `variant`, `drug`, `level` |
-| `get_drug_labels` | PGx drug labeling information (FDA/EMA) | `drug`, `gene`, `limit` |
+Use the rsID to distinguish variant records from evidence summaries. A drug response association alone cannot establish disease pathogenicity.
 
-**ClinPGx Workflow:** Check ClinPGx for pharmacogenomic significance of the variant under review. Variants in pharmacogenes (CYP2D6, CYP2C19, DPYD, TPMT, etc.) may carry PGx clinical annotations that inform drug-response phenotypes. Use `search_variants` to determine if the variant has known PGx significance, `get_clinical_annotations` to retrieve gene-drug-variant level evidence, and `get_drug_labels` to identify affected drug labels.
+| Method | Result | Filters |
+| --- | --- | --- |
+| `search_variants` | Variant record by dbSNP identifier | `rsid` (required) |
+| `get_clinical_annotations` | Summary annotations and evidence levels | At least one of `gene`, `drug` or `rsid` |
+| `get_drug_labels` | Label annotations by regulator | At least one of `gene` or `drug` |
+
+All methods accept `limit` (1–100, default 25) and `offset` (default 0). Filters apply together. While `has_more` is true, increase `offset` by `showing`. Annotation totals exclude retired records. Check `excluded_retired` and follow `record_url` for the ClinPGx record. An unresolved gene or drug filter returns an error.
+
+```
+mcp__clinpgx__clinpgx_data(method="search_variants", rsid="rs4244285")
+mcp__clinpgx__clinpgx_data(method="get_clinical_annotations", rsid="rs4244285")
+```
 
 ### `mcp__monarch__monarch_data` (Gene-Disease & Phenotype Associations)
 
