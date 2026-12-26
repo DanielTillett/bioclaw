@@ -66,6 +66,8 @@ export class GroupQueue {
 
     if (state.active) {
       state.pendingMessages = true;
+      if (state.idleWaiting && !state.isTaskContainer)
+        this.closeStdin(groupJid);
       logger.debug({ groupJid }, 'Container active, message queued');
       return;
     }
@@ -148,7 +150,10 @@ export class GroupQueue {
   notifyIdle(groupJid: string): void {
     const state = this.getGroup(groupJid);
     state.idleWaiting = true;
-    if (state.pendingTasks.length > 0) {
+    if (
+      state.pendingTasks.length > 0 ||
+      (state.pendingMessages && !state.isTaskContainer)
+    ) {
       this.closeStdin(groupJid);
     }
   }
@@ -188,6 +193,8 @@ export class GroupQueue {
     try {
       fs.mkdirSync(inputDir, { recursive: true });
       fs.writeFileSync(path.join(inputDir, '_close'), '');
+      // Further input must wait for a new container after the close signal.
+      state.groupFolder = null;
     } catch {
       // ignore
     }
@@ -351,7 +358,7 @@ export class GroupQueue {
     // via idle timeout or container timeout. The --rm flag cleans them up on exit.
     // This prevents WhatsApp reconnection restarts from killing working agents.
     const activeContainers: string[] = [];
-    for (const [jid, state] of this.groups) {
+    for (const state of this.groups.values()) {
       if (state.process && !state.process.killed && state.containerName) {
         activeContainers.push(state.containerName);
       }

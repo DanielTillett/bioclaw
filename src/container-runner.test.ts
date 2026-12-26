@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { exec } from 'child_process';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 
@@ -6,9 +7,11 @@ import { PassThrough } from 'stream';
 const OUTPUT_START_MARKER = '---NANOCLAW_OUTPUT_START---';
 const OUTPUT_END_MARKER = '---NANOCLAW_OUTPUT_END---';
 
+type Config = typeof import('./config.js');
+
 // Mock config
 vi.mock('./config.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./config.js')>()),
+  ...(await importOriginal<Config>()),
   DRUGBANK_DATA_PATH: '',
   CONTAINER_IMAGE: 'nanoclaw-agent:latest',
   CONTAINER_MAX_OUTPUT_SIZE: 10485760,
@@ -121,6 +124,61 @@ describe('container-runner timeout behavior', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  it.each([0, 1])(
+    'settles rejected replies before exit code %i',
+    async (code) => {
+      vi.mocked(exec).mockClear();
+      const onOutput = vi.fn(async () => {
+        throw new Error('offline');
+      });
+      const run = runContainerAgent(testGroup, testInput, () => {}, onOutput);
+      emitOutputMarker(fakeProc, { status: 'success', result: 'reply' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(exec).toHaveBeenCalledOnce();
+      fakeProc.emit('close', code);
+      expect(await run).toMatchObject({
+        status: 'error',
+        error: 'Failed to deliver container output',
+      });
+      expect(onOutput).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('keeps split markers and multibyte characters intact', async () => {
+    const onOutput = vi.fn(async () => {});
+    const run = runContainerAgent(testGroup, testInput, () => {}, onOutput);
+    const output = { status: 'success', result: '🧬 été' };
+    for (const byte of Buffer.from(
+      OUTPUT_START_MARKER + JSON.stringify(output) + OUTPUT_END_MARKER,
+    )) {
+      fakeProc.stdout.push(Buffer.from([byte]));
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    fakeProc.emit('close', 0);
+    expect((await run).status).toBe('success');
+    expect(onOutput).toHaveBeenCalledWith(output);
+  });
+
+  it.each([
+    '',
+    OUTPUT_START_MARKER + '{',
+    OUTPUT_START_MARKER + 'bad' + OUTPUT_END_MARKER,
+  ])(
+    'reports missing or malformed output on clean exit (%s)',
+    async (chunk) => {
+      const run = runContainerAgent(
+        testGroup,
+        testInput,
+        () => {},
+        async () => {},
+      );
+      fakeProc.stdout.push(chunk);
+      await vi.advanceTimersByTimeAsync(1);
+      fakeProc.emit('close', 0);
+      expect((await run).status).toBe('error');
+    },
+  );
 
   it('timeout after output resolves as success', async () => {
     const onOutput = vi.fn(async () => {});

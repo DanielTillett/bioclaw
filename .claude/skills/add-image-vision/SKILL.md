@@ -5,6 +5,8 @@ description: Add image vision to NanoClaw agents. Resizes and processes WhatsApp
 
 # Image Vision Skill
 
+BioClaw already includes image support. If `src/image.ts` and the `parseImageReferences` call in `src/index.ts` are present, skip installation. The bundled patch targets NanoClaw 1.2.8 and can replace newer routing code.
+
 Adds the ability for NanoClaw agents to see and understand images sent via WhatsApp. Images are downloaded, resized with sharp, saved to the group workspace, and passed to the agent as base64-encoded multimodal content blocks.
 
 ## Phase 1: Pre-flight

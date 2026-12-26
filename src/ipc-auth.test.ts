@@ -6,6 +6,8 @@ import {
   getAllTasks,
   getRegisteredGroup,
   getTaskById,
+  migrateLegacyIntervals,
+  updateTask,
   setRegisteredGroup,
 } from './db.js';
 import { processTaskIpc, IpcDeps } from './ipc.js';
@@ -675,4 +677,105 @@ describe('register_group success', () => {
 
     expect(getRegisteredGroup('partial@g.us')).toBeUndefined();
   });
+});
+
+describe('schedule edits', () => {
+  beforeEach(async () => {
+    await processTaskIpc(
+      {
+        type: 'schedule_task',
+        taskId: 'edit-me',
+        targetJid: 'other@g.us',
+        prompt: 'original',
+        schedule_type: 'interval',
+        schedule_value: '60000',
+      },
+      'other-group',
+      false,
+      deps,
+    );
+  });
+
+  it.each(['completed', 'paused'] as const)(
+    'reschedules a %s task without losing a pause',
+    async (status) => {
+      updateTask('edit-me', { status, next_run: null, schedule_type: 'once' });
+      const date = '2030-02-01T13:00:00';
+      await processTaskIpc(
+        { type: 'update_task', taskId: 'edit-me', schedule_value: date },
+        'other-group',
+        false,
+        deps,
+      );
+      expect(getTaskById('edit-me')).toMatchObject({
+        status: status === 'paused' ? 'paused' : 'active',
+        next_run: new Date(date).toISOString(),
+      });
+    },
+  );
+
+  it.each([' 300000', '300000ms'])(
+    'normalises old interval %s only once',
+    (value) => {
+      updateTask('edit-me', { schedule_value: value });
+      migrateLegacyIntervals();
+      expect(getTaskById('edit-me')?.schedule_value).toBe('300000');
+      updateTask('edit-me', { schedule_value: value });
+      migrateLegacyIntervals();
+      expect(getTaskById('edit-me')?.schedule_value).toBe(value);
+    },
+  );
+
+  it('recomputes one-off dates, including a value-only edit', async () => {
+    for (const [i, date] of [
+      '2030-01-01T01:30:00',
+      '2031-02-01T13:00:00',
+    ].entries()) {
+      await processTaskIpc(
+        {
+          type: 'update_task',
+          taskId: 'edit-me',
+          schedule_type: i === 0 ? 'once' : undefined,
+          schedule_value: date,
+        },
+        'other-group',
+        false,
+        deps,
+      );
+      expect(getTaskById('edit-me')?.next_run).toBe(
+        new Date(date).toISOString(),
+      );
+    }
+  });
+
+  it.each([
+    ['once', 'invalid'],
+    ['unknown', '24'],
+    ['cron', ''],
+    ['interval', '1hr'],
+    ['interval', '1.5'],
+    ['interval', '0'],
+    ['interval', '9007199254740992'],
+  ])(
+    'rejects invalid %s schedule %s without a partial update',
+    async (schedule_type, schedule_value) => {
+      const before = getAllTasks();
+      for (const type of ['schedule_task', 'update_task']) {
+        await processTaskIpc(
+          {
+            type,
+            taskId: type === 'update_task' ? 'edit-me' : 'new',
+            targetJid: 'other@g.us',
+            prompt: 'changed',
+            schedule_type,
+            schedule_value,
+          },
+          'other-group',
+          false,
+          deps,
+        );
+      }
+      expect(getAllTasks()).toEqual(before);
+    },
+  );
 });

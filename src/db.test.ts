@@ -8,6 +8,8 @@ import {
   getAllRegisteredGroups,
   getMessagesSince,
   getNewMessages,
+  initialMessageCursor,
+  readMessagePage,
   getTaskById,
   setRegisteredGroup,
   storeChatMetadata,
@@ -480,5 +482,62 @@ describe('registered group isMain', () => {
     const group = groups['group@g.us'];
     expect(group).toBeDefined();
     expect(group.isMain).toBeUndefined();
+  });
+});
+
+describe('delivery cursors', () => {
+  const jid = 'cursor@g.us';
+  const timestamp = '2026-01-01T00:00:00.000Z';
+  function add(id: string, time = timestamp) {
+    storeMessage({
+      id,
+      chat_jid: jid,
+      sender: 'u',
+      sender_name: 'name',
+      content: id,
+      timestamp: time,
+    });
+  }
+  beforeEach(() => storeChatMetadata(jid, timestamp));
+
+  it('delivers late and simultaneous messages once, including after restart', () => {
+    add('first');
+    const first = readMessagePage([jid], initialMessageCursor(), 'Andy');
+    add('second');
+    add('late', '2025-12-31T23:59:59.000Z');
+    add('first');
+    const next = readMessagePage(
+      [jid],
+      JSON.parse(JSON.stringify(first.cursor)),
+      'Andy',
+    );
+    expect(next.messages.map((m) => m.id)).toEqual(['second', 'late']);
+    expect(readMessagePage([jid], next.cursor, 'Andy').messages).toEqual([]);
+  });
+
+  it('retains pending rows and only applies old timestamps to pre-upgrade messages', () => {
+    add('pending', '2026-01-02T00:00:00.000Z');
+    add('seen');
+    const cursor = initialMessageCursor(timestamp);
+    add('new');
+    const first = readMessagePage([jid], cursor, 'Andy', 1);
+    expect(first.messages.map((m) => m.id)).toEqual(['pending']);
+    expect(first.more).toBe(true);
+    expect(
+      readMessagePage([jid], first.cursor, 'Andy').messages.map((m) => m.id),
+    ).toEqual(['new']);
+  });
+
+  it('drains a backlog without skipping the oldest messages', () => {
+    for (let i = 0; i < 401; i++) add(String(i));
+    let cursor = initialMessageCursor();
+    const ids = [];
+    for (const expected of [true, true, false]) {
+      const page = readMessagePage([jid], cursor, 'Andy');
+      ids.push(...page.messages.map((m) => m.id));
+      cursor = page.cursor;
+      expect(page.more).toBe(expected);
+    }
+    expect(ids).toEqual(Array.from({ length: 401 }, (_, i) => String(i)));
   });
 });

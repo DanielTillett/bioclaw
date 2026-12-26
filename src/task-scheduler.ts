@@ -1,8 +1,7 @@
 import { ChildProcess } from 'child_process';
-import { CronExpressionParser } from 'cron-parser';
 import fs from 'fs';
 
-import { ASSISTANT_NAME, SCHEDULER_POLL_INTERVAL, TIMEZONE } from './config.js';
+import { ASSISTANT_NAME, SCHEDULER_POLL_INTERVAL } from './config.js';
 import {
   ContainerOutput,
   runContainerAgent,
@@ -19,6 +18,7 @@ import {
 import { GroupQueue } from './group-queue.js';
 import { resolveGroupFolderPath } from './group-folder.js';
 import { logger } from './logger.js';
+import { nextScheduledTime } from './schedule.js';
 import { RegisteredGroup, ScheduledTask } from './types.js';
 
 /**
@@ -31,35 +31,11 @@ import { RegisteredGroup, ScheduledTask } from './types.js';
 export function computeNextRun(task: ScheduledTask): string | null {
   if (task.schedule_type === 'once') return null;
 
-  const now = Date.now();
-
-  if (task.schedule_type === 'cron') {
-    const interval = CronExpressionParser.parse(task.schedule_value, {
-      tz: TIMEZONE,
-    });
-    return interval.next().toISOString();
-  }
-
-  if (task.schedule_type === 'interval') {
-    const ms = parseInt(task.schedule_value, 10);
-    if (!ms || ms <= 0) {
-      // Guard against malformed interval that would cause an infinite loop
-      logger.warn(
-        { taskId: task.id, value: task.schedule_value },
-        'Invalid interval value',
-      );
-      return new Date(now + 60_000).toISOString();
-    }
-    // Anchor to the scheduled time, not now, to prevent drift.
-    // Skip past any missed intervals so we always land in the future.
-    let next = new Date(task.next_run!).getTime() + ms;
-    while (next <= now) {
-      next += ms;
-    }
-    return new Date(next).toISOString();
-  }
-
-  return null;
+  return nextScheduledTime(
+    task.schedule_type,
+    task.schedule_value,
+    task.next_run,
+  );
 }
 
 export interface SchedulerDependencies {
@@ -83,13 +59,15 @@ async function runTask(
   let groupDir: string;
   try {
     groupDir = resolveGroupFolderPath(task.group_folder);
+    // Reject malformed legacy schedules before starting a container.
+    computeNextRun(task);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     // Stop retry churn for malformed legacy rows.
     updateTask(task.id, { status: 'paused' });
     logger.error(
       { taskId: task.id, groupFolder: task.group_folder, error },
-      'Task has invalid group folder',
+      'Task has invalid group folder or schedule',
     );
     logTaskRun({
       task_id: task.id,
@@ -101,19 +79,9 @@ async function runTask(
     });
     return;
   }
-  fs.mkdirSync(groupDir, { recursive: true });
-
-  logger.info(
-    { taskId: task.id, group: task.group_folder },
-    'Running scheduled task',
-  );
-
-  const groups = deps.registeredGroups();
-  const group = Object.values(groups).find(
-    (g) => g.folder === task.group_folder,
-  );
-
-  if (!group) {
+  const group = deps.registeredGroups()[task.chat_jid];
+  if (!group || group.folder !== task.group_folder) {
+    updateTask(task.id, { status: 'paused' });
     logger.error(
       { taskId: task.id, groupFolder: task.group_folder },
       'Group not found for task',
@@ -128,6 +96,12 @@ async function runTask(
     });
     return;
   }
+
+  fs.mkdirSync(groupDir, { recursive: true });
+  logger.info(
+    { taskId: task.id, group: task.group_folder },
+    'Running scheduled task',
+  );
 
   // Update tasks snapshot for container to read (filtered by group)
   const isMain = group.isMain === true;
@@ -187,9 +161,9 @@ async function runTask(
           result = streamedOutput.result;
           // Forward result to user (sendMessage handles formatting)
           await deps.sendMessage(task.chat_jid, streamedOutput.result);
-          scheduleClose();
         }
         if (streamedOutput.status === 'success') {
+          scheduleClose();
           deps.queue.notifyIdle(task.chat_jid);
         }
         if (streamedOutput.status === 'error') {
@@ -217,6 +191,9 @@ async function runTask(
     logger.error({ taskId: task.id, error }, 'Task failed');
   }
 
+  // The user may have cancelled or rescheduled this task while it ran.
+  const current = getTaskById(task.id);
+  if (!current) return;
   const durationMs = Date.now() - startTime;
 
   logTaskRun({
@@ -227,6 +204,13 @@ async function runTask(
     result,
     error,
   });
+
+  if (
+    current.next_run !== task.next_run ||
+    current.schedule_type !== task.schedule_type ||
+    current.schedule_value !== task.schedule_value
+  )
+    return;
 
   const nextRun = computeNextRun(task);
   const resultSummary = error
@@ -255,15 +239,18 @@ export function startSchedulerLoop(deps: SchedulerDependencies): void {
       }
 
       for (const task of dueTasks) {
-        // Re-check task status in case it was paused/cancelled
-        const currentTask = getTaskById(task.id);
-        if (!currentTask || currentTask.status !== 'active') {
-          continue;
-        }
-
-        deps.queue.enqueueTask(currentTask.chat_jid, currentTask.id, () =>
-          runTask(currentTask, deps),
-        );
+        deps.queue.enqueueTask(task.chat_jid, task.id, async () => {
+          // A task can spend several polling cycles behind other work.
+          const current = getTaskById(task.id);
+          if (
+            !current ||
+            current.status !== 'active' ||
+            !current.next_run ||
+            current.next_run > new Date().toISOString()
+          )
+            return;
+          await runTask(current, deps);
+        });
       }
     } catch (err) {
       logger.error({ err }, 'Error in scheduler loop');

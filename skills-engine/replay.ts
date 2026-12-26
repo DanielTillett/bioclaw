@@ -3,8 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { BASE_DIR, NANOCLAW_DIR } from './constants.js';
-import { copyDir } from './fs-utils.js';
+import { BASE_DIR } from './constants.js';
 import { readManifest } from './manifest.js';
 import { mergeFile } from './merge.js';
 import { loadPathRemap, resolvePathRemap } from './path-remap.js';

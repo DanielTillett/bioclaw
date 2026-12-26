@@ -6,7 +6,6 @@ import path from 'path';
 
 import { clearBackup, createBackup, restoreBackup } from './backup.js';
 import { NANOCLAW_DIR, STATE_FILE } from './constants.js';
-import { copyDir } from './fs-utils.js';
 import { isCustomizeActive } from './customize.js';
 import { initNanoclawDir } from './init.js';
 import { executeFileOps } from './file-ops.js';
@@ -44,7 +43,7 @@ export async function applySkill(skillDir: string): Promise<ApplyResult> {
   if (!fs.existsSync(statePath)) {
     initNanoclawDir();
   }
-  const currentState = readState();
+  readState();
 
   // Check skills system version compatibility
   const sysCheck = checkSystemVersion(manifest);

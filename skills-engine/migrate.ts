@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
-import { BASE_DIR, CUSTOM_DIR, NANOCLAW_DIR } from './constants.js';
+import { BASE_DIR, CUSTOM_DIR } from './constants.js';
 import { initNanoclawDir } from './init.js';
 import { recordCustomModification } from './state.js';
 

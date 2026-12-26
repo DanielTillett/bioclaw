@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { _initTestDatabase, createTask, getTaskById } from './db.js';
+import {
+  _initTestDatabase,
+  createTask,
+  getTaskById,
+  updateTask,
+  deleteTask,
+} from './db.js';
 import {
   _resetSchedulerLoopForTests,
   computeNextRun,
@@ -51,6 +57,45 @@ describe('task scheduler', () => {
     const task = getTaskById('task-invalid-folder');
     expect(task?.status).toBe('paused');
   });
+
+  it.each(['pause', 'cancel', 'reschedule'])(
+    'rechecks a queued task after %s',
+    async (change) => {
+      createTask({
+        id: 'queued',
+        group_folder: '../../invalid',
+        chat_jid: 'group@g.us',
+        prompt: 'test',
+        schedule_type: 'interval',
+        schedule_value: '10000',
+        context_mode: 'isolated',
+        next_run: new Date(Date.now() - 1000).toISOString(),
+        status: 'active',
+        created_at: new Date().toISOString(),
+      });
+      let run!: () => Promise<void>;
+      startSchedulerLoop({
+        registeredGroups: () => ({}),
+        getSessions: () => ({}),
+        queue: {
+          enqueueTask: (_jid: string, _id: string, fn: typeof run) => {
+            run = fn;
+          },
+        } as any,
+        onProcess: () => {},
+        sendMessage: async () => {},
+      });
+      if (change === 'pause') updateTask('queued', { status: 'paused' });
+      if (change === 'cancel') deleteTask('queued');
+      if (change === 'reschedule')
+        updateTask('queued', {
+          next_run: new Date(Date.now() + 60000).toISOString(),
+        });
+      const before = getTaskById('queued');
+      await run();
+      expect(getTaskById('queued')).toEqual(before);
+    },
+  );
 
   it('computeNextRun anchors interval tasks to scheduled time to prevent drift', () => {
     const scheduledTime = new Date(Date.now() - 2000).toISOString(); // 2s ago

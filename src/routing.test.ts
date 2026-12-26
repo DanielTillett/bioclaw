@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import { _initTestDatabase, getAllChats, storeChatMetadata } from './db.js';
-import { getAvailableGroups, _setRegisteredGroups } from './index.js';
+import { _initTestDatabase, storeChatMetadata, storeMessage } from './db.js';
+import { ASSISTANT_NAME } from './config.js';
+import {
+  getAvailableGroups,
+  _setRegisteredGroups,
+  pendingForGroup,
+} from './index.js';
 
 beforeEach(() => {
   _initTestDatabase();
@@ -166,5 +171,38 @@ describe('getAvailableGroups', () => {
   it('returns empty array when no chats exist', () => {
     const groups = getAvailableGroups();
     expect(groups).toHaveLength(0);
+  });
+});
+
+describe('triggered delivery', () => {
+  it('keeps bounded context and a trigger after a full page of non-trigger messages', () => {
+    const jid = 'group@g.us';
+    const timestamp = '2026-12-15T12:00:00Z';
+    const group = {
+      name: 'Group',
+      folder: 'group',
+      trigger: 'always',
+      added_at: timestamp,
+    };
+    storeChatMetadata(jid, timestamp);
+    const add = (id: string, content: string) =>
+      storeMessage({
+        id,
+        chat_jid: jid,
+        sender: 'u',
+        sender_name: 'User',
+        timestamp,
+        content,
+        is_from_me: true,
+      });
+    for (let i = 0; i < 201; i++) add(String(i), 'context');
+    expect(pendingForGroup(jid, group).messages).toHaveLength(0);
+    add('trigger', `@${ASSISTANT_NAME} hello`);
+    add('follow-up', 'next');
+    const page = pendingForGroup(jid, group);
+    expect(page.messages).toHaveLength(200);
+    expect(page.messages[0].id).toBe('2');
+    expect(page.messages.at(-1)?.id).toBe('trigger');
+    expect(page.more).toBe(true);
   });
 });

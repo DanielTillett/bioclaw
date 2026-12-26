@@ -6,7 +6,6 @@ import {
   BACKUP_DIR,
   BASE_DIR,
   BASE_INCLUDES,
-  NANOCLAW_DIR,
 } from './constants.js';
 import { isGitRepo } from './merge.js';
 import { writeState } from './state.js';
@@ -26,7 +25,6 @@ const BASE_EXCLUDES = [
 
 export function initNanoclawDir(): void {
   const projectRoot = process.cwd();
-  const nanoclawDir = path.join(projectRoot, NANOCLAW_DIR);
   const baseDir = path.join(projectRoot, BASE_DIR);
 
   // Create structure

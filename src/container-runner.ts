@@ -480,6 +480,12 @@ export async function runContainerAgent(
     let stderrTruncated = false;
 
     // Pass secrets via stdin (never written to disk or mounted as files)
+    container.stdin.on('error', (err) => {
+      logger.warn(
+        { group: group.name, err },
+        'Failed to write container input',
+      );
+    });
     input.secrets = readSecrets();
     container.stdin.write(JSON.stringify(input));
     container.stdin.end();
@@ -491,9 +497,9 @@ export async function runContainerAgent(
     let newSessionId: string | undefined;
     let outputChain = Promise.resolve();
 
-    container.stdout.on('data', (data) => {
-      const chunk = data.toString();
-
+    let outputError: string | undefined;
+    container.stdout.setEncoding('utf8');
+    container.stdout.on('data', (chunk: string) => {
       // Always accumulate for logging
       if (!stdoutTruncated) {
         const remaining = CONTAINER_MAX_OUTPUT_SIZE - stdout.length;
@@ -524,6 +530,12 @@ export async function runContainerAgent(
 
           try {
             const parsed: ContainerOutput = JSON.parse(jsonStr);
+            if (
+              (parsed.status !== 'success' && parsed.status !== 'error') ||
+              (parsed.result !== null && typeof parsed.result !== 'string')
+            ) {
+              throw new Error('Invalid container output shape');
+            }
             if (parsed.newSessionId) {
               newSessionId = parsed.newSessionId;
             }
@@ -532,13 +544,28 @@ export async function runContainerAgent(
             resetTimeout();
             // Call onOutput for all markers (including null results)
             // so idle timers start even for "silent" query completions.
-            outputChain = outputChain.then(() => onOutput(parsed));
+            outputChain = outputChain
+              .then(() => onOutput(parsed))
+              .catch((err) => {
+                outputError = 'Failed to deliver container output';
+                logger.error({ group: group.name, err }, outputError);
+                stop();
+              });
           } catch (err) {
-            logger.warn(
-              { group: group.name, error: err },
-              'Failed to parse streamed output chunk',
-            );
+            outputError = 'Failed to parse streamed output';
+            logger.warn({ group: group.name, err }, outputError);
+            stop();
           }
+        }
+        // Keep a partial marker between chunks, never the entire diagnostic stream.
+        if (startIdx === -1) {
+          parseBuffer = parseBuffer.slice(1 - OUTPUT_START_MARKER.length);
+        } else if (parseBuffer.length - startIdx > CONTAINER_MAX_OUTPUT_SIZE) {
+          outputError = 'Container output exceeds the size limit';
+          stop();
+          parseBuffer = '';
+        } else {
+          parseBuffer = parseBuffer.slice(startIdx);
         }
       }
     });
@@ -572,11 +599,14 @@ export async function runContainerAgent(
     // graceful _close sentinel has time to trigger before the hard kill fires.
     const timeoutMs = Math.max(configTimeout, IDLE_TIMEOUT + 30_000);
 
-    const killOnTimeout = () => {
-      timedOut = true;
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      clearTimeout(timeout);
       logger.error(
         { group: group.name, containerName },
-        'Container timeout, stopping gracefully',
+        'Stopping container after timeout or output failure',
       );
       exec(stopContainer(containerName), { timeout: 15000 }, (err) => {
         if (err) {
@@ -589,16 +619,33 @@ export async function runContainerAgent(
       });
     };
 
+    const killOnTimeout = () => {
+      timedOut = true;
+      stop();
+    };
     let timeout = setTimeout(killOnTimeout, timeoutMs);
 
     // Reset the timeout whenever there's activity (streaming output)
     const resetTimeout = () => {
+      if (stopping) return;
       clearTimeout(timeout);
       timeout = setTimeout(killOnTimeout, timeoutMs);
     };
 
-    container.on('close', (code) => {
+    const finish = async (code: number | null) => {
+      stopping = true;
       clearTimeout(timeout);
+      // Wait even on failure so the router knows whether a reply was sent.
+      await outputChain;
+      if (outputError || parseBuffer.startsWith(OUTPUT_START_MARKER)) {
+        resolve({
+          status: 'error',
+          result: null,
+          error: outputError ?? 'Incomplete container output',
+          newSessionId,
+        });
+        return;
+      }
       const duration = Date.now() - startTime;
 
       if (timedOut) {
@@ -625,13 +672,7 @@ export async function runContainerAgent(
             { group: group.name, containerName, duration, code },
             'Container timed out after output (idle cleanup)',
           );
-          outputChain.then(() => {
-            resolve({
-              status: 'success',
-              result: null,
-              newSessionId,
-            });
-          });
+          resolve({ status: 'success', result: null, newSessionId });
           return;
         }
 
@@ -727,27 +768,24 @@ export async function runContainerAgent(
         return;
       }
 
-      // Streaming mode: wait for output chain to settle, return completion marker
       if (onOutput) {
-        outputChain.then(() => {
-          logger.info(
-            { group: group.name, duration, newSessionId },
-            'Container completed (streaming mode)',
-          );
+        if (!hadStreamingOutput) {
           resolve({
-            status: 'success',
+            status: 'error',
             result: null,
-            newSessionId,
+            error: 'Container exited without output',
           });
-        });
+        } else {
+          resolve({ status: 'success', result: null, newSessionId });
+        }
         return;
       }
 
       // Legacy mode: parse the last output marker pair from accumulated stdout
       try {
         // Extract JSON between sentinel markers for robust parsing
-        const startIdx = stdout.indexOf(OUTPUT_START_MARKER);
-        const endIdx = stdout.indexOf(OUTPUT_END_MARKER);
+        const startIdx = stdout.lastIndexOf(OUTPUT_START_MARKER);
+        const endIdx = stdout.lastIndexOf(OUTPUT_END_MARKER);
 
         let jsonLine: string;
         if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
@@ -790,6 +828,18 @@ export async function runContainerAgent(
           error: `Failed to parse container output: ${err instanceof Error ? err.message : String(err)}`,
         });
       }
+    };
+
+    container.on('close', (code) => {
+      finish(code).catch((err) => {
+        logger.error({ group: group.name, err }, 'Failed to finish container');
+        resolve({
+          status: 'error',
+          result: null,
+          error: 'Failed to finish container',
+          newSessionId,
+        });
+      });
     });
 
     container.on('error', (err) => {
@@ -849,7 +899,7 @@ export function writeGroupsSnapshot(
   groupFolder: string,
   isMain: boolean,
   groups: AvailableGroup[],
-  registeredJids: Set<string>,
+  _registeredJids: Set<string>,
 ): void {
   const groupIpcDir = resolveGroupIpcPath(groupFolder);
   fs.mkdirSync(groupIpcDir, { recursive: true });

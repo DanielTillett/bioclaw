@@ -72,7 +72,7 @@ function createClient(name: string): Promise<McpClient> {
         } else {
           reject(new Error(`Init failed: ${JSON.stringify(resp.error)}`));
         }
-      } catch (e) {
+      } catch {
         reject(new Error(`Parse error on init: ${line}`));
       }
     });

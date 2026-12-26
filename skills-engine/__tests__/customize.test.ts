@@ -13,7 +13,6 @@ import {
   setupNanoclawDir,
   createMinimalState,
   cleanup,
-  writeState,
 } from './test-helpers.js';
 import {
   readState,

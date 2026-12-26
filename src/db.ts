@@ -150,6 +150,31 @@ export function initDatabase(): void {
 
   // Migrate from JSON files if they exist
   migrateJsonState();
+  migrateLegacyIntervals();
+}
+
+// Preserve the period previously used by parseInt for existing schedules only.
+export function migrateLegacyIntervals(): void {
+  const key = 'normalised_interval_values_v1';
+  if (getRouterState(key)) return;
+  db.transaction(() => {
+    const rows = db
+      .prepare(
+        "SELECT id, schedule_value FROM scheduled_tasks WHERE schedule_type = 'interval'",
+      )
+      .all() as Pick<ScheduledTask, 'id' | 'schedule_value'>[];
+    for (const row of rows) {
+      const ms = Number.parseInt(row.schedule_value, 10);
+      if (
+        Number.isSafeInteger(ms) &&
+        ms > 0 &&
+        String(ms) !== row.schedule_value
+      ) {
+        updateTask(row.id, { schedule_value: String(ms) });
+      }
+    }
+    setRouterState(key, '1');
+  })();
 }
 
 /** @internal - for tests only. Creates a fresh in-memory database. */
@@ -262,7 +287,11 @@ export function setLastGroupSync(): void {
  */
 export function storeMessage(msg: NewMessage): void {
   db.prepare(
-    `INSERT OR REPLACE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, is_bot_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, is_bot_message)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id, chat_jid) DO UPDATE SET
+       sender = excluded.sender, sender_name = excluded.sender_name, content = excluded.content,
+       timestamp = excluded.timestamp, is_from_me = excluded.is_from_me, is_bot_message = excluded.is_bot_message`,
   ).run(
     msg.id,
     msg.chat_jid,
@@ -288,18 +317,59 @@ export function storeMessageDirect(msg: {
   is_from_me: boolean;
   is_bot_message?: boolean;
 }): void {
-  db.prepare(
-    `INSERT OR REPLACE INTO messages (id, chat_jid, sender, sender_name, content, timestamp, is_from_me, is_bot_message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    msg.id,
-    msg.chat_jid,
-    msg.sender,
-    msg.sender_name,
-    msg.content,
-    msg.timestamp,
-    msg.is_from_me ? 1 : 0,
-    msg.is_bot_message ? 1 : 0,
-  );
+  storeMessage(msg);
+}
+
+// Delivery follows insertion order. Channel timestamps can tie or arrive late.
+// Replayed message IDs keep their original rowid through the upsert above.
+export interface MessageCursor {
+  sequence: number;
+  legacy?: { timestamp: string; through: number };
+}
+
+export function initialMessageCursor(timestamp = ''): MessageCursor {
+  if (!timestamp) return { sequence: 0 };
+  const through = db
+    .prepare('SELECT coalesce(max(rowid), 0) FROM messages')
+    .pluck()
+    .get() as number;
+  return { sequence: 0, legacy: { timestamp, through } };
+}
+
+export function readMessagePage(
+  jids: string[],
+  cursor: MessageCursor,
+  botPrefix: string,
+  limit = 200,
+) {
+  const empty = { messages: [] as NewMessage[], cursor, more: false };
+  if (!jids.length) return empty;
+  const legacy = cursor.legacy;
+  const rows = db
+    .prepare(
+      `
+    SELECT rowid AS sequence, id, chat_jid, sender, sender_name, content, timestamp, is_from_me
+    FROM messages
+    WHERE rowid > ? AND chat_jid IN (${jids.map(() => '?').join(',')})
+      ${legacy ? 'AND (rowid > ? OR timestamp > ?)' : ''}
+      AND is_bot_message = 0 AND content NOT LIKE ? AND content != ''
+    ORDER BY rowid LIMIT ?
+  `,
+    )
+    .all(
+      cursor.sequence,
+      ...jids,
+      ...(legacy ? [legacy.through, legacy.timestamp] : []),
+      `${botPrefix}:%`,
+      limit + 1,
+    ) as (NewMessage & { sequence: number })[];
+  if (!rows.length) return empty;
+  const more = rows.length > limit;
+  if (more) rows.pop();
+  const sequence = rows[rows.length - 1].sequence;
+  const next: MessageCursor = { sequence };
+  if (legacy && sequence < legacy.through) next.legacy = legacy;
+  return { messages: rows as NewMessage[], cursor: next, more };
 }
 
 export function getNewMessages(

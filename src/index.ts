@@ -14,6 +14,7 @@ import {
   getRegisteredChannelNames,
 } from './channels/registry.js';
 import {
+  type AvailableGroup,
   ContainerOutput,
   runContainerAgent,
   writeGroupsSnapshot,
@@ -28,8 +29,9 @@ import {
   getAllRegisteredGroups,
   getAllSessions,
   getAllTasks,
-  getMessagesSince,
-  getNewMessages,
+  initialMessageCursor,
+  MessageCursor,
+  readMessagePage,
   getRouterState,
   initDatabase,
   setRegisteredGroup,
@@ -56,23 +58,38 @@ import { logger } from './logger.js';
 // Re-export for backwards compatibility during refactor
 export { escapeXml, formatMessages } from './router.js';
 
-let lastTimestamp = '';
+let seen: MessageCursor = { sequence: 0 };
 let sessions: Record<string, string> = {};
 let registeredGroups: Record<string, RegisteredGroup> = {};
-let lastAgentTimestamp: Record<string, string> = {};
+let delivered: Record<string, MessageCursor> = {};
 let messageLoopRunning = false;
 
 const channels: Channel[] = [];
 const queue = new GroupQueue();
 
 function loadState(): void {
-  lastTimestamp = getRouterState('last_timestamp') || '';
-  const agentTs = getRouterState('last_agent_timestamp');
   try {
-    lastAgentTimestamp = agentTs ? JSON.parse(agentTs) : {};
-  } catch {
-    logger.warn('Corrupted last_agent_timestamp in DB, resetting');
-    lastAgentTimestamp = {};
+    const saved = getRouterState('message_cursors');
+    if (saved) {
+      ({ seen, delivered } = JSON.parse(saved));
+    } else {
+      // Apply the old timestamp cut-offs only to rows present at upgrade.
+      seen = initialMessageCursor(getRouterState('last_timestamp'));
+      const timestamps: Record<string, string> = JSON.parse(
+        getRouterState('last_agent_timestamp') || '{}',
+      );
+      delivered = Object.fromEntries(
+        Object.entries(timestamps).map(([jid, ts]) => [
+          jid,
+          initialMessageCursor(ts),
+        ]),
+      );
+      saveState();
+    }
+  } catch (err) {
+    logger.warn({ err }, 'Corrupted message cursors, resetting');
+    seen = { sequence: 0 };
+    delivered = {};
   }
   sessions = getAllSessions();
   registeredGroups = getAllRegisteredGroups();
@@ -83,8 +100,7 @@ function loadState(): void {
 }
 
 function saveState(): void {
-  setRouterState('last_timestamp', lastTimestamp);
-  setRouterState('last_agent_timestamp', JSON.stringify(lastAgentTimestamp));
+  setRouterState('message_cursors', JSON.stringify({ seen, delivered }));
 }
 
 function registerGroup(jid: string, group: RegisteredGroup): void {
@@ -115,7 +131,7 @@ function registerGroup(jid: string, group: RegisteredGroup): void {
  * Get available groups list for the agent.
  * Returns groups ordered by most recent activity.
  */
-export function getAvailableGroups(): import('./container-runner.js').AvailableGroup[] {
+export function getAvailableGroups(): AvailableGroup[] {
   const chats = getAllChats();
   const registeredJids = new Set(Object.keys(registeredGroups));
 
@@ -136,6 +152,35 @@ export function _setRegisteredGroups(
   registeredGroups = groups;
 }
 
+export function pendingForGroup(chatJid: string, group: RegisteredGroup) {
+  let cursor = delivered[chatJid] ?? initialMessageCursor();
+  let page = readMessagePage([chatJid], cursor, ASSISTANT_NAME);
+  if (group.isMain || group.requiresTrigger === false) return page;
+
+  const allowlist = loadSenderAllowlist();
+  const isTrigger = (m: NewMessage) =>
+    TRIGGER_PATTERN.test(m.content.trim()) &&
+    (m.is_from_me || isTriggerAllowed(chatJid, m.sender, allowlist));
+
+  // Retain recent context without discarding a trigger at a page boundary.
+  let context: NewMessage[] = [];
+  while (true) {
+    const trigger = page.messages.findIndex(isTrigger);
+    if (trigger >= 0) {
+      const before = Math.min(context.length, 199 - trigger);
+      if (before > 0) {
+        page = readMessagePage([chatJid], cursor, ASSISTANT_NAME, 200 - before);
+        page.messages.unshift(...context.slice(-before));
+      }
+      return page;
+    }
+    if (!page.more) return { ...page, messages: [] };
+    context = page.messages;
+    cursor = page.cursor;
+    page = readMessagePage([chatJid], cursor, ASSISTANT_NAME);
+  }
+}
+
 /**
  * Process all pending messages for a group.
  * Called by the GroupQueue when it's this group's turn.
@@ -150,36 +195,17 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
     return true;
   }
 
-  const isMainGroup = group.isMain === true;
-
-  const sinceTimestamp = lastAgentTimestamp[chatJid] || '';
-  const missedMessages = getMessagesSince(
-    chatJid,
-    sinceTimestamp,
-    ASSISTANT_NAME,
-  );
-
-  if (missedMessages.length === 0) return true;
-
-  // For non-main groups, check if trigger is required and present
-  if (!isMainGroup && group.requiresTrigger !== false) {
-    const allowlistCfg = loadSenderAllowlist();
-    const hasTrigger = missedMessages.some(
-      (m) =>
-        TRIGGER_PATTERN.test(m.content.trim()) &&
-        (m.is_from_me || isTriggerAllowed(chatJid, m.sender, allowlistCfg)),
-    );
-    if (!hasTrigger) return true;
-  }
+  const pending = pendingForGroup(chatJid, group);
+  const missedMessages = pending.messages;
+  if (!missedMessages.length) return true;
 
   const prompt = formatMessages(missedMessages, TIMEZONE);
   const imageAttachments = parseImageReferences(missedMessages);
 
   // Advance cursor so the piping path in startMessageLoop won't re-fetch
   // these messages. Save the old cursor so we can roll back on error.
-  const previousCursor = lastAgentTimestamp[chatJid] || '';
-  lastAgentTimestamp[chatJid] =
-    missedMessages[missedMessages.length - 1].timestamp;
+  const previousCursor = delivered[chatJid] ?? initialMessageCursor();
+  delivered[chatJid] = pending.cursor;
   saveState();
 
   logger.info(
@@ -201,7 +227,14 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
     }, IDLE_TIMEOUT);
   };
 
-  await channel.setTyping?.(chatJid, true);
+  const setTyping = async (typing: boolean) => {
+    try {
+      await channel.setTyping?.(chatJid, typing);
+    } catch (err) {
+      logger.warn({ chatJid, err }, 'Failed to set typing indicator');
+    }
+  };
+  await setTyping(true);
   let hadError = false;
   let outputSentToUser = false;
 
@@ -232,6 +265,8 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
       }
 
       if (result.status === 'success') {
+        // Drain the next page as soon as this turn finishes, before idle timeout.
+        if (pending.more) queue.enqueueMessageCheck(chatJid);
         queue.notifyIdle(chatJid);
       }
 
@@ -239,9 +274,12 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
         hadError = true;
       }
     },
-  );
+  ).catch((err) => {
+    logger.error({ chatJid, err }, 'Agent setup failed');
+    return 'error';
+  });
 
-  await channel.setTyping?.(chatJid, false);
+  await setTyping(false);
   if (idleTimer) clearTimeout(idleTimer);
 
   if (output === 'error' || hadError) {
@@ -255,7 +293,7 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
       return true;
     }
     // Roll back cursor so retries can re-process these messages
-    lastAgentTimestamp[chatJid] = previousCursor;
+    delivered[chatJid] = previousCursor;
     saveState();
     logger.warn(
       { group: group.name },
@@ -362,18 +400,10 @@ async function startMessageLoop(): Promise<void> {
   while (true) {
     try {
       const jids = Object.keys(registeredGroups);
-      const { messages, newTimestamp } = getNewMessages(
-        jids,
-        lastTimestamp,
-        ASSISTANT_NAME,
-      );
-
+      const page = readMessagePage(jids, seen, ASSISTANT_NAME);
+      const { messages } = page;
       if (messages.length > 0) {
         logger.info({ count: messages.length }, 'New messages');
-
-        // Advance the "seen" cursor for all messages immediately
-        lastTimestamp = newTimestamp;
-        saveState();
 
         // Deduplicate by group
         const messagesByGroup = new Map<string, NewMessage[]>();
@@ -413,15 +443,9 @@ async function startMessageLoop(): Promise<void> {
             if (!hasTrigger) continue;
           }
 
-          // Pull all messages since lastAgentTimestamp so non-trigger
-          // context that accumulated between triggers is included.
-          const allPending = getMessagesSince(
-            chatJid,
-            lastAgentTimestamp[chatJid] || '',
-            ASSISTANT_NAME,
-          );
-          const messagesToSend =
-            allPending.length > 0 ? allPending : groupMessages;
+          const pending = pendingForGroup(chatJid, group);
+          const messagesToSend = pending.messages;
+          if (!messagesToSend.length) continue;
           const formatted = formatMessages(messagesToSend, TIMEZONE);
 
           if (queue.sendMessage(chatJid, formatted)) {
@@ -429,9 +453,9 @@ async function startMessageLoop(): Promise<void> {
               { chatJid, count: messagesToSend.length },
               'Piped messages to active container',
             );
-            lastAgentTimestamp[chatJid] =
-              messagesToSend[messagesToSend.length - 1].timestamp;
+            delivered[chatJid] = pending.cursor;
             saveState();
+            if (pending.more) queue.enqueueMessageCheck(chatJid);
             // Show typing indicator while the container processes the piped message
             channel
               .setTyping?.(chatJid, true)
@@ -443,6 +467,9 @@ async function startMessageLoop(): Promise<void> {
             queue.enqueueMessageCheck(chatJid);
           }
         }
+        seen = page.cursor;
+        saveState();
+        if (page.more) continue;
       }
     } catch (err) {
       logger.error({ err }, 'Error in message loop');
@@ -453,12 +480,11 @@ async function startMessageLoop(): Promise<void> {
 
 /**
  * Startup recovery: check for unprocessed messages in registered groups.
- * Handles crash between advancing lastTimestamp and processing messages.
+ * Handles crash between advancing the poll cursor and processing messages.
  */
 function recoverPendingMessages(): void {
   for (const [chatJid, group] of Object.entries(registeredGroups)) {
-    const sinceTimestamp = lastAgentTimestamp[chatJid] || '';
-    const pending = getMessagesSince(chatJid, sinceTimestamp, ASSISTANT_NAME);
+    const pending = pendingForGroup(chatJid, group).messages;
     if (pending.length > 0) {
       logger.info(
         { group: group.name, pendingCount: pending.length },
@@ -551,10 +577,7 @@ async function main(): Promise<void> {
       queue.registerProcess(groupJid, proc, containerName, groupFolder),
     sendMessage: async (jid, rawText) => {
       const channel = findChannel(channels, jid);
-      if (!channel) {
-        logger.warn({ jid }, 'No channel owns JID, cannot send message');
-        return;
-      }
+      if (!channel) throw new Error(`No channel for JID: ${jid}`);
       const text = formatOutbound(rawText);
       if (text) await channel.sendMessage(jid, text);
     },

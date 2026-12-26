@@ -40,7 +40,7 @@ describe('GroupQueue', () => {
     let concurrentCount = 0;
     let maxConcurrent = 0;
 
-    const processMessages = vi.fn(async (groupJid: string) => {
+    const processMessages = vi.fn(async (_groupJid: string) => {
       concurrentCount++;
       maxConcurrent = Math.max(maxConcurrent, concurrentCount);
       // Simulate async work
@@ -69,7 +69,7 @@ describe('GroupQueue', () => {
     let maxActive = 0;
     const completionCallbacks: Array<() => void> = [];
 
-    const processMessages = vi.fn(async (groupJid: string) => {
+    const processMessages = vi.fn(async (_groupJid: string) => {
       activeCount++;
       maxActive = Math.max(maxActive, activeCount);
       await new Promise<void>((resolve) => completionCallbacks.push(resolve));
@@ -104,7 +104,7 @@ describe('GroupQueue', () => {
     const executionOrder: string[] = [];
     let resolveFirst: () => void;
 
-    const processMessages = vi.fn(async (groupJid: string) => {
+    const processMessages = vi.fn(async (_groupJid: string) => {
       if (executionOrder.length === 0) {
         // First call: block until we release it
         await new Promise<void>((resolve) => {
@@ -278,6 +278,34 @@ describe('GroupQueue', () => {
     expect(taskCallCount).toBe(1);
   });
 
+  it.each([true, false])(
+    'drains a pending page without waiting for the idle timer (idle first: %s)',
+    async (idleFirst) => {
+      const jid = 'group1@g.us';
+      let release!: () => void;
+      const processMessages = vi
+        .fn(async () => true)
+        .mockImplementationOnce(async () => {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          return true;
+        });
+      queue.setProcessMessagesFn(processMessages);
+      queue.enqueueMessageCheck(jid);
+      queue.registerProcess(jid, {} as any, 'container', 'test-group');
+      const close = vi.spyOn(queue, 'closeStdin');
+      if (idleFirst) queue.notifyIdle(jid);
+      queue.enqueueMessageCheck(jid);
+      if (!idleFirst) queue.notifyIdle(jid);
+      expect(close).toHaveBeenCalledWith(jid);
+      expect(queue.sendMessage(jid, 'late')).toBe(false);
+      release();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(processMessages).toHaveBeenCalledTimes(2);
+    },
+  );
+
   // --- Idle preemption ---
 
   it('does NOT preempt active container when not idle', async () => {
@@ -358,6 +386,9 @@ describe('GroupQueue', () => {
       (call) => typeof call[0] === 'string' && call[0].endsWith('_close'),
     );
     expect(closeWrites).toHaveLength(1);
+    expect(queue.sendMessage('group1@g.us', 'arrived while closing')).toBe(
+      false,
+    );
 
     resolveProcess!();
     await vi.advanceTimersByTimeAsync(10);

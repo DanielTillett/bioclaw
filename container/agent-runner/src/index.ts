@@ -397,7 +397,7 @@ async function runQuery(
       try {
         const data = fs.readFileSync(imgPath).toString('base64');
         blocks.push({ type: 'image', source: { type: 'base64', media_type: mime, data } });
-      } catch (err) {
+      } catch {
         log(`Failed to load image: ${imgPath}`);
       }
     }
@@ -856,7 +856,12 @@ async function runQuery(
 
     if (message.type === 'result') {
       resultCount++;
-      const textResult = 'result' in message ? (message as { result?: string }).result : null;
+      if (message.subtype !== 'success' || message.is_error) {
+        ipcPolling = false;
+        stream.end();
+        throw new Error(`Agent query failed: ${message.subtype === 'success' ? 'is_error' : message.subtype}`);
+      }
+      const textResult = message.result;
       log(`Result #${resultCount}: subtype=${message.subtype}${textResult ? ` text=${textResult.slice(0, 200)}` : ''} (activeTasks: ${activeTasks})`);
 
       // If subagent tasks were started and this is the first result, push back

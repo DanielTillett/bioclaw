@@ -15,7 +15,6 @@ import {
   createMinimalState,
   createSkillPackage,
   cleanup,
-  writeState,
 } from './test-helpers.js';
 import { recordSkillApplication } from '../state.js';
 

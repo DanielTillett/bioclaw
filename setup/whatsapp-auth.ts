@@ -208,7 +208,7 @@ export async function run(args: string[]): Promise<void> {
     if (method === 'qr-browser') {
       await handleQrBrowser(projectRoot, statusFile, qrFile);
     } else {
-      await handlePairingCode(projectRoot, statusFile, phone);
+      await handlePairingCode(projectRoot, statusFile);
     }
   } finally {
     cleanup();
@@ -276,7 +276,6 @@ async function handleQrBrowser(
 async function handlePairingCode(
   projectRoot: string,
   statusFile: string,
-  phone: string,
 ): Promise<void> {
   // Poll for pairing code (15s)
   let pairingCode = '';
