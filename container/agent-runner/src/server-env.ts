@@ -9,6 +9,7 @@ export function splitServerEnv(
     COSMIC_EMAIL,
     COSMIC_PASSWORD,
     NCBI_EMAIL,
+    FRED_API_KEY,
     ...sdkEnv
   } = {
     ...environment,
@@ -24,5 +25,7 @@ export function splitServerEnv(
   }
   const ncbiEnv: Record<string, string> = {};
   if (NCBI_EMAIL) ncbiEnv.NCBI_EMAIL = NCBI_EMAIL;
-  return { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv };
+  const financialsEnv: Record<string, string> = {};
+  if (FRED_API_KEY) financialsEnv.FRED_API_KEY = FRED_API_KEY;
+  return { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv };
 }

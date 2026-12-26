@@ -42,11 +42,13 @@ M&A and licensing deal valuation specialist for pharma/biotech. Extracts deal te
 | `filter_filings` | Filter for 8-K (deal announcements), DEF 14A (proxy/mergers) |
 | `get_company_concept` | Track specific financial concepts over time |
 
-### `mcp__financials__financial_mcp_server` (Yahoo Finance)
+### `mcp__financials__financial-intelligence` (Yahoo Finance)
+
+Pass a `method` and a ticker in `symbol`. Check the reported currency, dates and warnings. Use filings for full statements and product sales. Yahoo recommendations identify related tickers, so verify comparability before valuation.
 
 | Method | Deal valuation use |
 |--------|-------------------|
-| `stock_financials` | Target company 3-statement model |
+| `stock_financials` | Cash flow, ratios and earnings highlights |
 | `stock_estimates` | Analyst consensus (pre-deal expectations) |
 | `stock_summary` | Market cap, EV (deal premium analysis) |
 | `stock_peers` | Comparable companies for transaction comps |
@@ -118,7 +120,7 @@ Royalty analysis:
 ### Phase 5: Deal Premium Analysis (M&A)
 
 ```
-1. Target stock_summary → pre-announcement market cap
+1. Target stock_summary → current market cap. Obtain historical prices and shares for pre-announcement values
 2. Announced deal value / pre-announcement EV = premium %
 3. Historical pharma M&A premiums: median 40-60% for biotech targets
 4. Justified premium based on rNPV of pipeline assets

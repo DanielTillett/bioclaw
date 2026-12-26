@@ -78,14 +78,16 @@ Notes:
 """
 
 # Standard library imports
+import http.client
+import logging
 import os
-import re
 import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from typing import Any, Callable, Dict, List, Optional
+from collections.abc import Callable
+from typing import Any
 
 # Path setup for imports (works from any working directory)
 _this_file = os.path.abspath(__file__)
@@ -101,58 +103,67 @@ sys.path.insert(0, _claude_dir)
 sys.path.insert(0, _scripts_dir)
 
 # BioClaw adaptation: MCP functions accessed via McpClient or mcp_funcs parameter
+import financials_data
+
+# Import deep dive module for SEC filing narrative analysis
+from deep_dive import format_deep_dive_summary, perform_deep_dive
+
+# Import formatters module for output formatting
+from formatters import (
+    format_analyst_estimates_section,
+    format_anomaly_footnote,
+    format_capital_allocation_table,
+    format_consolidated_revenue_table,
+    format_geographic_revenue_table,
+    format_main_output_key_metrics,
+    format_peer_comparison_section,
+    format_segment_revenue_table,
+    format_smart_match_footnote,
+    format_stock_valuation_section,
+    format_summary_section,
+)
 from mcp_client import McpClient
+
+# Import peer validation module
+from peer_mapping import (
+    get_peers_from_disfold,
+    get_peers_from_sec_sic,
+    validate_yahoo_peers,
+)
 
 # Import progress tracker from local module
 from progress_tracker import create_progress_tracker
 
-# Import peer validation module
-from peer_mapping import validate_yahoo_peers, get_peers_from_sec_sic, get_peers_from_disfold
-
-# Import deep dive module for SEC filing narrative analysis
-from deep_dive import perform_deep_dive, format_deep_dive_summary
+# Import reconciliation module for segment matching and YoY calculations
+from reconciliation import (
+    build_segment_fingerprints,
+    calculate_yoy_with_smart_matching,
+    detect_geographic_hierarchy,
+    detect_rollup_segments,
+    get_best_axis_for_period,
+    get_prior_year_quarter_label,
+)
 
 # Import XBRL parser module for dimensional revenue extraction
 from xbrl_parser import (
-    parse_xbrl_contexts,
     convert_cumulative_to_quarterly,
-    get_quarter_label,
     extract_dimensional_revenue,
+    get_quarter_label,
+    parse_xbrl_contexts,
 )
 
-# Import reconciliation module for segment matching and YoY calculations
-from reconciliation import (
-    detect_geographic_hierarchy,
-    detect_rollup_segments,
-    get_prior_year_quarter_label,
-    get_best_axis_for_period,
-    build_segment_fingerprints,
-    calculate_yoy_with_smart_matching,
-)
+logger = logging.getLogger(__name__)
+LOOKUP_ERRORS = (http.client.HTTPException, OSError, RuntimeError, LookupError, ValueError, TypeError, AttributeError)
 
-# Import formatters module for output formatting
-from formatters import (
-    format_consolidated_revenue_table,
-    format_capital_allocation_table,
-    format_segment_revenue_table,
-    format_geographic_revenue_table,
-    format_smart_match_footnote,
-    format_anomaly_footnote,
-    format_stock_valuation_section,
-    format_analyst_estimates_section,
-    format_peer_comparison_section,
-    format_summary_section,
-    format_main_output_key_metrics
-)
 
 def get_company_us_earnings(
     ticker: str,
     quarters: int = 8,
     use_subsegments: bool = False,
-    deep_dive_concepts: Optional[List[str]] = None,
-    progress_callback: Optional[Callable[[int, str], None]] = None,
-    mcp_funcs: Dict[str, Any] = None
-) -> Dict[str, Any]:
+    deep_dive_concepts: list[str] | None = None,
+    progress_callback: Callable[[int, str], None] | None = None,
+    mcp_funcs: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Extract comprehensive segment & geographic financials from SEC EDGAR filings.
 
     Uses SEC EDGAR XBRL dimensional analysis to extract:
@@ -221,7 +232,7 @@ def get_company_us_earnings(
             _sec_client.connect()
             _fin_client = McpClient("financials")
             _fin_client.connect()
-        except Exception as e:
+        except LOOKUP_ERRORS as e:
             return {'error': f'MCP servers not available: {e}', 'ticker': ticker}
 
         mcp_funcs = {
@@ -262,218 +273,24 @@ def get_company_us_earnings(
     company_name = submissions_for_name.get('name', ticker)
     print(f"✓ Found: {company_name} (CIK: {cik})")
 
-    def parse_mcp_value(text: Optional[str], pattern: str) -> Optional[float]:
-        """Extract and parse numeric value from MCP markdown response.
-
-        Parses numeric values from Yahoo Finance MCP responses, handling:
-        - Comma separators (1,234.56)
-        - Currency symbols ($)
-        - Billion/Million suffixes (123.45B, 456.78M)
-
-        Args:
-            text: Markdown text from MCP server response
-            pattern: Regex pattern to match the numeric value (should capture value in group 1)
-
-        Returns:
-            Parsed numeric value as float, or None if not found/parseable
-
-        Examples:
-            >>> parse_mcp_value("**Price:** $123.45", r"\\*\\*Price:\\*\\*\\s*\\$?([\\d,\\.]+)")
-            123.45
-            >>> parse_mcp_value("**Market Cap:** 123.45B", r"\\*\\*Market Cap:\\*\\*\\s*([\\d,\\.]+[BM]?)")
-            123450000000.0
-        """
-        if not text:
-            return None
-        match = re.search(pattern, text)
-        if match:
-            val_str = match.group(1).replace(',', '').replace('$', '')
-            if val_str.endswith('B'):
-                return float(val_str[:-1]) * 1e9
-            elif val_str.endswith('M'):
-                return float(val_str[:-1]) * 1e6
-            try:
-                return float(val_str)
-            except ValueError:
-                return None
-        return None
-
-    # Fetch stock valuation data from Yahoo Finance
+    financials_lookup = mcp_funcs.get('financials_lookup')
     tracker.start_step('valuation', f"Fetching stock valuation for {ticker}...")
     stock_valuation = {}
     try:
-        print(f"\nFetching stock valuation data for {ticker}...")
-        financials_lookup = mcp_funcs.get('financials_lookup')
-        summary_data = financials_lookup(method='stock_summary', symbol=ticker.upper())
-        pricing_data = financials_lookup(method='stock_pricing', symbol=ticker.upper())
-        dividend_data = financials_lookup(method='stock_dividends', symbol=ticker.upper())
+        summary = financials_lookup(method='stock_summary', symbol=ticker.upper())
+        stock_valuation = financials_data.valuation(summary)
+    except LOOKUP_ERRORS as e:
+        print(f"Could not fetch valuation: {e}")
+    tracker.complete_step()
 
-        summary_text = summary_data.get('text', '') if isinstance(summary_data, dict) else ''
-        pricing_text = pricing_data.get('text', '') if isinstance(pricing_data, dict) else ''
-        dividend_text = dividend_data.get('text', '') if isinstance(dividend_data, dict) else ''
-
-        # Parse shares outstanding (format: "1.74B" or "500M")
-        shares_outstanding = None
-        shares_match = re.search(r'\*\*Shares Outstanding:\*\*\s*([\d,\.]+)([BMK]?)', summary_text)
-        if shares_match:
-            shares_val = float(shares_match.group(1).replace(',', ''))
-            shares_suffix = shares_match.group(2)
-            if shares_suffix == 'B':
-                shares_outstanding = shares_val * 1e9
-            elif shares_suffix == 'M':
-                shares_outstanding = shares_val * 1e6
-            elif shares_suffix == 'K':
-                shares_outstanding = shares_val * 1e3
-            else:
-                shares_outstanding = shares_val
-
-        cur_price = parse_mcp_value(pricing_text, r'\*\*Current Price:\*\*\s*\$?([\d,\.]+)')
-        prev_close = parse_mcp_value(pricing_text, r'\*\*Previous Close:\*\*\s*\$?([\d,\.]+)')
-
-        # Calculate day change from current price and previous close
-        # (MCP server returns incorrect Daily Change % values)
-        computed_day_change = None
-        computed_day_change_pct = None
-        if cur_price is not None and prev_close is not None and prev_close != 0:
-            computed_day_change = cur_price - prev_close
-            computed_day_change_pct = ((cur_price - prev_close) / prev_close) * 100
-
-        stock_valuation = {
-            'current_price': cur_price,
-            'previous_close': prev_close,
-            'day_change': computed_day_change,
-            'day_change_pct': computed_day_change_pct,
-            'fifty_two_week_low': parse_mcp_value(pricing_text, r'\*\*52-Week Low:\*\*\s*\$?([\d,\.]+)'),
-            'fifty_two_week_high': parse_mcp_value(pricing_text, r'\*\*52-Week High:\*\*\s*\$?([\d,\.]+)'),
-            'fifty_day_avg': parse_mcp_value(pricing_text, r'\*\*50-Day Average:\*\*\s*\$?([\d,\.]+)'),
-            'two_hundred_day_avg': parse_mcp_value(pricing_text, r'\*\*200-Day Average:\*\*\s*\$?([\d,\.]+)'),
-            'market_cap': parse_mcp_value(summary_text, r'\*\*Market Cap:\*\*\s*([\d,\.]+[BM]?)'),
-            'enterprise_value': parse_mcp_value(summary_text, r'\*\*Enterprise Value:\*\*\s*([\d,\.]+[BM]?)'),
-            'shares_outstanding': shares_outstanding,
-            'trailing_pe': parse_mcp_value(summary_text, r'\*\*Trailing P/E:\*\*\s*([\d,\.]+)'),
-            'forward_pe': parse_mcp_value(summary_text, r'\*\*Forward P/E:\*\*\s*([\d,\.]+)'),
-            'peg_ratio': parse_mcp_value(summary_text, r'\*\*PEG Ratio:\*\*\s*([\d,\.]+)'),
-            'ev_ebitda': parse_mcp_value(summary_text, r'\*\*EV/EBITDA:\*\*\s*([\d,\.]+)'),
-            'ev_revenue': parse_mcp_value(summary_text, r'\*\*EV/Revenue:\*\*\s*([\d,\.]+)'),
-            'trailing_eps': parse_mcp_value(summary_text, r'\*\*Trailing EPS:\*\*\s*\$?([\d,\.]+)'),
-            'forward_eps': parse_mcp_value(summary_text, r'\*\*Forward EPS:\*\*\s*\$?([\d,\.]+)'),
-            'beta': parse_mcp_value(summary_text, r'\*\*Beta:\*\*\s*([\d,\.]+)'),
-            'dividend_rate': parse_mcp_value(dividend_text, r'\*\*Annual Dividend Rate:\*\*\s*\$?([\d,\.]+)'),
-            'dividend_yield': parse_mcp_value(dividend_text, r'\*\*Dividend Yield:\*\*\s*([\d,\.]+)%'),
-            'payout_ratio': parse_mcp_value(dividend_text, r'\*\*Payout Ratio:\*\*\s*([\d,\.]+)%'),
-            'ex_dividend_date': None,  # Date parsing not needed for display
-        }
-
-        # Calculate market cap from price × shares if not available directly
-        if not stock_valuation.get('market_cap') and stock_valuation.get('current_price') and shares_outstanding:
-            stock_valuation['market_cap'] = stock_valuation['current_price'] * shares_outstanding
-            stock_valuation['market_cap_calculated'] = True
-
-        # Convert dividend yield from percentage to decimal if it was parsed
-        if stock_valuation.get('dividend_yield'):
-            stock_valuation['dividend_yield'] = stock_valuation['dividend_yield'] / 100
-
-        print(f"✓ Stock valuation data retrieved")
-        tracker.complete_step()
-    except Exception as e:
-        print(f"⚠ Could not fetch stock valuation: {e}")
-        tracker.complete_step()
-
-    # Fetch analyst estimates (consensus EPS/Revenue expectations)
     tracker.start_step('estimates', f"Fetching analyst estimates for {ticker}...")
     analyst_estimates = {}
     try:
-        print(f"\nFetching analyst estimates for {ticker}...")
-        estimates_data = financials_lookup(method='stock_estimates', symbol=ticker.upper())
-
-        estimates_text = estimates_data.get('text', '') if isinstance(estimates_data, dict) else str(estimates_data)
-
-        # Extract section-specific values using a smarter approach
-        # First find all Consensus Estimate values - EPS is first, Revenue is second
-        consensus_matches = re.findall(r'\*\*Consensus Estimate:\*\*\s*([\d,\.]+[BM]?)\s*USD', estimates_text)
-
-        def _parse_financial_value(val_str):
-            """Parse a financial value string with optional B/M/K suffix."""
-            val_str = val_str.strip().replace(',', '')
-            if val_str.endswith('B'):
-                return float(val_str[:-1]) * 1e9
-            elif val_str.endswith('M'):
-                return float(val_str[:-1]) * 1e6
-            elif val_str.endswith('K'):
-                return float(val_str[:-1]) * 1e3
-            else:
-                return float(val_str)
-
-        eps_consensus = None
-        rev_consensus = None
-        if len(consensus_matches) >= 1:
-            try:
-                eps_consensus = _parse_financial_value(consensus_matches[0])
-            except (ValueError, TypeError):
-                eps_consensus = None
-        if len(consensus_matches) >= 2:
-            try:
-                rev_consensus = _parse_financial_value(consensus_matches[1])
-            except (ValueError, TypeError):
-                rev_consensus = None
-
-        # Extract EPS range from Earnings section
-        eps_section = re.search(r'## Earnings.*?(?=## Revenue|## Price|\Z)', estimates_text, re.DOTALL)
-        eps_high = None
-        eps_low = None
-        if eps_section:
-            high_match = re.search(r'\*\*High Estimate:\*\*\s*([\d,\.]+)', eps_section.group())
-            low_match = re.search(r'\*\*Low Estimate:\*\*\s*([\d,\.]+)', eps_section.group())
-            if high_match:
-                eps_high = float(high_match.group(1).replace(',', ''))
-            if low_match:
-                eps_low = float(low_match.group(1).replace(',', ''))
-
-        # Extract Revenue range from Revenue section
-        rev_section = re.search(r'## Revenue.*?(?=## Price|## Analyst|\Z)', estimates_text, re.DOTALL)
-        rev_high = None
-        rev_low = None
-        if rev_section:
-            high_match = re.search(r'\*\*High Estimate:\*\*\s*([\d,\.]+[BMK]?)', rev_section.group())
-            low_match = re.search(r'\*\*Low Estimate:\*\*\s*([\d,\.]+[BMK]?)', rev_section.group())
-            if high_match:
-                try:
-                    rev_high = _parse_financial_value(high_match.group(1))
-                except (ValueError, TypeError):
-                    rev_high = None
-            if low_match:
-                try:
-                    rev_low = _parse_financial_value(low_match.group(1))
-                except (ValueError, TypeError):
-                    rev_low = None
-
-        analyst_estimates = {
-            'consensus_eps': eps_consensus,
-            'eps_high': eps_high,
-            'eps_low': eps_low,
-            'consensus_revenue': rev_consensus,
-            'revenue_high': rev_high,
-            'revenue_low': rev_low,
-            # Price targets
-            'target_mean': parse_mcp_value(estimates_text, r'\*\*Mean Price Target:\*\*\s*([\d,\.]+)'),
-            'target_low': parse_mcp_value(estimates_text, r'\*\*Low Target:\*\*\s*([\d,\.]+)'),
-            'target_high': parse_mcp_value(estimates_text, r'\*\*High Target:\*\*\s*([\d,\.]+)'),
-            'num_analysts': parse_mcp_value(estimates_text, r'\*\*Number of Analysts:\*\*\s*(\d+)'),
-            'recommendation': None,
-            'recommendation_score': None,
-        }
-
-        # Parse recommendation (format: **Recommendation:** Buy (2.21))
-        rec_match = re.search(r'\*\*Recommendation:\*\*\s*(\w+)\s*\(([\d,\.]+)\)', estimates_text)
-        if rec_match:
-            analyst_estimates['recommendation'] = rec_match.group(1)
-            analyst_estimates['recommendation_score'] = float(rec_match.group(2).replace(',', ''))
-
-        print(f"✓ Analyst estimates retrieved")
-        tracker.complete_step()
-    except Exception as e:
-        print(f"⚠ Could not fetch analyst estimates: {e}")
-        tracker.complete_step()
+        estimates = financials_lookup(method='stock_estimates', symbol=ticker.upper())
+        analyst_estimates = financials_data.estimates(estimates)
+    except LOOKUP_ERRORS as e:
+        print(f"Could not fetch analyst estimates: {e}")
+    tracker.complete_step()
 
     # Fetch peer comparison data - Try Disfold first (best quality), then Yahoo
     tracker.start_step('peers', f"Fetching peer comparison for {ticker}...")
@@ -484,7 +301,7 @@ def get_company_us_earnings(
         print(f"\nFetching peer comparison for {ticker}...")
 
         # Strategy 1: Try Disfold first (market-cap ranked, same industry)
-        print(f"  Trying Disfold for industry peers...")
+        print("  Trying Disfold for industry peers...")
         disfold_result = get_peers_from_disfold(company_name, ticker, max_peers=5, mcp_funcs=mcp_funcs)
 
         if disfold_result.get('peers'):
@@ -494,44 +311,17 @@ def get_company_us_earnings(
 
             # Build valuation data from Disfold peer details + Yahoo valuation metrics
             valuation_data = []
-            print(f"  Fetching valuation metrics for Disfold peers...")
+            print("  Fetching valuation metrics for Disfold peers...")
             for p in peer_details:
                 peer_ticker = p.get('ticker')
-                pe_ratio = None
-                forward_pe = None
-                peg_ratio = None
-                pb_ratio = None
-
-                # Fetch Yahoo valuation data for each peer
                 try:
-                    peer_summary = financials_lookup(method='stock_summary', symbol=peer_ticker)
-                    peer_summary_text = peer_summary.get('text', '') if isinstance(peer_summary, dict) else ''
-
-                    # Parse valuation metrics
-                    pe_match = re.search(r'\*\*Trailing P/E:\*\*\s*([\d,\.]+)', peer_summary_text)
-                    fwd_pe_match = re.search(r'\*\*Forward P/E:\*\*\s*([\d,\.]+)', peer_summary_text)
-                    peg_match = re.search(r'\*\*PEG Ratio:\*\*\s*([\d,\.]+)', peer_summary_text)
-                    pb_match = re.search(r'\*\*Price/Book:\*\*\s*([\d,\.]+)', peer_summary_text)
-
-                    if pe_match:
-                        pe_ratio = pe_match.group(1)
-                    if fwd_pe_match:
-                        forward_pe = fwd_pe_match.group(1)
-                    if peg_match:
-                        peg_ratio = peg_match.group(1)
-                    if pb_match:
-                        pb_ratio = pb_match.group(1)
-                except Exception:
-                    pass  # Keep None values if fetch fails
-
-                valuation_data.append({
-                    'ticker': peer_ticker,
-                    'market_cap': p.get('market_cap_str'),
-                    'pe_ratio': pe_ratio,
-                    'forward_pe': forward_pe,
-                    'peg_ratio': peg_ratio,
-                    'pb_ratio': pb_ratio,
-                })
+                    summary = financials_lookup(method='stock_summary', symbol=peer_ticker)
+                    row = financials_data.peer_value(summary)
+                except LOOKUP_ERRORS:
+                    row = {'ticker': peer_ticker}
+                if not row.get('market_cap'):
+                    row['market_cap'] = p.get('market_cap_str')
+                valuation_data.append(row)
 
             peer_comparison = {
                 'industry': disfold_result.get('industry'),
@@ -545,62 +335,14 @@ def get_company_us_earnings(
 
         # Strategy 2: Fall back to Yahoo Finance if Disfold failed
         if not disfold_peers_found:
-            print(f"  Disfold unavailable, trying Yahoo Finance...")
+            print("  Disfold unavailable, trying Yahoo Finance...")
             peers_data = financials_lookup(method='stock_peers', symbol=ticker.upper())
 
-            peers_text = peers_data.get('text', '') if isinstance(peers_data, dict) else str(peers_data)
-
-            # Extract industry and sector
-            industry_match = re.search(r'\*\*Industry:\*\*\s*(.+)', peers_text)
-            sector_match = re.search(r'\*\*Sector:\*\*\s*(.+)', peers_text)
-            peers_match = re.search(r'\*\*Peer Companies:\*\*\s*(.+)', peers_text)
-
-            # Parse valuation metrics table
-            valuation_data = []
-            table_match = re.search(r'## Valuation Metrics.*?\n\|.*?\n\|[-|\s]+\|(.*?)(?=\n##|\Z)', peers_text, re.DOTALL)
-            if table_match:
-                rows = table_match.group(1).strip().split('\n')
-                for row in rows:
-                    if '|' in row:
-                        cols = [c.strip() for c in row.split('|') if c.strip()]
-                        if len(cols) >= 6:
-                            ticker_name = cols[0].replace('**', '')
-                            valuation_data.append({
-                                'ticker': ticker_name,
-                                'market_cap': cols[1] if cols[1] != 'N/A' else None,
-                                'pe_ratio': cols[2] if cols[2] != 'N/A' else None,
-                                'forward_pe': cols[3] if cols[3] != 'N/A' else None,
-                                'peg_ratio': cols[4] if cols[4] != 'N/A' else None,
-                                'pb_ratio': cols[5] if cols[5] != 'N/A' else None,
-                            })
-
-            # Parse growth metrics table
-            growth_data = []
-            growth_match = re.search(r'## Growth Metrics.*?\n\|.*?\n\|[-|\s]+\|(.*?)(?=\n##|\Z)', peers_text, re.DOTALL)
-            if growth_match:
-                rows = growth_match.group(1).strip().split('\n')
-                for row in rows:
-                    if '|' in row:
-                        cols = [c.strip() for c in row.split('|') if c.strip()]
-                        if len(cols) >= 3:
-                            ticker_name = cols[0].replace('**', '')
-                            growth_data.append({
-                                'ticker': ticker_name,
-                                'revenue_growth': cols[1] if cols[1] != 'N/A' else None,
-                                'earnings_growth': cols[2] if cols[2] != 'N/A' else None,
-                            })
-
-            peer_comparison = {
-                'industry': industry_match.group(1).strip() if industry_match else None,
-                'sector': sector_match.group(1).strip() if sector_match else None,
-                'peer_tickers': peers_match.group(1).strip().split(', ') if peers_match else [],
-                'valuation': valuation_data,
-                'growth': growth_data,
-            }
+            peer_comparison = financials_data.peers(peers_data)
             print(f"✓ Yahoo peer data retrieved ({len(peer_comparison.get('peer_tickers', []))} peers)")
 
         tracker.complete_step()
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"⚠ Could not fetch peer comparison: {e}")
         tracker.complete_step()
 
@@ -690,86 +432,14 @@ def get_company_us_earnings(
 
                     try:
                         summary = financials_lookup(method='stock_summary', symbol=peer_ticker)
-                        summary_text = summary.get('text', '') if isinstance(summary, dict) else str(summary)
-
-                        # Skip if Yahoo Finance returned an error
-                        if 'ERROR' in summary_text or 'Could not extract' in summary_text:
-                            continue
-
-                        # Parse market cap (format: **Market Cap:** 123.45B USD)
-                        mkt_cap_match = re.search(r'\*\*Market Cap:\*\*\s*([0-9.]+[BMK]?)\s*USD', summary_text)
-                        if not mkt_cap_match:
-                            # Try Enterprise Value as fallback
-                            mkt_cap_match = re.search(r'\*\*Enterprise Value:\*\*\s*([0-9.]+[BMK]?)\s*USD', summary_text)
-
-                        pe_match = re.search(r'\*\*Trailing P/E:\*\*\s*([0-9.]+)', summary_text)
-                        fwd_pe_match = re.search(r'\*\*Forward P/E:\*\*\s*([0-9.]+)', summary_text)
-                        pb_match = re.search(r'\*\*Price[/-]to[/-]Book:\*\*\s*([0-9.]+)', summary_text)
-
-                        # Parse market cap value for sorting
-                        mkt_cap_str = None
-                        mkt_cap_num = None
-                        if mkt_cap_match:
-                            mkt_cap_val = mkt_cap_match.group(1)
-                            mkt_cap_str = f"${mkt_cap_val}"
-                            # Convert to number for sorting
-                            try:
-                                num_part = float(re.search(r'([0-9.]+)', mkt_cap_val).group(1))
-                                if 'B' in mkt_cap_val:
-                                    mkt_cap_num = num_part * 1e9
-                                elif 'M' in mkt_cap_val:
-                                    mkt_cap_num = num_part * 1e6
-                                elif 'K' in mkt_cap_val:
-                                    mkt_cap_num = num_part * 1e3
-                                else:
-                                    mkt_cap_num = num_part
-                            except (ValueError, TypeError):
-                                pass
-                        else:
-                            # Calculate market cap from price × shares outstanding
-                            shares_match = re.search(r'\*\*Shares Outstanding:\*\*\s*([0-9.]+)([BMK]?)', summary_text)
-                            if shares_match:
-                                shares_val = float(shares_match.group(1))
-                                shares_suffix = shares_match.group(2)
-                                if shares_suffix == 'B':
-                                    shares = shares_val * 1e9
-                                elif shares_suffix == 'M':
-                                    shares = shares_val * 1e6
-                                elif shares_suffix == 'K':
-                                    shares = shares_val * 1e3
-                                else:
-                                    shares = shares_val
-
-                                # Get price for this peer
-                                try:
-                                    pricing = financials_lookup(method='stock_pricing', symbol=peer_ticker)
-                                    pricing_text = pricing.get('text', '') if isinstance(pricing, dict) else str(pricing)
-                                    price_match = re.search(r'\*\*Current Price:\*\*\s*\$?([0-9,.]+)', pricing_text)
-                                    if price_match:
-                                        price = float(price_match.group(1).replace(',', ''))
-                                        mkt_cap_num = price * shares
-                                        if mkt_cap_num >= 1e9:
-                                            mkt_cap_str = f"${mkt_cap_num/1e9:.2f}B"
-                                        else:
-                                            mkt_cap_str = f"${mkt_cap_num/1e6:.1f}M"
-                                except Exception:
-                                    pass
-
-                        # Only add peer if we have market cap data and it's large enough
-                        # Filter out micro/nano-cap companies (<$1B) for meaningful comparison
-                        min_peer_market_cap = 1e9  # $1B minimum
-                        if mkt_cap_str and mkt_cap_num and mkt_cap_num >= min_peer_market_cap:
+                        cap = financials_data.valuation(summary).get('market_cap')
+                        if summary.get('currency') == 'USD' and cap is not None and cap >= 1e9:
                             peer_valuation_raw.append({
-                                'ticker': peer_ticker,
-                                'market_cap': mkt_cap_str,
-                                'market_cap_num': mkt_cap_num,
-                                'pe_ratio': pe_match.group(1) if pe_match else None,
-                                'forward_pe': fwd_pe_match.group(1) if fwd_pe_match else None,
-                                'pb_ratio': pb_match.group(1) if pb_match else None,
+                                **financials_data.peer_value(summary),
+                                'market_cap_num': cap,
                             })
-                    except Exception as e:
-                        # Skip peers that fail
-                        pass
+                    except LOOKUP_ERRORS as error:
+                        logger.debug("Optional lookup failed: %s", error)
 
                 # Sort peers by market cap (largest first) and take top 4
                 peer_valuation_raw.sort(key=lambda x: x.get('market_cap_num', 0), reverse=True)
@@ -1135,7 +805,7 @@ def get_company_us_earnings(
                     return data_period == filing_report_date
 
             def should_replace_owner(
-                current_owner: Dict[str, Any],
+                current_owner: dict[str, Any],
                 new_filing_date: str,
                 new_report_date: str,
                 data_period: str
@@ -1175,7 +845,7 @@ def get_company_us_earnings(
                 except (ValueError, TypeError):
                     return False
 
-            def calculate_duration(start_date: Optional[str], end_date: Optional[str]) -> Optional[int]:
+            def calculate_duration(start_date: str | None, end_date: str | None) -> int | None:
                 """Calculate duration in days between start and end dates.
 
                 Args:
@@ -1195,7 +865,7 @@ def get_company_us_earnings(
                 except (ValueError, TypeError):
                     return None
 
-            def is_quarterly_duration(duration: Optional[int]) -> bool:
+            def is_quarterly_duration(duration: int | None) -> bool:
                 """Check if duration is approximately quarterly (70-100 days).
 
                 Allows flexibility for fiscal calendar differences (70-100 day range).
@@ -1211,8 +881,8 @@ def get_company_us_earnings(
                 return 70 <= duration <= 100
 
             def should_prefer_fact(
-                new_duration: Optional[int],
-                existing_duration: Optional[int],
+                new_duration: int | None,
+                existing_duration: int | None,
                 new_value: float,
                 existing_value: float
             ) -> bool:
@@ -1319,9 +989,11 @@ def get_company_us_earnings(
                         # Clear old segment data for this period/axis from the old owner
                         if current_owner['filing_date']:
                             for key in list(all_segment_data.keys()):
-                                if key.endswith(f"|{dimension_axis}"):
-                                    if period in all_segment_data[key] and all_segment_data[key][period]['filing_date'] == current_owner['filing_date']:
-                                        del all_segment_data[key][period]
+                                if (
+                                    (key.endswith(f'|{dimension_axis}'))
+                                    and (period in all_segment_data[key] and all_segment_data[key][period]['filing_date'] == current_owner['filing_date'])
+                                ):
+                                    del all_segment_data[key][period]
                         # Set new owner
                         period_owner_by_axis[period_axis_key] = {
                             'filing_date': filing_date,
@@ -1380,9 +1052,11 @@ def get_company_us_earnings(
                     if should_replace_owner(current_owner, filing_date, report_date, period):
                         if current_owner['filing_date']:
                             for key in list(all_geography_data.keys()):
-                                if key.endswith(f"|{geography_axis}"):
-                                    if period in all_geography_data[key] and all_geography_data[key][period]['filing_date'] == current_owner['filing_date']:
-                                        del all_geography_data[key][period]
+                                if (
+                                    (key.endswith(f'|{geography_axis}'))
+                                    and (period in all_geography_data[key] and all_geography_data[key][period]['filing_date'] == current_owner['filing_date'])
+                                ):
+                                    del all_geography_data[key][period]
                         period_owner_by_axis[period_geo_key] = {
                             'filing_date': filing_date,
                             'report_date': report_date,
@@ -1457,9 +1131,11 @@ def get_company_us_earnings(
                     if should_replace_owner(current_owner, filing_date, report_date, period):
                         if current_owner['filing_date']:
                             for key in list(all_operating_income_data.keys()):
-                                if key.endswith(f"|{dimension_axis}|OI"):
-                                    if period in all_operating_income_data[key] and all_operating_income_data[key][period]['filing_date'] == current_owner['filing_date']:
-                                        del all_operating_income_data[key][period]
+                                if (
+                                    (key.endswith(f'|{dimension_axis}|OI'))
+                                    and (period in all_operating_income_data[key] and all_operating_income_data[key][period]['filing_date'] == current_owner['filing_date'])
+                                ):
+                                    del all_operating_income_data[key][period]
                         period_owner_by_axis[period_axis_key] = {
                             'filing_date': filing_date,
                             'report_date': report_date,
@@ -1553,7 +1229,7 @@ def get_company_us_earnings(
             print(f"    Error: HTTP {e.code} downloading {filing['form']} from filing date {filing['filing_date']}")
             print(f"           URL: {url}")
             if e.code == 404:
-                print(f"           File not found - may use different naming convention or not have XBRL")
+                print("           File not found - may use different naming convention or not have XBRL")
             continue
         except urllib.error.URLError as e:
             print(f"    Error: Network error downloading {filing['form']}: {e.reason}")
@@ -1562,10 +1238,10 @@ def get_company_us_earnings(
             print(f"    Error: Invalid XML in {filing['form']}: {str(e)[:200]}")
             print(f"           URL: {url}")
             continue
-        except Exception as e:
+        except LOOKUP_ERRORS as e:
             print(f"    Error: {type(e).__name__} processing {filing['form']}: {e}")
             print(f"           URL: {url}")
-            print(f"           This may indicate a data extraction issue - check XBRL namespace/concepts")
+            print("           This may indicate a data extraction issue - check XBRL namespace/concepts")
             continue
 
     print(f"✓ Processed {dimensional_facts_count} dimensional facts")
@@ -1574,7 +1250,7 @@ def get_company_us_earnings(
     total_geo_facts = sum(len(periods) for periods in all_geography_data.values())
     print(f"📊 Geography data stored: {len(all_geography_data)} geographies, {total_geo_facts} period-facts")
     if all_geography_data:
-        first_geo_key = list(all_geography_data.keys())[0]
+        first_geo_key = next(iter(all_geography_data.keys()))
         first_geo_periods = len(all_geography_data[first_geo_key])
         print(f"   Example: {first_geo_key} has {first_geo_periods} periods")
 
@@ -1606,9 +1282,9 @@ def get_company_us_earnings(
     total_seg_facts = sum(len(periods) for periods in all_segment_data.values())
     print(f"📊 Segment data stored: {len(all_segment_data)} segments, {total_seg_facts} period-facts")
     if all_segment_data:
-        first_seg_key = list(all_segment_data.keys())[0]
+        first_seg_key = next(iter(all_segment_data.keys()))
         first_seg_periods = all_segment_data[first_seg_key]
-        first_seg_sample = list(first_seg_periods.items())[0] if first_seg_periods else None
+        first_seg_sample = next(iter(first_seg_periods.items())) if first_seg_periods else None
         print(f"   Example: {first_seg_key} has {len(first_seg_periods)} periods")
         if first_seg_sample:
             period, data = first_seg_sample
@@ -1617,12 +1293,12 @@ def get_company_us_earnings(
     # Validate that we extracted some data
     if dimensional_facts_count == 0:
         print(f"\n❌ ERROR: No financial data extracted from {len(target_filings)} filings")
-        print(f"   This could indicate:")
-        print(f"   - Inline XBRL (iXBRL) filings requiring different parsing approach")
-        print(f"   - Custom taxonomy not matching standard us-gaap/ifrs-full concepts")
-        print(f"   - Files missing actual financial data (only metadata)")
-        print(f"\n   For foreign companies filing 20-F with Inline XBRL,")
-        print(f"   this skill currently has limited support.")
+        print("   This could indicate:")
+        print("   - Inline XBRL (iXBRL) filings requiring different parsing approach")
+        print("   - Custom taxonomy not matching standard us-gaap/ifrs-full concepts")
+        print("   - Files missing actual financial data (only metadata)")
+        print("\n   For foreign companies filing 20-F with Inline XBRL,")
+        print("   this skill currently has limited support.")
         return {
             'error': 'No financial data extracted',
             'detail': f'Processed {len(target_filings)} filings but found 0 dimensional facts. This typically occurs with Inline XBRL (iXBRL) filings or custom taxonomies not using standard us-gaap/ifrs-full namespaces.',
@@ -1895,7 +1571,7 @@ def get_company_us_earnings(
 
     # Step 4: Calculate reconciliation and identify correct segment axis
     tracker.start_step('reconciliation', "Calculating reconciliation...")
-    print(f"\nStep 3: Identifying primary segment axis and calculating reconciliation...")
+    print("\nStep 3: Identifying primary segment axis and calculating reconciliation...")
     print("-"*80)
 
     # Get latest period
@@ -2033,15 +1709,17 @@ def get_company_us_earnings(
     # In default mode, if we still have too many segments after rollup detection (>20),
     # it's likely product-level detail with massive double-counting (e.g., PFE with 45 drugs).
     # If a single-segment business axis exists, fall back to it.
-    if not use_subsegments and single_segment_business_axis and best_axis != single_segment_business_axis:
-        if len(filtered_segments) > 20:
-            best_axis = single_segment_business_axis
-            filtered_segments = segments_by_axis.get(single_segment_business_axis, {})
-            # Re-run rollup detection on the new axis
-            if consolidated_total > 0:
-                filtered_segments = detect_rollup_segments(
-                    filtered_segments, consolidated_total, tolerance_pct=5
-                )
+    if (
+        (not use_subsegments and single_segment_business_axis and (best_axis != single_segment_business_axis))
+        and (len(filtered_segments) > 20)
+    ):
+        best_axis = single_segment_business_axis
+        filtered_segments = segments_by_axis.get(single_segment_business_axis, {})
+        # Re-run rollup detection on the new axis
+        if consolidated_total > 0:
+            filtered_segments = detect_rollup_segments(
+                filtered_segments, consolidated_total, tolerance_pct=5
+            )
 
     # Calculate segment total for latest period (only from segments that exist in latest period)
     segment_total = sum(
@@ -2062,7 +1740,7 @@ def get_company_us_earnings(
         period in periods_data and periods_data[period]['value'] > 0
         for seg_key, periods_data in all_segment_data.items()
         if not seg_key.endswith('|OI')  # Exclude operating income
-        for period in periods_data.keys()
+        for period in periods_data
         if period in periods_to_display_set
     ) if best_axis and all_segment_data else False
 
@@ -2071,7 +1749,7 @@ def get_company_us_earnings(
     if not filtered_segments or not has_any_segment_data:
         print(f"\n⚠️  Primary axis '{best_axis}' has NO data across any period")
         print(f"   Segments found: {len(filtered_segments)}, Has any period data: {has_any_segment_data}")
-        print(f"   Attempting fallback to alternative axes...")
+        print("   Attempting fallback to alternative axes...")
 
         # Define fallback hierarchy (in order of business value)
         fallback_hierarchy = [
@@ -2116,7 +1794,7 @@ def get_company_us_earnings(
                 break
 
         if not fallback_attempted:
-            print(f"   ⚠️  No fallback axes found with data")
+            print("   ⚠️  No fallback axes found with data")
 
     # DUAL EXTRACTION: Extract product-level data alongside segment data
     # This provides hierarchical drill-down capability without replacing the primary segment view
@@ -2124,7 +1802,7 @@ def get_company_us_earnings(
     product_data_by_segment = {}  # Maps: segment_name -> {product_name -> periods_data}
     product_segments_mapping = {}  # Maps: product_name -> segment_name
 
-    print(f"\n🔍 Product-level extraction:")
+    print("\n🔍 Product-level extraction:")
 
     # Identify product-level axis (don't use it as primary, but extract it for drill-down)
     product_axis_candidates = [
@@ -2143,17 +1821,17 @@ def get_company_us_earnings(
     if product_axis and best_axis and product_axis != best_axis:
         # Extract product-level data and map to segments using XBRL context IDs
         # This is O(contexts) instead of O(facts²) - much faster!
-        print(f"   Extracting product-level breakdown using context-based linking...")
+        print("   Extracting product-level breakdown using context-based linking...")
         print(f"   Analyzing {len(context_dimensions_map)} contexts...")
 
         # Debug: Show sample contexts and axes
         if context_dimensions_map:
             sample_contexts = list(context_dimensions_map.items())[:3]
-            print(f"   Sample contexts:")
+            print("   Sample contexts:")
             for ctx_id, dims in sample_contexts:
                 print(f"      {ctx_id}: {list(dims.keys())}")
 
-        print(f"   Looking for contexts with BOTH:")
+        print("   Looking for contexts with BOTH:")
         print(f"      Segment axis: {best_axis}")
         print(f"      Product axis: {product_axis}")
 
@@ -2163,7 +1841,7 @@ def get_company_us_earnings(
         both_count = sum(1 for dims in context_dimensions_map.values() if best_axis in dims and product_axis in dims)
         neither_count = len(context_dimensions_map) - segment_only_count - product_only_count - both_count
 
-        print(f"   Context breakdown:")
+        print("   Context breakdown:")
         print(f"      Segment only: {segment_only_count} contexts")
         print(f"      Product only: {product_only_count} contexts")
         print(f"      BOTH axes: {both_count} contexts")
@@ -2199,8 +1877,8 @@ def get_company_us_earnings(
         # FALLBACK: If context linking found 0 mappings, extract products as unmapped
         # This happens when XBRL doesn't use multi-dimensional contexts (segments and products reported separately)
         if len(product_segments_mapping) == 0:
-            print(f"   ℹ️  No hierarchical relationships found in XBRL contexts")
-            print(f"   ℹ️  Extracting products as separate (unmapped) dimension...")
+            print("   ℹ️  No hierarchical relationships found in XBRL contexts")
+            print("   ℹ️  Extracting products as separate (unmapped) dimension...")
 
             # Extract all products from all_segment_data
             unmapped_products = {}
@@ -2220,19 +1898,19 @@ def get_company_us_earnings(
                 print(f"      Sample: {', '.join(sample_products)}")
     else:
         if not product_axis:
-            print(f"   ℹ️  No product-level axis found")
+            print("   ℹ️  No product-level axis found")
         else:
-            print(f"   ℹ️  Product axis same as segment axis, skipping dual extraction")
+            print("   ℹ️  Product axis same as segment axis, skipping dual extraction")
 
     # Step 4b: Filter geographies using similar logic
     # Include ALL geographies that have data in ANY displayed period
     # Debug: Log geography filtering
-    print(f"\n🔍 Geography filtering debug:")
+    print("\n🔍 Geography filtering debug:")
     print(f"   periods_to_display_set has {len(periods_to_display_set)} periods: {sorted(list(periods_to_display_set)[:5]) if periods_to_display_set else []}")
     print(f"   all_geography_data has {len(all_geography_data)} geography keys")
     if all_geography_data:
-        first_geo_key = list(all_geography_data.keys())[0]
-        first_geo_periods = sorted(list(all_geography_data[first_geo_key].keys()))
+        first_geo_key = next(iter(all_geography_data.keys()))
+        first_geo_periods = sorted(all_geography_data[first_geo_key].keys())
         print(f"   Sample geography '{first_geo_key}':")
         print(f"     Has {len(first_geo_periods)} periods: {first_geo_periods[:5]}")
         # Check overlap
@@ -2273,7 +1951,7 @@ def get_company_us_earnings(
         print(f"   Geographies: {', '.join(list(filtered_geographies.keys())[:5])}" +
               (f" + {len(filtered_geographies)-5} more" if len(filtered_geographies) > 5 else ""))
     else:
-        print(f"   ❌ No geographies passed the filter!")
+        print("   ❌ No geographies passed the filter!")
 
     # Display reconciliation
     reconciliation = {}
@@ -2294,7 +1972,7 @@ def get_company_us_earnings(
 
     # Step 5: Format results with time series tables
     tracker.start_step('formatting', "Formatting output...")
-    print(f"\nStep 4: Formatting results...")
+    print("\nStep 4: Formatting results...")
     print("-"*80)
 
     # Get ALL periods for YoY calculation (includes extra quarters fetched)
@@ -2350,7 +2028,7 @@ def get_company_us_earnings(
     # Format product-level data for result (if dual extraction was performed)
     product_revenue_summary = {}
     if product_data_by_segment:
-        print(f"\n📦 Formatting product-level revenue...")
+        print("\n📦 Formatting product-level revenue...")
 
         for segment_name, products in product_data_by_segment.items():
             for product_name, periods_data in products.items():
@@ -2415,7 +2093,7 @@ def get_company_us_earnings(
     # This allows us to show consolidated revenue even when segment splits aren't available
     product_totals_by_period = {}
     if product_revenue_summary:
-        print(f"\n📊 Aggregating product revenue by period for consolidated totals...")
+        print("\n📊 Aggregating product revenue by period for consolidated totals...")
         for product_name, product_data in product_revenue_summary.items():
             for quarter_data in product_data.get('quarters', []):
                 period = quarter_data['period']
@@ -2479,9 +2157,9 @@ def get_company_us_earnings(
 
     # Fallback: for periods with no per-period axis match, use the global best_axis
     # This handles edge cases where per-period detection fails
-    for segment_name in filtered_segments.keys():
+    for segment_name in filtered_segments:
         segment_key_with_axis = None
-        for key in all_segment_data.keys():
+        for key in all_segment_data:
             if key.startswith(f"{segment_name}|") and not key.endswith("|OI"):
                 segment_key_with_axis = key
                 break
@@ -2507,7 +2185,7 @@ def get_company_us_earnings(
                 periods_added_from_products.append(period)
 
         if periods_added_from_products:
-            print(f"\n📊 Enhanced consolidated revenue using product totals:")
+            print("\n📊 Enhanced consolidated revenue using product totals:")
             print(f"   ✓ Added {len(periods_added_from_products)} periods from product aggregation")
             for p in sorted(periods_added_from_products, reverse=True)[:3]:
                 print(f"      {p}: ${segment_totals_by_period[p]/1e9:.2f}B (from {len(product_revenue_summary)} products)")
@@ -2531,7 +2209,7 @@ def get_company_us_earnings(
         is_annual_only_segments = annual_pct >= 70  # 70%+ of facts are annual
         if is_annual_only_segments:
             print(f"📅 Detected annual-only segment reporting ({annual_pct:.1f}% of facts are annual)")
-            print(f"   Skipping segment reconciliation validation (designed for quarterly reporters)")
+            print("   Skipping segment reconciliation validation (designed for quarterly reporters)")
 
     # Now populate quarters_with_bad_data by comparing displayed segments to segment_totals_by_period
     # This detects when the segments shown (from filtered_segments/global best axis) don't match
@@ -2545,9 +2223,9 @@ def get_company_us_earnings(
 
             # Sum segments from filtered_segments (global best axis) for this period
             displayed_segment_total = 0
-            for segment in filtered_segments.keys():
+            for segment in filtered_segments:
                 segment_key_with_axis = None
-                for key in all_segment_data.keys():
+                for key in all_segment_data:
                     if key.startswith(f"{segment}|") and not key.endswith("|OI"):
                         segment_key_with_axis = key
                         break
@@ -2564,7 +2242,7 @@ def get_company_us_earnings(
                 quarter_label = get_quarter_label(period, fiscal_year_end)
                 quarters_with_bad_data.add(quarter_label)
 
-    def process_cf_facts(facts_list: List[Dict[str, Any]], fiscal_year_end: str) -> Dict[str, float]:
+    def process_cf_facts(facts_list: list[dict[str, Any]], fiscal_year_end: str) -> dict[str, float]:
         """Convert cumulative cash flow facts to quarterly values.
 
         Processes XBRL cash flow facts by converting cumulative YTD values to
@@ -2605,10 +2283,12 @@ def get_company_us_earnings(
                 elif duration and duration > 300:
                     # Annual facts from 10-K
                     annual_facts[period] = value
-                elif duration and 150 <= duration <= 300:
-                    # Cumulative YTD facts (H1 or 9-month)
-                    if period not in cumulative_facts or duration > cumulative_facts[period].get('duration', 0):
-                        cumulative_facts[period] = {'value': value, 'duration': duration}
+                # Cumulative YTD facts (H1 or 9-month)
+                elif (
+                    (duration and 150 <= duration <= 300)
+                    and (period not in cumulative_facts or duration > cumulative_facts[period].get('duration', 0))
+                ):
+                    cumulative_facts[period] = {'value': value, 'duration': duration}
 
         # Start with quarterly facts
         quarterly_values = dict(quarterly_facts)
@@ -2700,7 +2380,7 @@ def get_company_us_earnings(
 
             # Find the segment key in all_segment_data (with axis)
             segment_key_with_axis = None
-            for key in all_segment_data.keys():
+            for key in all_segment_data:
                 if key.startswith(f"{segment}|") and not key.endswith("|OI"):
                     segment_key_with_axis = key
                     break
@@ -2770,7 +2450,7 @@ def get_company_us_earnings(
 
             # Find the geography key in all_geography_data (with axis)
             geography_key_with_axis = None
-            for key in all_geography_data.keys():
+            for key in all_geography_data:
                 if key.startswith(f"{geography}|") and not key.endswith("|OI"):
                     geography_key_with_axis = key
                     break
@@ -2779,7 +2459,7 @@ def get_company_us_earnings(
             if not geography_key_with_axis:
                 print(f"   ⚠️  No data key found for geography '{geography}'")
                 # Show what keys exist for debugging
-                matching_keys = [k for k in all_geography_data.keys() if geography.lower() in k.lower()]
+                matching_keys = [k for k in all_geography_data if geography.lower() in k.lower()]
                 if matching_keys:
                     print(f"      Potential matches: {matching_keys[:2]}")
 
@@ -2788,10 +2468,10 @@ def get_company_us_earnings(
                 print(f"   ✓ Geography '{geography}' mapped to key '{geography_key_with_axis}' with {len(revenue_series_cumulative)} periods")
                 # Debug: Show sample values
                 if revenue_series_cumulative:
-                    sample_periods = sorted(list(revenue_series_cumulative.keys()))[:3]
+                    sample_periods = sorted(revenue_series_cumulative.keys())[:3]
                     sample_values = [revenue_series_cumulative[p]['value'] for p in sample_periods]
                     print(f"      Sample periods: {sample_periods}")
-                    print(f"      Sample values: {['${:,.0f}'.format(v) for v in sample_values]}")
+                    print(f"      Sample values: {[f'${v:,.0f}' for v in sample_values]}")
 
                 # Find corresponding operating income
                 axis_part = geography_key_with_axis.split('|')[1] if '|' in geography_key_with_axis else ''
@@ -2806,10 +2486,10 @@ def get_company_us_earnings(
             # Debug: Show quarterly conversion result
             print(f"      After conversion: {len(revenue_series)} quarterly periods")
             if revenue_series:
-                sample_q_periods = sorted(list(revenue_series.keys()))[:3]
+                sample_q_periods = sorted(revenue_series.keys())[:3]
                 sample_q_values = [revenue_series[p] for p in sample_q_periods]
                 print(f"      Quarterly periods: {sample_q_periods}")
-                print(f"      Quarterly values: {['${:,.0f}'.format(v) for v in sample_q_values]}")
+                print(f"      Quarterly values: {[f'${v:,.0f}' for v in sample_q_values]}")
 
             # Format and display geographic revenue table
             geography_table, geography_summary = format_geographic_revenue_table(
@@ -2843,7 +2523,7 @@ def get_company_us_earnings(
         print("\n" + valuation_section)
 
     # Print Analyst Estimates section
-    if analyst_estimates and (analyst_estimates.get('consensus_eps') or analyst_estimates.get('target_mean')):
+    if analyst_estimates:
         estimates_section = format_analyst_estimates_section(analyst_estimates, stock_valuation)
         print("\n" + estimates_section)
 
@@ -2979,7 +2659,7 @@ def _build_cli_mcp_funcs():
         sys.modules[name] = mod  # Register before exec so relative imports work
         try:
             spec.loader.exec_module(mod)
-        except Exception:
+        except LOOKUP_ERRORS:
             sys.modules.pop(name, None)
             raise
         return mod

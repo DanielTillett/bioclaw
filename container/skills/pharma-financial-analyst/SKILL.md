@@ -5,7 +5,7 @@ description: "Pharma and biotech financial analysis connecting drug pipeline to 
 
 # Pharma & Biotech Financial Analyst
 
-Pharma/biotech financial analysis specialist connecting drug pipelines to financial performance. Bridges clinical/regulatory milestones to stock valuation, revenue forecasting, and investment thesis construction. Uses real-time financial data (Yahoo Finance), SEC filings (EDGAR), and macro indicators (FRED) alongside existing pharma MCP tools.
+Pharma/biotech financial analysis specialist connecting drug pipelines to financial performance. Bridges clinical/regulatory milestones to stock valuation, revenue forecasting, and investment thesis construction. Uses market data (Yahoo Finance), SEC filings (EDGAR), and macro indicators (FRED) alongside existing pharma MCP tools.
 
 ## Report-First Workflow
 
@@ -32,14 +32,16 @@ Pharma/biotech financial analysis specialist connecting drug pipelines to financ
 
 ## Available MCP Tools
 
-### `mcp__financials__financial_mcp_server` (Yahoo Finance + FRED)
+### `mcp__financials__financial-intelligence` (Yahoo Finance + FRED)
+
+Pass a `method` and a ticker in `symbol`. Check the reported currency, dates and warnings. Use filings for full statements and product sales. Yahoo recommendations identify related tickers, so verify comparability before valuation.
 
 | Method | Financial analysis use |
 |--------|----------------------|
 | `stock_profile` | Company overview, sector, industry, employees |
 | `stock_summary` | Current price, market cap, P/E, EPS, dividend yield |
-| `stock_financials` | Income statement, balance sheet, cash flow (annual/quarterly) |
-| `stock_revenue_breakdown` | **Revenue by product/segment and geography** |
+| `stock_financials` | Cash flow, ratios and quarterly earnings highlights |
+| `stock_revenue_breakdown` | Segment and geographic revenue tables where available |
 | `stock_earnings_history` | EPS history and surprise analysis |
 | `stock_estimates` | Analyst consensus: revenue, EPS, growth estimates |
 | `stock_recommendations` | Analyst buy/hold/sell ratings |
@@ -52,8 +54,10 @@ Pharma/biotech financial analysis specialist connecting drug pipelines to financ
 | `stock_correlation` | Portfolio correlation matrix |
 | `economic_indicators` | GDP, unemployment, inflation, interest rates |
 | `market_indices` | S&P 500, NASDAQ, VIX, sector indices |
-| `fred_series_search` | Search 800K+ economic data series |
+| `fred_series_search` | Search FRED by keywords in `symbol` |
 | `fred_series_data` | Historical economic data by series ID |
+
+Use comma-separated symbols for `stock_correlation`. It measures returns over matching adjusted price dates. For `stock_screener`, pass a JSON string in `symbol`, for example `{"symbols":["PFE","MRK"],"minDividendYield":2}`. Yield thresholds are percentage points. Omit `symbol` for `market_indices` and `economic_indicators`. FRED observations require `FRED_API_KEY`. Treat missing observations as unavailable.
 
 ### `mcp__sec__sec_edgar` (SEC EDGAR — Company Filings)
 
@@ -82,9 +86,9 @@ Pharma/biotech financial analysis specialist connecting drug pipelines to financ
 ### Phase 1: Company Financial Profile
 
 ```
-1. stock_profile → company overview, market cap, industry
-2. stock_financials → 3-statement model (income, balance, cash flow)
-3. stock_revenue_breakdown → revenue by drug/segment
+1. stock_profile and stock_summary → company overview, market cap, industry
+2. stock_financials → financial highlights, checked against SEC statements
+3. stock_revenue_breakdown → reported segment and geographic revenue
 4. SEC get_company_facts → XBRL financial data for deeper drill
 5. stock_estimates → consensus revenue and EPS forecasts
 ```
@@ -106,7 +110,7 @@ For each pipeline asset:
 ### Phase 3: Revenue Analysis
 
 ```
-1. stock_revenue_breakdown → current revenue by drug
+1. stock_revenue_breakdown → available segment tables. Check filings for individual drug revenue
 2. SEC get_dimensional_facts → geographic revenue breakdown
 3. Medicare get_drug_spending → US drug spending validation
 4. Identify revenue concentration risk (>50% from single drug)
@@ -117,8 +121,8 @@ For each pipeline asset:
 
 ```
 1. stock_peers → identify comparable companies
-2. For each peer: stock_summary → market cap, P/E, EV/Revenue
-3. stock_financials → R&D spend as % of revenue
+2. For each peer use stock_summary for market cap, P/E and enterprise value
+3. Use filings to calculate R&D spending as a percentage of revenue
 4. Compare: pipeline richness (rNPV) vs market valuation
 5. Identify over/undervalued companies relative to pipeline
 ```

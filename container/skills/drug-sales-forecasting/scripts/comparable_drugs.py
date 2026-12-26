@@ -6,8 +6,10 @@ Finds and analyzes comparable drugs based on:
 - Same drug class/mechanism
 """
 
-import sys
+import http.client
+import logging
 import os
+import sys
 
 # Add parent directories to path for imports
 _script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -23,15 +25,14 @@ _pipeline_skill_dir = os.path.join(
 )
 sys.path.insert(0, _pipeline_skill_dir)
 
-from typing import Dict, Any, Optional, List
+from typing import Any
 
 # Import dynamic brand lookup from pipeline skill (no hardcoding!)
 try:
     from brand_lookup import (
-        get_brand_name_from_fda,
-        get_brand_name_from_pubchem,
         get_brand_name_from_drugbank,
-        get_brand_name_from_ema
+        get_brand_name_from_ema,
+        get_brand_name_from_pubchem,
     )
     _BRAND_LOOKUP_AVAILABLE = True
 except ImportError:
@@ -40,10 +41,14 @@ except ImportError:
 
 
 # In-memory cache for brand name lookups (avoid repeated API calls)
-_BRAND_NAME_CACHE: Dict[str, Optional[str]] = {}
+_BRAND_NAME_CACHE: dict[str, str | None] = {}
 
 
-def _get_all_brand_names_from_fda(generic_name: str, mcp_funcs: Dict[str, Any]) -> List[str]:
+logger = logging.getLogger(__name__)
+LOOKUP_ERRORS = (http.client.HTTPException, OSError, RuntimeError, LookupError, ValueError, TypeError, AttributeError)
+
+
+def _get_all_brand_names_from_fda(generic_name: str, mcp_funcs: dict[str, Any]) -> list[str]:
     """
     Get ALL brand names for a drug from FDA API.
 
@@ -116,13 +121,13 @@ def _get_all_brand_names_from_fda(generic_name: str, mcp_funcs: Dict[str, Any]) 
                         seen.add(clean_brand.upper())
                         brands.append(clean_brand)
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"    FDA label search error: {e}")
 
     return brands
 
 
-def _get_best_brand_for_medicare(generic_name: str, brand_candidates: List[str], mcp_funcs: Dict[str, Any]) -> Optional[str]:
+def _get_best_brand_for_medicare(generic_name: str, brand_candidates: list[str], mcp_funcs: dict[str, Any]) -> str | None:
     """
     Select the brand with highest Medicare spending from candidates.
 
@@ -164,13 +169,13 @@ def _get_best_brand_for_medicare(generic_name: str, brand_candidates: List[str],
                         if spending > best_spending:
                             best_spending = spending
                             best_brand = brand
-        except Exception:
-            pass
+        except LOOKUP_ERRORS as error:
+            logger.debug("Optional lookup failed: %s", error)
 
     return best_brand or brand_candidates[0]
 
 
-def get_brand_name(generic_name: str, mcp_funcs: Dict[str, Any] = None) -> Optional[str]:
+def get_brand_name(generic_name: str, mcp_funcs: dict[str, Any] | None = None) -> str | None:
     """
     Get the BEST brand name for a generic drug DYNAMICALLY via API lookups.
 
@@ -214,8 +219,8 @@ def get_brand_name(generic_name: str, mcp_funcs: Dict[str, Any] = None) -> Optio
             if brand_name:
                 _BRAND_NAME_CACHE[generic_lower] = brand_name
                 return brand_name
-    except Exception:
-        pass
+    except LOOKUP_ERRORS as error:
+        logger.debug("Optional lookup failed: %s", error)
 
     # Step 2: Try PubChem (comprehensive international coverage)
     try:
@@ -223,8 +228,8 @@ def get_brand_name(generic_name: str, mcp_funcs: Dict[str, Any] = None) -> Optio
         if brand_name:
             _BRAND_NAME_CACHE[generic_lower] = brand_name
             return brand_name
-    except Exception:
-        pass
+    except LOOKUP_ERRORS as error:
+        logger.debug("Optional lookup failed: %s", error)
 
     # Step 3: Try DrugBank products
     try:
@@ -241,8 +246,8 @@ def get_brand_name(generic_name: str, mcp_funcs: Dict[str, Any] = None) -> Optio
                     if brand_name:
                         _BRAND_NAME_CACHE[generic_lower] = brand_name
                         return brand_name
-    except Exception:
-        pass
+    except LOOKUP_ERRORS as error:
+        logger.debug("Optional lookup failed: %s", error)
 
     # Step 4: Try EMA (European fallback)
     try:
@@ -250,8 +255,8 @@ def get_brand_name(generic_name: str, mcp_funcs: Dict[str, Any] = None) -> Optio
         if brand_name:
             _BRAND_NAME_CACHE[generic_lower] = brand_name
             return brand_name
-    except Exception:
-        pass
+    except LOOKUP_ERRORS as error:
+        logger.debug("Optional lookup failed: %s", error)
 
     # No brand found - cache None to avoid repeated lookups
     _BRAND_NAME_CACHE[generic_lower] = None
@@ -259,9 +264,9 @@ def get_brand_name(generic_name: str, mcp_funcs: Dict[str, Any] = None) -> Optio
 
 
 # Cache for generic name lookups (brand -> generic)
-_GENERIC_NAME_CACHE: Dict[str, Optional[str]] = {}
+_GENERIC_NAME_CACHE: dict[str, str | None] = {}
 
-def get_generic_name(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> Optional[str]:
+def get_generic_name(drug_name: str, mcp_funcs: dict[str, Any] | None = None) -> str | None:
     """
     Get the generic name for a drug (works for both brand and generic names).
 
@@ -322,8 +327,8 @@ def get_generic_name(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> Option
                         generic = first_generic[0]
                         _GENERIC_NAME_CACHE[drug_lower] = generic
                         return generic
-        except Exception:
-            pass
+        except LOOKUP_ERRORS as error:
+            logger.debug("Optional lookup failed: %s", error)
 
     # Step 2: Try DrugBank - works well with generic names
     drugbank_search = mcp_funcs.get('drugbank_search')
@@ -352,15 +357,15 @@ def get_generic_name(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> Option
                 _GENERIC_NAME_CACHE[drug_lower] = generic
                 return generic
 
-        except Exception:
-            pass
+        except LOOKUP_ERRORS as error:
+            logger.debug("Optional lookup failed: %s", error)
 
     # Not found
     _GENERIC_NAME_CACHE[drug_lower] = None
     return None
 
 
-def get_drug_manufacturer(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> Optional[Dict[str, Any]]:
+def get_drug_manufacturer(drug_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """
     Dynamically get manufacturer info for a drug from DrugBank.
 
@@ -435,8 +440,8 @@ def get_drug_manufacturer(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> O
                                 'drugbank_id': drugbank_id,
                                 'source': 'DrugBank products'
                             }
-        except Exception:
-            pass  # Continue to fallback
+        except LOOKUP_ERRORS as error:
+            logger.debug("Optional lookup failed: %s", error)
 
         # Step 3: Get drug details and parse description
         try:
@@ -479,10 +484,10 @@ def get_drug_manufacturer(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> O
                             'source': 'DrugBank description (mention)'
                         }
 
-        except Exception:
-            pass
+        except LOOKUP_ERRORS as error:
+            logger.debug("Optional lookup failed: %s", error)
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"  Note: Could not get manufacturer from DrugBank: {e}")
 
     return None
@@ -493,22 +498,24 @@ def get_drug_manufacturer(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> O
 # Fetches from https://www.sec.gov/files/company_tickers.json
 # ============================================================================
 
-import urllib.request
 import time as _time
+import urllib.request
 
-_SEC_TICKERS_CACHE: Optional[Dict[str, Any]] = None
-_SEC_TICKERS_CACHE_TIME: Optional[float] = None
+_SEC_TICKERS_CACHE: dict[str, Any] | None = None
+_SEC_TICKERS_CACHE_TIME: float | None = None
 _SEC_TICKERS_CACHE_TTL = 3600  # Cache for 1 hour
 
 
-def get_sec_company_tickers() -> Dict[str, Any]:
+def get_sec_company_tickers() -> dict[str, Any]:
     """Fetch and cache SEC company_tickers.json for CIK/ticker lookup."""
     global _SEC_TICKERS_CACHE, _SEC_TICKERS_CACHE_TIME
 
     # Check cache validity
-    if _SEC_TICKERS_CACHE and _SEC_TICKERS_CACHE_TIME:
-        if _time.time() - _SEC_TICKERS_CACHE_TIME < _SEC_TICKERS_CACHE_TTL:
-            return _SEC_TICKERS_CACHE
+    if (
+        (_SEC_TICKERS_CACHE and _SEC_TICKERS_CACHE_TIME)
+        and (_time.time() - _SEC_TICKERS_CACHE_TIME < _SEC_TICKERS_CACHE_TTL)
+    ):
+        return _SEC_TICKERS_CACHE
 
     try:
         url = "https://www.sec.gov/files/company_tickers.json"
@@ -521,8 +528,8 @@ def get_sec_company_tickers() -> Dict[str, Any]:
             }
         )
         with urllib.request.urlopen(req, timeout=30) as response:
-            import json
             import gzip
+            import json
             raw_data = response.read()
             # Handle gzip-compressed response
             if raw_data[:2] == b'\x1f\x8b':  # gzip magic bytes
@@ -531,12 +538,12 @@ def get_sec_company_tickers() -> Dict[str, Any]:
             _SEC_TICKERS_CACHE = data
             _SEC_TICKERS_CACHE_TIME = _time.time()
             return data
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"    Warning: Failed to fetch SEC tickers: {e}")
         return {}
 
 
-def lookup_company_in_sec_tickers(company_name: str) -> Optional[tuple]:
+def lookup_company_in_sec_tickers(company_name: str) -> tuple | None:
     """
     Look up company in SEC tickers JSON by name.
     Returns (cik, ticker) tuple or None if not found.
@@ -559,7 +566,7 @@ def lookup_company_in_sec_tickers(company_name: str) -> Optional[tuple]:
     best_match = None
     best_score = 0
 
-    for key, company in tickers_data.items():
+    for company in tickers_data.values():
         sec_title = company.get('title', '').upper()
         sec_ticker = company.get('ticker', '')
         sec_cik = str(company.get('cik_str', ''))
@@ -598,7 +605,7 @@ def lookup_company_in_sec_tickers(company_name: str) -> Optional[tuple]:
     return best_match
 
 
-def search_manufacturer_ticker(manufacturer_name: str, mcp_funcs: Dict[str, Any] = None) -> Optional[str]:
+def search_manufacturer_ticker(manufacturer_name: str, mcp_funcs: dict[str, Any] | None = None) -> str | None:
     """
     Search for a pharma company's stock ticker.
 
@@ -617,7 +624,7 @@ def search_manufacturer_ticker(manufacturer_name: str, mcp_funcs: Dict[str, Any]
     # Step 1: PRIMARY METHOD - Use SEC company_tickers.json (most reliable)
     sec_lookup = lookup_company_in_sec_tickers(manufacturer_name)
     if sec_lookup:
-        cik, ticker = sec_lookup
+        _cik, ticker = sec_lookup
         return ticker
 
     # Step 2: FALLBACK - Try SEC MCP search_companies API
@@ -642,18 +649,18 @@ def search_manufacturer_ticker(manufacturer_name: str, mcp_funcs: Dict[str, Any]
                         ticker = company.get('ticker', company.get('symbol'))
                         if ticker:
                             return ticker
-            except Exception:
-                pass
+            except LOOKUP_ERRORS as error:
+                logger.debug("Optional lookup failed: %s", error)
 
     print(f"    Note: Could not find ticker for {manufacturer_name}")
     return None
 
 
 def _match_segment_to_indication(
-    segments: Dict[str, Any],
+    segments: dict[str, Any],
     indication: str,
     drug_name: str
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """
     Match SEC/Yahoo segment data to drug indication dynamically.
 
@@ -671,7 +678,8 @@ def _match_segment_to_indication(
     keywords = []
     if indication:
         keywords.extend(indication.lower().split())
-    keywords.append(drug_name.lower())
+    if drug_name:
+        keywords.append(drug_name.lower())
 
     # Dynamic keyword categories for pharma segment matching
     # These help bridge gap between indication terms and segment names
@@ -699,11 +707,13 @@ def _match_segment_to_indication(
                 score += 10
 
         # Check category keyword mappings
-        for category, category_keywords in segment_keywords.items():
-            if any(kw in segment_lower for kw in category_keywords):
-                # Check if indication matches this category
-                if any(kw in ' '.join(keywords) for kw in category_keywords):
-                    score += 5
+        for category_keywords in segment_keywords.values():
+            # Check if indication matches this category
+            if (
+                any(kw in segment_lower for kw in category_keywords)
+                and any(kw in ' '.join(keywords) for kw in category_keywords)
+            ):
+                score += 5
 
         if score > best_score:
             best_score = score
@@ -719,10 +729,10 @@ def _match_segment_to_indication(
 
 def get_manufacturer_segment_revenue_sec(
     ticker: str,
-    indication: str = None,
-    drug_name: str = None,
-    mcp_funcs: Dict[str, Any] = None
-) -> Optional[Dict[str, Any]]:
+    indication: str | None = None,
+    drug_name: str | None = None,
+    mcp_funcs: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     """
     Get segment revenue from SEC XBRL dimensional analysis.
 
@@ -743,69 +753,40 @@ def get_manufacturer_segment_revenue_sec(
     return None
 
 
-def _parse_yahoo_revenue_markdown(text: str) -> Dict[str, float]:
-    """
-    Parse Yahoo Finance revenue breakdown from markdown table format.
-
-    The API returns markdown like:
-    | Segment | Revenue |
-    |---------|---------|
-    | Diabetes | $33.27B |
-    | Obesity | $12.62B |
-
-    Returns:
-        dict: segment_name -> revenue in dollars
-    """
+def _latest_segments(tables):
+    """Read only the latest complete segment row, without geography or totals."""
     import re
+    from datetime import datetime
+
+    table = next((item for item in tables if item.get('group') == 'segment'), None)
+    # This forecast expects annual revenue in US dollars.
+    if not table or table.get('currency') != 'USD' or table.get('period') not in ('Annual', 'TTM'):
+        return {}
+    if not table.get('rows'):
+        return {}
+    row = max(table['rows'], key=lambda values: datetime.strptime(values[0], '%b %d, %Y'))
+    scales = {'': 1, 'K': 1e3, 'M': 1e6, 'B': 1e9, 'T': 1e12}
     segments = {}
-
-    # Find table rows with segment/revenue pattern
-    # Pattern matches: | Segment Name | $XX.XXB/M/K |
-    pattern = r'\|\s*([^|]+?)\s*\|\s*\$?([\d,.]+)\s*([BMK])?\s*\|'
-
-    for match in re.finditer(pattern, text):
-        segment_name = match.group(1).strip()
-        value_str = match.group(2).replace(',', '')
-        unit = match.group(3)
-
-        # Skip header rows and total rows
-        if segment_name.lower() in ('segment', 'region', '**total**', 'total', '------'):
+    for name, cell in zip(table['headers'][1:], row[1:], strict=True):
+        if name.strip().lower() in ('total', 'total revenue'):
             continue
-        if '---' in segment_name:
-            continue
-
-        try:
-            value = float(value_str)
-            # Convert to dollars based on unit
-            if unit == 'B':
-                value *= 1e9
-            elif unit == 'M':
-                value *= 1e6
-            elif unit == 'K':
-                value *= 1e3
-
-            # Clean segment name (remove markdown bold)
-            segment_name = segment_name.replace('**', '').strip()
-
-            if segment_name and value > 0:
-                segments[segment_name] = value
-
-        except (ValueError, TypeError):
-            continue
-
+        match = re.fullmatch(r'\$?(-?[\d,.]+)([KMBT]?)', cell.strip())
+        if not match or name in segments:
+            return {}
+        segments[name] = float(match[1].replace(',', '')) * scales[match[2]]
     return segments
 
 
 def get_manufacturer_segment_revenue_yahoo(
     ticker: str,
-    indication: str = None,
-    drug_name: str = None,
-    mcp_funcs: Dict[str, Any] = None
-) -> Optional[Dict[str, Any]]:
+    indication: str | None = None,
+    drug_name: str | None = None,
+    mcp_funcs: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     """
-    Get segment revenue from Yahoo Finance (fallback).
+    Get segment revenue from the Financials server (fallback).
 
-    Parses the markdown table response from Yahoo Finance API.
+    Use only annual or trailing 12-month USD tables from Stock Analysis.
 
     Args:
         ticker: Stock ticker
@@ -814,7 +795,7 @@ def get_manufacturer_segment_revenue_yahoo(
         mcp_funcs: MCP functions dictionary from skill_executor
 
     Returns:
-        dict with segment_name, segment_revenue, total_revenue, source='Yahoo Finance'
+        dict with segment_name, segment_revenue, total_revenue and source
     """
     if not mcp_funcs:
         return None
@@ -829,21 +810,12 @@ def get_manufacturer_segment_revenue_yahoo(
             symbol=ticker
         )
 
-        # Yahoo Finance returns markdown text, not structured data
-        text = ''
-        if isinstance(revenue_result, dict):
-            text = revenue_result.get('text', str(revenue_result))
-        elif isinstance(revenue_result, str):
-            text = revenue_result
-
-        if not text:
+        if not isinstance(revenue_result, dict):
             return None
-
-        # Parse markdown table to extract segments
-        segments = _parse_yahoo_revenue_markdown(text)
-
+        segments = _latest_segments(revenue_result.get('breakdowns') or [])
+        source = 'Stock Analysis'
         if not segments:
-            print(f"    No segments parsed from Yahoo Finance response")
+            print(f"    No eligible annual USD segments from {source}")
             return None
 
         # Match to indication
@@ -857,32 +829,32 @@ def get_manufacturer_segment_revenue_yahoo(
 
         if matched:
             matched['ticker'] = ticker
-            matched['source'] = 'Yahoo Finance'
+            matched['source'] = source
             matched['total_revenue'] = total
             matched['all_segments'] = segments  # Include all segments for reference
             return matched
 
         # No match - return total with all segments
         return {
-            'segment_name': 'Total Company',
+            'segment_name': 'Reported segment total',
             'segment_revenue': total,
             'total_revenue': total,
             'ticker': ticker,
-            'source': 'Yahoo Finance',
+            'source': source,
             'match_score': 0,
             'all_segments': segments
         }
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"    Yahoo Finance failed: {e}")
         return None
 
 
 def get_manufacturer_segment_revenue(
     drug_name: str,
-    indication: str = None,
-    mcp_funcs: Dict[str, Any] = None
-) -> Optional[Dict[str, Any]]:
+    indication: str | None = None,
+    mcp_funcs: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     """
     Dynamically fetch manufacturer segment revenue.
 
@@ -919,7 +891,7 @@ def get_manufacturer_segment_revenue(
     print(f"    Ticker: {ticker}")
 
     # Step 3: Try SEC XBRL first (more detailed dimensional data)
-    print(f"    Trying SEC XBRL dimensional analysis...")
+    print("    Trying SEC XBRL dimensional analysis...")
     sec_result = get_manufacturer_segment_revenue_sec(
         ticker=ticker,
         indication=indication,
@@ -933,7 +905,7 @@ def get_manufacturer_segment_revenue(
         return sec_result
 
     # Step 4: Fallback to Yahoo Finance
-    print(f"    Trying Yahoo Finance fallback...")
+    print("    Trying Yahoo Finance fallback...")
     yahoo_result = get_manufacturer_segment_revenue_yahoo(
         ticker=ticker,
         indication=indication,
@@ -947,11 +919,11 @@ def get_manufacturer_segment_revenue(
         return yahoo_result
 
     # Nothing worked
-    print(f"    ✗ No segment revenue found")
+    print("    ✗ No segment revenue found")
     return None
 
 
-def get_drug_details(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
+def get_drug_details(drug_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     Get detailed drug information from DrugBank.
 
@@ -1019,16 +991,16 @@ def get_drug_details(drug_name: str, mcp_funcs: Dict[str, Any] = None) -> Dict[s
                         result['targets'] = detail_data.get('targets', [])
                         result['mechanism'] = detail_data.get('mechanism_of_action')
                         result['indication'] = detail_data.get('indication')
-                except Exception as e:
+                except LOOKUP_ERRORS as e:
                     print(f"  Warning: Could not get drug details: {e}")
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"  Warning: DrugBank search failed: {e}")
 
     return result
 
 
-def find_drugs_by_target(target: str, limit: int = 20, mcp_funcs: Dict[str, Any] = None) -> List[Dict[str, Any]]:
+def find_drugs_by_target(target: str, limit: int = 20, mcp_funcs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """
     Find drugs that target the same protein/receptor.
 
@@ -1067,13 +1039,13 @@ def find_drugs_by_target(target: str, limit: int = 20, mcp_funcs: Dict[str, Any]
                     'type': drug.get('type', drug.get('drug_type'))
                 })
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"  Warning: Target search failed: {e}")
 
     return drugs
 
 
-def find_drugs_by_indication(indication: str, limit: int = 20, mcp_funcs: Dict[str, Any] = None) -> List[Dict[str, Any]]:
+def find_drugs_by_indication(indication: str, limit: int = 20, mcp_funcs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """
     Find drugs approved for the same indication.
 
@@ -1112,13 +1084,13 @@ def find_drugs_by_indication(indication: str, limit: int = 20, mcp_funcs: Dict[s
                     'type': drug.get('type', drug.get('drug_type'))
                 })
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"  Warning: Indication search failed: {e}")
 
     return drugs
 
 
-def get_competitive_landscape(indication: str) -> Dict[str, Any]:
+def get_competitive_landscape(indication: str, mcp_funcs=None) -> dict[str, Any]:
     """
     Analyze competitive landscape for an indication.
 
@@ -1154,11 +1126,12 @@ def get_competitive_landscape(indication: str) -> Dict[str, Any]:
         sys.path.insert(0, pipeline_skill_dir)
 
         # Force reimport of pipeline's progress_tracker to avoid conflicts
-        import importlib
         if 'progress_tracker' in sys.modules:
             del sys.modules['progress_tracker']
 
-        from get_indication_drug_pipeline_breakdown import get_indication_drug_pipeline_breakdown
+        from get_indication_drug_pipeline_breakdown import (
+            get_indication_drug_pipeline_breakdown,
+        )
 
         # Run pipeline analysis with skip_regulatory=True for speed
         # This gets trial/phase/company data without slow FDA/EMA checks
@@ -1202,14 +1175,14 @@ def get_competitive_landscape(indication: str) -> Dict[str, Any]:
     except ImportError as e:
         print(f"  Warning: Pipeline skill not available, using fallback: {e}")
         # Fallback to simple CT.gov search if pipeline skill unavailable
-        result = _get_competitive_landscape_fallback(indication)
-    except Exception as e:
+        result = _get_competitive_landscape_fallback(indication, mcp_funcs)
+    except LOOKUP_ERRORS as e:
         print(f"  Warning: Competitive landscape analysis failed: {e}")
 
     return result
 
 
-def _get_competitive_landscape_fallback(indication: str) -> Dict[str, Any]:
+def _get_competitive_landscape_fallback(indication: str, mcp_funcs=None) -> dict[str, Any]:
     """
     Fallback competitive landscape using direct CT.gov search.
     Used only if pipeline skill is unavailable.
@@ -1225,7 +1198,10 @@ def _get_competitive_landscape_fallback(indication: str) -> Dict[str, Any]:
     }
 
     try:
-        trials_response = ct_gov_search(
+        search = (mcp_funcs or {}).get('ctgov_search')
+        if not search:
+            return {**result, 'error': 'Trial search unavailable'}
+        trials_response = search(
             condition=indication,
             status='RECRUITING',
             pageSize=100
@@ -1255,7 +1231,7 @@ def _get_competitive_landscape_fallback(indication: str) -> Dict[str, Any]:
                 sponsors[sponsor] = sponsors.get(sponsor, 0) + 1
         result['top_sponsors'] = sorted(sponsors.items(), key=lambda x: x[1], reverse=True)[:10]
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"  Warning: Fallback competitive landscape failed: {e}")
 
     return result
@@ -1263,9 +1239,9 @@ def _get_competitive_landscape_fallback(indication: str) -> Dict[str, Any]:
 
 def find_comparable_drugs(
     drug_name: str,
-    indication: str = None,
-    mcp_funcs: Dict[str, Any] = None
-) -> Dict[str, Any]:
+    indication: str | None = None,
+    mcp_funcs: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """
     Find comparable drugs and analyze their market performance.
 
@@ -1280,7 +1256,7 @@ def find_comparable_drugs(
     if not mcp_funcs:
         return {'drug_name': drug_name, 'error': 'mcp_funcs required'}
 
-    print(f"  Getting drug details...")
+    print("  Getting drug details...")
     drug_details = get_drug_details(drug_name, mcp_funcs)
 
     # Get comparable drugs by different criteria
@@ -1369,7 +1345,7 @@ def find_comparable_drugs(
 
                 comp['medicare_spending'] = total_spend
                 comp['brand_name_used'] = brand_name  # Track for debugging
-            except Exception as e:
+            except LOOKUP_ERRORS as e:
                 comp['medicare_spending'] = 0
                 comp['spending_error'] = str(e)
 
@@ -1377,8 +1353,8 @@ def find_comparable_drugs(
 
     # Get competitive landscape
     if search_indication:
-        print(f"  Analyzing competitive landscape...")
-        landscape = get_competitive_landscape(search_indication)
+        print("  Analyzing competitive landscape...")
+        landscape = get_competitive_landscape(search_indication, mcp_funcs)
     else:
         landscape = {}
 
@@ -1404,13 +1380,13 @@ if __name__ == "__main__":
 
     result = find_comparable_drugs(drug, indication)
 
-    print(f"\nDrug Details:")
+    print("\nDrug Details:")
     details = result['drug_details']
     print(f"  Generic Name: {details.get('generic_name')}")
     print(f"  DrugBank ID: {details.get('drugbank_id')}")
     print(f"  Type: {details.get('drug_type')}")
 
-    print(f"\nComparable Drugs:")
+    print("\nComparable Drugs:")
     for comp in result['comparable_drugs']:
         spend = comp.get('medicare_spending')
         spend_str = f"${spend:,.0f}" if spend else "N/A"
@@ -1418,6 +1394,6 @@ if __name__ == "__main__":
 
     landscape = result['competitive_landscape']
     if landscape:
-        print(f"\nCompetitive Landscape:")
+        print("\nCompetitive Landscape:")
         print(f"  Active Trials: {landscape.get('total_active_trials', 0)}")
         print(f"  Phase Distribution: {landscape.get('phase_distribution', {})}")

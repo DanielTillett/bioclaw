@@ -14,7 +14,7 @@ import { decodeToolResult, checkTrials } from "./pharma-mcp-checks.js";
 
 const HOME = process.env.HOME!;
 const MCP_SERVERS: Record<string, string> = {
-  financials: process.env.FINANCIALS_MCP_SERVER_PATH || path.join(HOME, "code", "financials-mcp-server"),
+  financials: process.env.FINANCIALS_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../../financials-mcp"),
   sec: process.env.SEC_MCP_SERVER_PATH || path.join(HOME, "code", "sec-mcp-server"),
   fda: process.env.FDA_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../container/fda-mcp"),
   medicare: process.env.MEDICARE_MCP_SERVER_PATH || path.resolve("..", "medicare-mcp"),
@@ -33,8 +33,10 @@ const results: TestResult[] = [];
 function createClient(name: string): Promise<McpClient> {
   return new Promise((resolve, reject) => {
     const serverPath = MCP_SERVERS[name];
+    const env = { ...process.env, NODE_ENV: "test" } as NodeJS.ProcessEnv;
+    if (name !== "financials") delete env.FRED_API_KEY;
     const proc = spawn("node", [path.join(serverPath, "build", "index.js")], {
-      cwd: serverPath, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, NODE_ENV: "test" },
+      cwd: serverPath, stdio: ["pipe", "pipe", "pipe"], env,
     });
     const rl = readline.createInterface({ input: proc.stdout! });
     proc.stderr!.resume();
@@ -103,35 +105,22 @@ async function test(skill: string, name: string, fn: () => Promise<string>): Pro
 async function testFinancialAnalyst(c: Record<string, McpClient>): Promise<void> {
   console.log("\n─── pharma-financial-analyst ───");
 
-  await test("pharma-financial", "Pfizer stock profile (PFE)", async () => {
-    const r = (await callTool(c.financials, "financial-intelligence", { method: "stock_profile", symbol: "PFE" })) as Record<string, unknown>;
-    if (!r) throw new Error("No profile");
-    return `Pfizer profile: sector, industry, employees — company overview for financial analysis`;
-  });
-
-  await test("pharma-financial", "Pfizer revenue breakdown by segment", async () => {
-    const r = (await callTool(c.financials, "financial-intelligence", { method: "stock_revenue_breakdown", symbol: "PFE" })) as unknown;
-    if (!r) throw new Error("No revenue data");
-    return `PFE revenue by drug/segment — maps revenue concentration risk`;
-  });
-
-  await test("pharma-financial", "Pfizer financials (income statement)", async () => {
-    const r = (await callTool(c.financials, "financial-intelligence", { method: "stock_financials", symbol: "PFE" })) as unknown;
-    if (!r) throw new Error("No financials");
-    return `PFE 3-statement data — R&D spend %, gross margin, operating income`;
-  });
-
-  await test("pharma-financial", "Pfizer earnings history + estimates", async () => {
-    const r = (await callTool(c.financials, "financial-intelligence", { method: "stock_estimates", symbol: "PFE" })) as unknown;
-    if (!r) throw new Error("No estimates");
-    return `PFE analyst consensus — EPS/revenue forecasts for pipeline valuation context`;
-  });
-
-  await test("pharma-financial", "Pfizer peer comparison", async () => {
-    const r = (await callTool(c.financials, "financial-intelligence", { method: "stock_peers", symbol: "PFE" })) as unknown;
-    if (!r) throw new Error("No peers");
-    return `PFE peers — therapeutic area peer comps for relative valuation`;
-  });
+  for (const [method, symbol, field] of [
+    ["stock_profile", "PFE", "sector"],
+    ["stock_revenue_breakdown", "LLY", "breakdowns"],
+    ["stock_financials", "PFE", "financials"],
+    ["stock_earnings_history", "PFE", "history"],
+    ["stock_estimates", "PFE", "estimates"],
+    ["stock_peers", "PFE", "rows"],
+  ]) {
+    await test("pharma-financial", `${symbol} ${method}`, async () => {
+      const data = await callTool(c.financials, "financial-intelligence", { method, symbol }) as Record<string, unknown>;
+      const value = data[field];
+      if (data.symbol !== symbol || !value || (Array.isArray(value) && !value.length))
+        throw new Error(`Missing ${symbol} ${field}`);
+      return `${symbol} returned ${field}`;
+    });
+  }
 
   await test("pharma-financial", "SEC EDGAR: Pfizer XBRL financials", async () => {
     const r = (await callTool(c.sec, "sec-edgar", { method: "get_company_facts", ticker: "PFE" })) as unknown;

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Output formatting functions for company US earnings reports.
 
@@ -13,18 +12,16 @@ This module provides functions for:
 - Formatting summary sections
 """
 
-from typing import Dict, List, Optional, Tuple, Any
-from collections import defaultdict
 
 
 def format_consolidated_revenue_table(
-    periods_to_display: List[str],
-    segment_totals_by_period: Dict[str, float],
-    quarter_label_to_period: Dict[str, str],
+    periods_to_display: list[str],
+    segment_totals_by_period: dict[str, float],
+    quarter_label_to_period: dict[str, str],
     fiscal_year_end: str,
     get_quarter_label_func,
     get_prior_year_quarter_label_func
-) -> Tuple[str, List[Dict]]:
+) -> tuple[str, list[dict]]:
     """Format consolidated quarterly revenue table with YoY and QoQ growth.
 
     Args:
@@ -113,9 +110,9 @@ def format_consolidated_revenue_table(
 
 
 def format_capital_allocation_table(
-    quarters_data_temp: List[Dict],
-    cf_quarterly: Dict[str, Dict[str, float]]
-) -> Tuple[str, List[Dict]]:
+    quarters_data_temp: list[dict],
+    cf_quarterly: dict[str, dict[str, float]]
+) -> tuple[str, list[dict]]:
     """Format capital allocation table with operating CF, dividends, buybacks, capex.
 
     Args:
@@ -176,22 +173,22 @@ def format_capital_allocation_table(
 
 def format_segment_revenue_table(
     segment: str,
-    periods_to_display: List[str],
-    revenue_series: Dict[str, float],
-    oi_series: Dict[str, float],
-    rd_series: Dict[str, float],
-    segment_totals_by_period: Dict[str, float],
-    consolidated_revenue_quarterly: Dict[str, float],
-    quarter_label_to_period: Dict[str, str],
-    segment_fingerprints: Dict,
-    segment_match_cache: Dict,
+    periods_to_display: list[str],
+    revenue_series: dict[str, float],
+    oi_series: dict[str, float],
+    rd_series: dict[str, float],
+    segment_totals_by_period: dict[str, float],
+    consolidated_revenue_quarterly: dict[str, float],
+    quarter_label_to_period: dict[str, str],
+    segment_fingerprints: dict,
+    segment_match_cache: dict,
     quarters_with_bad_data: set,
     fiscal_year_end: str,
     get_quarter_label_func,
     calculate_yoy_func,
-    smart_matches_used: List[Dict],
-    anomalies_detected: List[Dict]
-) -> Tuple[str, Dict]:
+    smart_matches_used: list[dict],
+    anomalies_detected: list[dict]
+) -> tuple[str, dict]:
     """Format segment revenue time series table with YoY growth and margins.
 
     Args:
@@ -266,9 +263,11 @@ def format_segment_revenue_table(
             )
 
             # Check if current quarter has bad data (segments don't sum to ~100%)
-            if quarter_label in quarters_with_bad_data:
-                if yoy_growth is not None and confidence != 'anomaly':
-                    confidence = 'anomaly'
+            if (
+                (quarter_label in quarters_with_bad_data)
+                and (yoy_growth is not None and confidence != 'anomaly')
+            ):
+                confidence = 'anomaly'
 
             # Format YoY with confidence indicator
             yoy_growth_str = "-"
@@ -335,16 +334,16 @@ def format_segment_revenue_table(
 
 def format_geographic_revenue_table(
     geography: str,
-    periods_to_display: List[str],
-    revenue_series: Dict[str, float],
-    oi_series: Dict[str, float],
-    consolidated_revenue_quarterly: Dict[str, float],
-    quarter_label_to_period: Dict[str, str],
+    periods_to_display: list[str],
+    revenue_series: dict[str, float],
+    oi_series: dict[str, float],
+    consolidated_revenue_quarterly: dict[str, float],
+    quarter_label_to_period: dict[str, str],
     fiscal_year_end: str,
     get_quarter_label_func,
     get_prior_year_quarter_label_func,
-    anomalies_detected: List[Dict]
-) -> Tuple[str, Dict]:
+    anomalies_detected: list[dict]
+) -> tuple[str, dict]:
     """Format geographic revenue time series table.
 
     Args:
@@ -438,7 +437,7 @@ def format_geographic_revenue_table(
     return "\n".join(lines), geography_summary
 
 
-def format_smart_match_footnote(smart_matches_used: List[Dict]) -> str:
+def format_smart_match_footnote(smart_matches_used: list[dict]) -> str:
     """Format footnote for smart matching usage.
 
     Args:
@@ -462,13 +461,13 @@ def format_smart_match_footnote(smart_matches_used: List[Dict]) -> str:
     lines.append("-" * 80)
     lines.append("Note: ~ indicates YoY calculated using revenue fingerprint matching")
     lines.append("      (segment names changed due to corporate restructuring)")
-    for (current, matched), match_info in unique_matches.items():
+    for (current, matched) in unique_matches:
         lines.append(f"      • {current} matched to prior-year '{matched}'")
 
     return "\n".join(lines)
 
 
-def format_anomaly_footnote(anomalies_detected: List[Dict], smart_matches_used: List[Dict]) -> str:
+def format_anomaly_footnote(anomalies_detected: list[dict], smart_matches_used: list[dict]) -> str:
     """Format footnote for anomaly detection.
 
     Args:
@@ -492,7 +491,7 @@ def format_anomaly_footnote(anomalies_detected: List[Dict], smart_matches_used: 
     return "\n".join(lines)
 
 
-def format_stock_valuation_section(stock_valuation: Dict) -> str:
+def format_stock_valuation_section(stock_valuation: dict) -> str:
     """Format stock valuation metrics section.
 
     Args:
@@ -590,7 +589,7 @@ def format_stock_valuation_section(stock_valuation: Dict) -> str:
     return "\n".join(lines)
 
 
-def format_analyst_estimates_section(analyst_estimates: Dict, stock_valuation: Optional[Dict] = None) -> str:
+def format_analyst_estimates_section(analyst_estimates: dict, stock_valuation: dict | None = None) -> str:
     """Format analyst estimates section.
 
     Args:
@@ -600,7 +599,7 @@ def format_analyst_estimates_section(analyst_estimates: Dict, stock_valuation: O
     Returns:
         Formatted section string
     """
-    if not analyst_estimates or not (analyst_estimates.get('consensus_eps') or analyst_estimates.get('target_mean')):
+    if not any(analyst_estimates.get(key) is not None for key in ('consensus_eps', 'consensus_revenue', 'target_mean', 'target_low', 'target_high', 'recommendation', 'recommendation_score')):
         return ""
 
     lines = []
@@ -612,7 +611,7 @@ def format_analyst_estimates_section(analyst_estimates: Dict, stock_valuation: O
     rec = analyst_estimates.get('recommendation')
     rec_score = analyst_estimates.get('recommendation_score')
 
-    if num_analysts or rec:
+    if num_analysts or rec or rec_score is not None:
         consensus_line = f"\nConsensus: {rec if rec else 'N/A'}"
         if rec_score:
             consensus_line += f" (Score: {rec_score:.2f}/5)"
@@ -621,51 +620,57 @@ def format_analyst_estimates_section(analyst_estimates: Dict, stock_valuation: O
         lines.append(consensus_line)
 
     # Price targets
+    currency = analyst_estimates.get('price_currency')
+    prefix = '$' if currency == 'USD' else f'{currency} ' if currency else ''
     target_mean = analyst_estimates.get('target_mean')
     target_low = analyst_estimates.get('target_low')
     target_high = analyst_estimates.get('target_high')
 
-    if target_mean:
+    if target_mean is not None:
         price = stock_valuation.get('current_price') if stock_valuation else None
         upside = ((target_mean / price - 1) * 100) if price else None
 
         lines.append("\nPrice Targets:")
-        target_str = f"${target_mean:.2f}"
+        target_str = f"{prefix}{target_mean:.2f}"
         if upside is not None:
             target_str += f" ({upside:+.1f}% vs current)"
         lines.append(f"  Mean Target: {target_str}")
-        if target_low and target_high:
-            lines.append(f"  Range: ${target_low:.2f} - ${target_high:.2f}")
+        if target_low is not None and target_high is not None:
+            lines.append(f"  Range: {prefix}{target_low:.2f} - {prefix}{target_high:.2f}")
 
     # EPS Estimates (consensus-based)
+    currency = analyst_estimates.get('eps_currency')
+    prefix = '$' if currency == 'USD' else f'{currency} ' if currency else ''
     consensus_eps = analyst_estimates.get('consensus_eps')
     eps_low = analyst_estimates.get('eps_low')
     eps_high = analyst_estimates.get('eps_high')
 
-    if consensus_eps:
+    if consensus_eps is not None:
         lines.append("\nEPS Estimate (Next Quarter):")
-        lines.append(f"  Consensus: ${consensus_eps:.2f}")
-        if eps_low and eps_high:
-            lines.append(f"  Range: ${eps_low:.2f} - ${eps_high:.2f}")
+        lines.append(f"  Consensus: {prefix}{consensus_eps:.2f}")
+        if eps_low is not None and eps_high is not None:
+            lines.append(f"  Range: {prefix}{eps_low:.2f} - {prefix}{eps_high:.2f}")
 
     # Revenue Estimates (consensus-based)
+    currency = analyst_estimates.get('revenue_currency')
+    prefix = '$' if currency == 'USD' else f'{currency} ' if currency else ''
     consensus_rev = analyst_estimates.get('consensus_revenue')
     rev_low = analyst_estimates.get('revenue_low')
     rev_high = analyst_estimates.get('revenue_high')
 
-    if consensus_rev:
+    if consensus_rev is not None:
         lines.append("\nRevenue Estimate (Next Quarter):")
-        rev_str = f"${consensus_rev/1e9:.2f}B" if consensus_rev >= 1e9 else f"${consensus_rev/1e6:.1f}M"
+        rev_str = f"{prefix}{consensus_rev/1e9:.2f}B" if consensus_rev >= 1e9 else f"{prefix}{consensus_rev/1e6:.1f}M"
         lines.append(f"  Consensus: {rev_str}")
-        if rev_low and rev_high:
-            low_str = f"${rev_low/1e9:.2f}B" if rev_low >= 1e9 else f"${rev_low/1e6:.1f}M"
-            high_str = f"${rev_high/1e9:.2f}B" if rev_high >= 1e9 else f"${rev_high/1e6:.1f}M"
+        if rev_low is not None and rev_high is not None:
+            low_str = f"{prefix}{rev_low/1e9:.2f}B" if rev_low >= 1e9 else f"{prefix}{rev_low/1e6:.1f}M"
+            high_str = f"{prefix}{rev_high/1e9:.2f}B" if rev_high >= 1e9 else f"{prefix}{rev_high/1e6:.1f}M"
             lines.append(f"  Range: {low_str} - {high_str}")
 
     return "\n".join(lines)
 
 
-def format_peer_comparison_section(peer_comparison: Dict) -> str:
+def format_peer_comparison_section(peer_comparison: dict) -> str:
     """Format peer comparison section.
 
     Args:
@@ -711,7 +716,7 @@ def format_peer_comparison_section(peer_comparison: Dict) -> str:
             ticker_str = (v.get('ticker') or 'N/A')[:8]
             mkt_cap = v.get('market_cap') or '-'
             fwd_pe = v.get('forward_pe') or '-'
-            lines.append(f"| {ticker_str:<8} | {str(mkt_cap):>12} | {str(fwd_pe):>8} |")
+            lines.append(f"| {ticker_str:<8} | {mkt_cap!s:>12} | {fwd_pe!s:>8} |")
 
     growth = peer_comparison.get('growth', [])
     if growth:
@@ -722,7 +727,7 @@ def format_peer_comparison_section(peer_comparison: Dict) -> str:
             ticker_str = (g.get('ticker') or 'N/A')[:8]
             rev_growth = g.get('revenue_growth') or '-'
             earn_growth = g.get('earnings_growth') or '-'
-            lines.append(f"| {ticker_str:<8} | {str(rev_growth):>12} | {str(earn_growth):>12} |")
+            lines.append(f"| {ticker_str:<8} | {rev_growth!s:>12} | {earn_growth!s:>12} |")
 
     return "\n".join(lines)
 
@@ -732,10 +737,10 @@ def format_summary_section(
     ticker: str,
     cik: str,
     latest_period: str,
-    filtered_segments: Dict,
-    filtered_geographies: Dict,
-    periods_to_display: List,
-    all_periods_sorted: List,
+    filtered_segments: dict,
+    filtered_geographies: dict,
+    periods_to_display: list,
+    all_periods_sorted: list,
     dimensional_facts_count: int
 ) -> str:
     """Format summary section.
@@ -770,7 +775,7 @@ def format_summary_section(
     return "\n".join(lines)
 
 
-def format_main_output_key_metrics(result: Dict) -> str:
+def format_main_output_key_metrics(result: dict) -> str:
     """Format key metrics for main script output (after main function returns).
 
     Args:

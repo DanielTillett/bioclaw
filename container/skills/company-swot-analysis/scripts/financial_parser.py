@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Financial data parsing utilities for SWOT analysis.
 
@@ -10,25 +9,20 @@ This module provides functions for:
 
 import json
 import re
-import time
 import urllib.request
-import xml.etree.ElementTree as ET
-from collections import defaultdict
 from datetime import datetime
-from typing import Any, Dict, List, Optional
 
-from swot_constants import CURRENCY_TO_USD_FALLBACK, CURRENCY_TO_USD
-
+from swot_constants import CURRENCY_TO_USD, CURRENCY_TO_USD_FALLBACK
 
 # ============================================================================
 # Currency Conversion (API-based with fallback)
 # ============================================================================
 
 # Cache for exchange rates to avoid repeated API calls
-_exchange_rate_cache: Dict[str, float] = {}
+_exchange_rate_cache: dict[str, float] = {}
 
 
-def get_historical_exchange_rate(currency: str, date: str = None) -> float:
+def get_historical_exchange_rate(currency: str, date: str | None = None, *, strict: bool = False) -> float:
     """Fetch historical exchange rate from Frankfurter API (uses ECB rates).
 
     Args:
@@ -44,7 +38,7 @@ def get_historical_exchange_rate(currency: str, date: str = None) -> float:
         return 1.0
 
     # Check cache first
-    cache_key = f"{currency}_{date or 'latest'}"
+    cache_key = (currency, date or 'latest', strict)
     if cache_key in _exchange_rate_cache:
         return _exchange_rate_cache[cache_key]
 
@@ -63,7 +57,9 @@ def get_historical_exchange_rate(currency: str, date: str = None) -> float:
             if resp.status != 200:
                 raise ValueError(f"Failed to fetch EUR/USD rate: {resp.status}")
             eur_data = json.loads(resp.read().decode('utf-8'))
-        eur_to_usd = eur_data.get('rates', {}).get('USD', 1.08)
+        eur_to_usd = eur_data.get('rates', {}).get('USD')
+        if not eur_to_usd or eur_to_usd <= 0:
+            raise ValueError('No valid EUR to USD exchange rate')
 
         if currency == 'EUR':
             rate = eur_to_usd
@@ -77,7 +73,9 @@ def get_historical_exchange_rate(currency: str, date: str = None) -> float:
                 fx_data = json.loads(resp.read().decode('utf-8'))
             foreign_to_eur = fx_data.get('rates', {}).get('EUR')
 
-            if foreign_to_eur is None:
+            if not foreign_to_eur or foreign_to_eur <= 0:
+                if strict:
+                    raise ValueError('No valid exchange rate for ' + currency)
                 # Currency not supported by API, use fallback
                 print(f"   Currency {currency} not supported by API, using fallback rate")
                 return CURRENCY_TO_USD_FALLBACK.get(currency, 1.0)
@@ -91,11 +89,13 @@ def get_historical_exchange_rate(currency: str, date: str = None) -> float:
         return rate
 
     except Exception as e:
+        if strict:
+            raise
         print(f"   Failed to fetch exchange rate for {currency}: {e}. Using fallback.")
         return CURRENCY_TO_USD_FALLBACK.get(currency, 1.0)
 
 
-def convert_to_usd(value: float, currency: str, date: str = None) -> float:
+def convert_to_usd(value: float, currency: str, date: str | None = None) -> float:
     """Convert a value from foreign currency to USD using historical exchange rates.
 
     Args:
@@ -114,7 +114,7 @@ def convert_to_usd(value: float, currency: str, date: str = None) -> float:
 # XBRL Unit and Currency Parsing
 # ============================================================================
 
-def parse_xbrl_units(xml_root) -> Dict[str, str]:
+def parse_xbrl_units(xml_root) -> dict[str, str]:
     """Parse XBRL units to detect currency.
 
     Args:
@@ -176,7 +176,7 @@ def detect_reporting_currency(xml_root) -> str:
 # XBRL Context and Dimensional Parsing
 # ============================================================================
 
-def normalize_xbrl_segment_name(raw_segment: str) -> Optional[str]:
+def normalize_xbrl_segment_name(raw_segment: str) -> str | None:
     """Normalize XBRL segment names for readability.
 
     Handles garbled CamelCase concatenations (e.g., 'EYLEAHDAndEYLEAMember')
@@ -222,7 +222,7 @@ def normalize_xbrl_segment_name(raw_segment: str) -> Optional[str]:
 
     # Remove common suffixes
     for suffix in ['Segment', 'Business', 'Product Line', 'Division']:
-        segment = re.sub(rf'\s*{suffix}\s*$', '', segment, flags=re.I)
+        segment = re.sub(rf'\s*{suffix}\s*$', '', segment, flags=re.IGNORECASE)
 
     # Clean up
     segment = ' '.join(segment.split())
@@ -245,7 +245,7 @@ def normalize_xbrl_segment_name(raw_segment: str) -> Optional[str]:
     return segment if segment else None
 
 
-def normalize_xbrl_geography_name(raw_geography: str) -> Optional[str]:
+def normalize_xbrl_geography_name(raw_geography: str) -> str | None:
     """Normalize XBRL geography names for readability.
 
     Args:
@@ -268,7 +268,7 @@ def normalize_xbrl_geography_name(raw_geography: str) -> Optional[str]:
     return geography if geography else None
 
 
-def parse_xbrl_contexts(xml_root) -> Dict[str, Dict]:
+def parse_xbrl_contexts(xml_root) -> dict[str, dict]:
     """Parse XBRL contexts to extract dimensional information (segment, geography, time).
 
     Args:
@@ -342,7 +342,7 @@ def parse_xbrl_contexts(xml_root) -> Dict[str, Dict]:
     return contexts
 
 
-def extract_xbrl_segment_revenue(xml_root, contexts: Dict) -> List[Dict]:
+def extract_xbrl_segment_revenue(xml_root, contexts: dict) -> list[dict]:
     """Extract revenue facts with dimensional context from XBRL.
 
     Args:
@@ -378,7 +378,7 @@ def extract_xbrl_segment_revenue(xml_root, contexts: Dict) -> List[Dict]:
     ]
 
     for concept_name in revenue_concepts:
-        for ns_key, ns_uri in namespaces_found.items():
+        for ns_uri in namespaces_found.values():
             xpath = f".//{{{ns_uri}}}{concept_name}"
             for elem in xml_root.findall(xpath):
                 context_ref = elem.get('contextRef')
@@ -442,7 +442,7 @@ def extract_xbrl_segment_revenue(xml_root, contexts: Dict) -> List[Dict]:
 # Yahoo Finance Text Parsing
 # ============================================================================
 
-def parse_yahoo_value(text: str, label: str) -> Optional[float]:
+def parse_yahoo_value(text: str, label: str) -> float | None:
     """Parse a value from Yahoo Finance formatted text response.
 
     Handles formats like:

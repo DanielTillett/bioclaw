@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Financial data collection for company SWOT analysis.
 
@@ -9,34 +8,36 @@ This module provides functions for:
 - Extracting segment/geographic revenue from XBRL filings
 """
 
+import http.client
+import logging
 import re
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
+
+from financial_parser import (
+    detect_reporting_currency,
+    extract_xbrl_segment_revenue,
+    get_historical_exchange_rate,
+    parse_xbrl_contexts,
+)
 
 # All MCP functions are now accessed via mcp_funcs parameter
 # No direct imports from mcp.servers.* allowed
-
 from sec_lookup import lookup_company_in_sec_tickers
 from ticker_utils import generate_ticker_guesses
-from financial_parser import (
-    get_historical_exchange_rate,
-    convert_to_usd,
-    detect_reporting_currency,
-    parse_xbrl_contexts,
-    extract_xbrl_segment_revenue,
-    parse_yahoo_value,
-)
-from swot_constants import COUNTRY_TO_CURRENCY
-
 
 # ============================================================================
 # International Company Detection
 # ============================================================================
 
-def detect_company_region(company_name: str, mcp_funcs: Dict[str, Any] = None) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+logger = logging.getLogger(__name__)
+LOOKUP_ERRORS = (http.client.HTTPException, OSError, RuntimeError, LookupError, ValueError, TypeError, AttributeError)
+
+
+def detect_company_region(company_name: str, mcp_funcs: dict[str, Any] | None = None) -> tuple[str | None, dict[str, Any] | None]:
     """
     Detect if a company is from Europe, Asia, or US by searching various databases.
 
@@ -72,7 +73,7 @@ def detect_company_region(company_name: str, mcp_funcs: Dict[str, Any] = None) -
                 if name_lower in company_name_result.lower() or company_name_result.lower().startswith(name_lower.split()[0].lower()):
                     print(f"   Found Swiss company: {company_name_result}")
                     return ('CH', {'lei': company.get('lei'), 'name': company_name_result})
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"   Swiss search failed: {e}")
 
     # Try UK companies (AstraZeneca, GSK)
@@ -90,7 +91,7 @@ def detect_company_region(company_name: str, mcp_funcs: Dict[str, Any] = None) -
                 if name_lower in company_name_result.lower() or company_name_result.lower().startswith(name_lower.split()[0].lower()):
                     print(f"   Found UK company: {company_name_result}")
                     return ('UK', {'company_number': company.get('company_number'), 'name': company_name_result})
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"   UK search failed: {e}")
 
     # Try EU companies via GLEIF
@@ -107,11 +108,13 @@ def detect_company_region(company_name: str, mcp_funcs: Dict[str, Any] = None) -
                 company_name_result = company.get('legal_name', '') or company.get('name', '')
                 country = company.get('country', '')
                 # Skip US companies from GLEIF results
-                if country and country.upper() not in ('US', 'USA'):
-                    if name_lower in company_name_result.lower() or company_name_result.lower().startswith(name_lower.split()[0].lower()):
-                        print(f"   Found EU company: {company_name_result} ({country})")
-                        return ('EU', {'lei': company.get('lei'), 'name': company_name_result, 'country': country})
-    except Exception as e:
+                if (
+                    (country and country.upper() not in ('US', 'USA'))
+                    and (name_lower in company_name_result.lower() or company_name_result.lower().startswith(name_lower.split()[0].lower()))
+                ):
+                    print(f"   Found EU company: {company_name_result} ({country})")
+                    return ('EU', {'lei': company.get('lei'), 'name': company_name_result, 'country': country})
+    except LOOKUP_ERRORS as e:
         print(f"   EU search failed: {e}")
 
     # Try Japan (Takeda, Astellas, Daiichi Sankyo)
@@ -130,7 +133,7 @@ def detect_company_region(company_name: str, mcp_funcs: Dict[str, Any] = None) -
                 if name_lower in company_name_en.lower() or name_lower in company_name_jp.lower():
                     print(f"   Found Japanese company: {company_name_en or company_name_jp}")
                     return ('JP', {'edinet_code': company.get('edinet_code'), 'name': company_name_en or company_name_jp, 'ticker': company.get('securities_code')})
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"   Japan search failed: {e}")
 
     # Try Korea (Samsung Biologics, Celltrion)
@@ -149,7 +152,7 @@ def detect_company_region(company_name: str, mcp_funcs: Dict[str, Any] = None) -
                 if name_lower in company_name_en.lower() or name_lower in company_name_kr.lower():
                     print(f"   Found Korean company: {company_name_en or company_name_kr}")
                     return ('KR', {'corp_code': company.get('corp_code'), 'name': company_name_en or company_name_kr, 'ticker': company.get('stock_code')})
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"   Korea search failed: {e}")
 
     return (None, None)
@@ -159,21 +162,17 @@ def detect_company_region(company_name: str, mcp_funcs: Dict[str, Any] = None) -
 # Yahoo Finance Financial Data
 # ============================================================================
 
-def get_financial_data_from_yahoo(company_name: str, ticker: Optional[str] = None, country: Optional[str] = None, mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
+def get_financial_data_from_yahoo(company_name: str, ticker: str | None = None, country: str | None = None, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     Get financial data from Yahoo Finance via financials MCP.
 
     This works for international companies where SEC EDGAR doesn't have data.
-    The MCP returns formatted text which we parse for financial values.
-
-    IMPORTANT: Yahoo Finance returns financials in the company's reporting currency
-    (e.g., DKK for Danish companies) but labels them as "USD". We detect foreign
-    companies and convert to actual USD.
+    Use the reported financial currency, which can differ from the listing currency.
 
     Args:
         company_name: Company name
         ticker: Stock ticker (optional, will be guessed if not provided)
-        country: Country of incorporation (optional, used for currency detection)
+        country: Country of incorporation (optional)
 
     Returns:
         dict: Financial data with revenue, expenses, etc. in USD
@@ -204,130 +203,53 @@ def get_financial_data_from_yahoo(company_name: str, ticker: Optional[str] = Non
                 profile = financial_intelligence(method='stock_profile', symbol=guess)
                 if isinstance(profile, dict):
                     # Check text content for company name match
-                    text = profile.get('text', '')
+                    text = profile.get('name') or ''
                     if company_name.lower().split()[0].lower() in text.lower():
                         ticker = guess
                         print(f"   Found ticker via Yahoo: {ticker}")
                         break
-            except:
-                continue
+            except LOOKUP_ERRORS as error:
+                logger.debug("Optional lookup failed: %s", error)
 
     if not ticker:
         print(f"   Could not determine ticker for {company_name}")
         return {'revenue': {}, 'rd_expense': {}, 'net_income': {}, 'success': False, 'error': 'No ticker found'}
 
     try:
-        # First get company profile to detect country/currency
-        reporting_currency = 'USD'
-        detected_country = country
-
-        if not detected_country:
-            try:
-                profile = financial_intelligence(method='stock_profile', symbol=ticker)
-                if isinstance(profile, dict):
-                    profile_text = profile.get('text', '')
-                    # Extract country from profile
-                    country_match = re.search(r'\*\*Country:\*\*\s*(\w+(?:\s+\w+)?)', profile_text)
-                    if country_match:
-                        detected_country = country_match.group(1).strip()
-            except:
-                pass
-
-        # Determine reporting currency from country
-        if detected_country:
-            reporting_currency = COUNTRY_TO_CURRENCY.get(detected_country, 'USD')
-            if reporting_currency != 'USD':
-                print(f"   Detected country: {detected_country}, reporting currency: {reporting_currency}")
-
-        # Get company financials from Yahoo
-        financials = financial_intelligence(method='stock_financials', symbol=ticker)
-
+        data = financial_intelligence(method='stock_financials', symbol=ticker)
+        values = data.get('financials') or {}
+        currency = values.get('financialCurrency')
+        if not currency or values.get('totalRevenue') is None:
+            raise ValueError(data.get('error') or 'Missing reported revenue or currency')
+        rate = get_historical_exchange_rate(currency, strict=True)
         result = {
-            'ticker': ticker,
-            'source': 'yahoo_finance',
-            'reporting_currency': reporting_currency,
-            'detected_country': detected_country,
-            'revenue': {},
-            'rd_expense': {},
-            'net_income': {},
-            'success': True
+            'ticker': ticker, 'source': 'yahoo_finance', 'success': True,
+            'reporting_currency': currency, 'detected_country': country,
+            'fx_rate': rate, 'rd_expense': {}, 'net_income': {},
         }
-
-        # Get exchange rate if needed
-        fx_rate = 1.0
-        if reporting_currency != 'USD':
-            fx_rate = get_historical_exchange_rate(reporting_currency)
-            result['fx_rate'] = fx_rate
-
-        if isinstance(financials, dict):
-            # The MCP returns formatted text - parse it for financial values
-            text = financials.get('text', '')
-
-            if text:
-                # Extract revenue and convert to USD
-                revenue = parse_yahoo_value(text, 'Total Revenue')
-                if revenue:
-                    revenue_usd = revenue * fx_rate if reporting_currency != 'USD' else revenue
-                    result['revenue']['current'] = revenue_usd
-                    result['revenue']['values'] = {'latest': revenue_usd}
-                    if reporting_currency != 'USD':
-                        result['revenue']['original_currency'] = reporting_currency
-                        result['revenue']['original_value'] = revenue
-                        print(f"   Found revenue: {reporting_currency} {revenue / 1e9:.2f}B = ${revenue_usd / 1e9:.2f}B USD")
-                    else:
-                        print(f"   Found revenue: ${revenue_usd / 1e9:.2f}B")
-
-                # Extract EBITDA and convert
-                ebitda = parse_yahoo_value(text, 'EBITDA')
-                if ebitda:
-                    ebitda_usd = ebitda * fx_rate if reporting_currency != 'USD' else ebitda
-                    result['ebitda'] = {'current': ebitda_usd, 'values': {'latest': ebitda_usd}}
-
-                # Extract gross profits and convert
-                gross_profits = parse_yahoo_value(text, 'Gross Profits')
-                if gross_profits:
-                    gp_usd = gross_profits * fx_rate if reporting_currency != 'USD' else gross_profits
-                    result['gross_profits'] = {'current': gp_usd, 'values': {'latest': gp_usd}}
-
-                # Extract free cash flow and convert
-                fcf = parse_yahoo_value(text, 'Free Cash Flow')
-                if fcf:
-                    fcf_usd = fcf * fx_rate if reporting_currency != 'USD' else fcf
-                    result['free_cash_flow'] = {'current': fcf_usd, 'values': {'latest': fcf_usd}}
-
-                # Extract operating cash flow and convert
-                ocf = parse_yahoo_value(text, 'Operating Cash Flow')
-                if ocf:
-                    ocf_usd = ocf * fx_rate if reporting_currency != 'USD' else ocf
-                    result['operating_cash_flow'] = {'current': ocf_usd, 'values': {'latest': ocf_usd}}
-
-                # Parse growth metrics (percentages - no conversion needed)
-                earnings_growth_match = re.search(r'\*\*Earnings Growth:\*\*\s*([\d.-]+)%', text)
-                if earnings_growth_match:
-                    result['earnings_growth'] = float(earnings_growth_match.group(1)) / 100
-
-                revenue_growth_match = re.search(r'\*\*Revenue Growth:\*\*\s*([\d.-]+)%', text)
-                if revenue_growth_match:
-                    result['revenue_growth'] = float(revenue_growth_match.group(1)) / 100
-                    result['revenue']['yoy_growth'] = float(revenue_growth_match.group(1)) / 100
-
-                # Parse margin metrics (percentages - no conversion needed)
-                profit_margin_match = re.search(r'\*\*Profit Margin:\*\*\s*([\d.-]+)%', text)
-                if profit_margin_match:
-                    result['profit_margin'] = float(profit_margin_match.group(1)) / 100
-
-        # Backwards compatibility
-        if result['revenue'].get('current'):
-            result['revenue_current'] = result['revenue']['current']
-        if result['rd_expense'].get('current'):
-            result['rd_spending'] = result['rd_expense']['current']
-
+        fields = {
+            'revenue': 'totalRevenue', 'ebitda': 'ebitda', 'gross_profits': 'grossProfits',
+            'free_cash_flow': 'freeCashflow', 'operating_cash_flow': 'operatingCashflow',
+        }
+        for key, field in fields.items():
+            value = values.get(field)
+            if value is not None:
+                usd = value * rate
+                result[key] = {
+                    'current': usd, 'values': {'latest': usd},
+                    'original_currency': currency, 'original_value': value,
+                }
+        result['revenue_current'] = result['revenue']['current']
+        for key, field in [('earnings_growth', 'earningsGrowth'),
+                           ('revenue_growth', 'revenueGrowth'), ('profit_margin', 'profitMargins')]:
+            if values.get(field) is not None:
+                result[key] = values[field]
+        if 'revenue_growth' in result:
+            result['revenue']['yoy_growth'] = result['revenue_growth']
         return result
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         print(f"   Yahoo Finance failed: {e}")
-        import traceback
-        traceback.print_exc()
         return {'revenue': {}, 'rd_expense': {}, 'net_income': {}, 'success': False, 'error': str(e)}
 
 
@@ -335,7 +257,7 @@ def get_financial_data_from_yahoo(company_name: str, ticker: Optional[str] = Non
 # XBRL Segment Revenue Extraction
 # ============================================================================
 
-def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
+def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any]:
     """Extract segment and geographic revenue from SEC EDGAR XBRL filings.
 
     Downloads actual XBRL XML files and parses dimensional data to get
@@ -348,7 +270,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
     Returns:
         dict: segment_revenue, geographic_revenue, consolidated_revenue, success
     """
-    print(f"   Fetching segment revenue from XBRL filings...")
+    print("   Fetching segment revenue from XBRL filings...")
 
     if not mcp_funcs:
         return {'segment_revenue': {}, 'geographic_revenue': {}, 'success': False, 'error': 'No MCP functions provided'}
@@ -379,7 +301,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
                 quarterly_fallback = filing
         if not target_filing and quarterly_fallback:
             target_filing = quarterly_fallback
-            print(f"   Warning: Only 10-Q available (no 10-K/20-F found). Revenue may be quarterly.")
+            print("   Warning: Only 10-Q available (no 10-K/20-F found). Revenue may be quarterly.")
 
         if not target_filing:
             return {'segment_revenue': {}, 'geographic_revenue': {}, 'success': False}
@@ -446,7 +368,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
 
         # Try annual period filter first (works for US-GAAP filers)
         annual_facts = [f for f in facts if is_annual_period(f.get('start_date'), f.get('end_date'))]
-        annual_periods = set(f['end_date'] for f in annual_facts if f['end_date'])
+        annual_periods = {f['end_date'] for f in annual_facts if f['end_date']}
         latest_period = max(annual_periods) if annual_periods else None
 
         if latest_period:
@@ -527,7 +449,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
                         consolidated_revenue = delta
             elif len(all_years) == 1:
                 # Only one year available - can't extract annual from single filing
-                latest_year = list(all_years)[0]
+                latest_year = next(iter(all_years))
                 latest_period = f"{latest_year}-12-31"
 
         # Filter out generic aggregation terms from segment revenue
@@ -579,9 +501,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
             # Common category patterns
             if lower.endswith(' care') and lower not in ['rare disease care']:
                 return True
-            if lower in ['rare blood disorders', 'rare endocrine disorders']:
-                return True
-            return False
+            return lower in ['rare blood disorders', 'rare endocrine disorders']
 
         segment_revenue = {
             k: v for k, v in segment_revenue.items()
@@ -597,8 +517,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
         def normalize_for_prefix(s):
             s = s.lower()
             for suffix in [' sales', ' product sales', ' revenue']:
-                if s.endswith(suffix):
-                    s = s[:-len(suffix)]
+                s = s.removesuffix(suffix)
             return s.strip()
 
         for seg_name in list(segment_revenue.keys()):
@@ -606,7 +525,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
                 continue
             seg_norm = normalize_for_prefix(seg_name)
 
-            for other_seg in segment_revenue.keys():
+            for other_seg in segment_revenue:
                 if other_seg == seg_name:
                     continue
                 other_norm = normalize_for_prefix(other_seg)
@@ -616,7 +535,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
 
                 if other_norm.startswith(seg_norm):
                     remainder = other_norm[len(seg_norm):]
-                    if remainder.startswith('s ') or remainder.startswith('s-') or remainder.startswith(' '):
+                    if remainder.startswith(('s ', 's-', ' ')):
                         parent_segments.add(seg_name)
                         break
 
@@ -669,7 +588,7 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
             'success': True
         }
 
-    except Exception as e:
+    except (*LOOKUP_ERRORS, ET.ParseError) as e:
         print(f"   XBRL extraction failed: {e}")
         return {'segment_revenue': {}, 'geographic_revenue': {}, 'success': False}
 
@@ -678,14 +597,14 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: Dict[s
 # SEC EDGAR Financial Data
 # ============================================================================
 
-def calculate_cagr(start_val: float, end_val: float, years: int) -> Optional[float]:
+def calculate_cagr(start_val: float, end_val: float, years: int) -> float | None:
     """Calculate Compound Annual Growth Rate."""
     if start_val <= 0 or end_val <= 0 or years <= 0:
         return None
     return (end_val / start_val) ** (1 / years) - 1
 
 
-def extract_annual_values(concept_data: dict, max_years: int = 3) -> Dict[str, float]:
+def extract_annual_values(concept_data: dict, max_years: int = 3) -> dict[str, float]:
     """Extract annual values from XBRL concept data, keyed by year."""
     values = {}
     if not isinstance(concept_data, dict) or 'units' not in concept_data:
@@ -711,7 +630,7 @@ def extract_annual_values(concept_data: dict, max_years: int = 3) -> Dict[str, f
     return values
 
 
-def _find_company_cik(company_name: str, mcp_funcs: Dict[str, Any] = None) -> Tuple[Optional[str], Optional[str]]:
+def _find_company_cik(company_name: str, mcp_funcs: dict[str, Any] | None = None) -> tuple[str | None, str | None]:
     """
     Search for company CIK and ticker using SEC company_tickers.json.
     Returns (cik, ticker) tuple.
@@ -780,7 +699,7 @@ def _find_company_cik(company_name: str, mcp_funcs: Dict[str, Any] = None) -> Tu
                     return True
                 print(f"   CIK {cik_candidate} is for '{submissions['name']}', not '{expected_company}' - skipping")
                 return False
-        except:
+        except LOOKUP_ERRORS:
             return False
         return False
 
@@ -800,13 +719,13 @@ def _find_company_cik(company_name: str, mcp_funcs: Dict[str, Any] = None) -> Tu
             if cik_candidate and validate_cik_matches_company(cik_candidate, company_name):
                 print(f"   Found via ticker guess: {ticker_guess}")
                 return cik_candidate, ticker_guess
-        except:
-            pass
+        except LOOKUP_ERRORS as error:
+            logger.debug("Optional lookup failed: %s", error)
 
     return None, None
 
 
-def get_financial_data(company_name: str, mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
+def get_financial_data(company_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any]:
     """Collect multi-year financial data from SEC EDGAR with YoY trends.
 
     Extracts last 3 years of:
@@ -830,7 +749,7 @@ def get_financial_data(company_name: str, mcp_funcs: Dict[str, Any] = None) -> D
 
         if not cik:
             print(f"   Could not find SEC CIK for {company_name}")
-            print(f"   Checking if this is an international company...")
+            print("   Checking if this is an international company...")
 
             # Try to detect if this is an international company
             region, region_info = detect_company_region(company_name, mcp_funcs=mcp_funcs)
@@ -950,8 +869,8 @@ def get_financial_data(company_name: str, mcp_funcs: Dict[str, Any] = None) -> D
         has_any_financials = has_revenue or result.get('net_income', {}).get('values')
 
         if not has_any_financials:
-            print(f"   SEC EDGAR returned empty financials (likely foreign filer using 20-F/IFRS)")
-            print(f"   Attempting international company detection and Yahoo Finance fallback...")
+            print("   SEC EDGAR returned empty financials (likely foreign filer using 20-F/IFRS)")
+            print("   Attempting international company detection and Yahoo Finance fallback...")
 
             # Detect company region and fall back to Yahoo Finance
             region, region_info = detect_company_region(company_name, mcp_funcs=mcp_funcs)
@@ -969,7 +888,7 @@ def get_financial_data(company_name: str, mcp_funcs: Dict[str, Any] = None) -> D
             yahoo_result = get_financial_data_from_yahoo(company_name, yahoo_ticker, mcp_funcs=mcp_funcs)
 
             if yahoo_result.get('success') and (yahoo_result.get('revenue', {}).get('current') or yahoo_result.get('net_income', {}).get('current')):
-                print(f"   Successfully got financials from Yahoo Finance!")
+                print("   Successfully got financials from Yahoo Finance!")
                 # Merge Yahoo data into result - include all fields from Yahoo
                 result['revenue'] = yahoo_result.get('revenue', {})
                 result['rd_expense'] = yahoo_result.get('rd_expense', {})
@@ -997,7 +916,7 @@ def get_financial_data(company_name: str, mcp_funcs: Dict[str, Any] = None) -> D
                 if result['rd_expense'].get('current'):
                     result['rd_spending'] = result['rd_expense']['current']
             else:
-                print(f"   Yahoo Finance also returned no data")
+                print("   Yahoo Finance also returned no data")
 
         # Attempt to get segment/product revenue breakdown from XBRL dimensional analysis
         # Only try if we have SEC data (not Yahoo data)
@@ -1009,12 +928,12 @@ def get_financial_data(company_name: str, mcp_funcs: Dict[str, Any] = None) -> D
                     result['geographic_revenue'] = xbrl_data.get('geographic_revenue', {})
                     result['xbrl_period'] = xbrl_data.get('period')
                     result['xbrl_consolidated'] = xbrl_data.get('consolidated_revenue', 0)
-            except Exception as e:
+            except LOOKUP_ERRORS as e:
                 print(f"   XBRL segment extraction failed: {e}")
 
         return result
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         import traceback
         traceback.print_exc()
         return {'revenue': {}, 'rd_expense': {}, 'net_income': {}, 'success': False, 'error': str(e)}
