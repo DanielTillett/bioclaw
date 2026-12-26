@@ -313,7 +313,6 @@ function buildVolumeMounts(
       containerName: 'financials-mcp-server',
     },
     { envPath: SEC_MCP_SERVER_PATH, containerName: 'sec-mcp-server' },
-    { envPath: PATENTS_MCP_SERVER_PATH, containerName: 'patents-mcp-server' },
   ];
   for (const { envPath, containerName } of mcpMounts) {
     if (envPath && fs.existsSync(envPath)) {
@@ -322,6 +321,26 @@ function buildVolumeMounts(
         containerPath: `/opt/${containerName}`,
         readonly: true,
       });
+    }
+  }
+
+  // Mount just the Python sources, excluding the host virtual environment and .env.
+  if (PATENTS_MCP_SERVER_PATH) {
+    const source = path.join(
+      PATENTS_MCP_SERVER_PATH,
+      'src',
+      'patent_mcp_server',
+    );
+    if (fs.existsSync(path.join(source, '__main__.py'))) {
+      mounts.push({
+        hostPath: source,
+        containerPath: '/opt/patents-mcp-server/src/patent_mcp_server',
+        readonly: true,
+      });
+    } else {
+      logger.warn(
+        'Patents checkout unavailable. Using the bundled server if present.',
+      );
     }
   }
 
@@ -367,6 +386,10 @@ function readSecrets(): Record<string, string> {
     'NCBI_EMAIL',
     'FRED_API_KEY',
     'SEC_USER_AGENT',
+    'USPTO_API_KEY',
+    'PATENTS_GOOGLE_CLOUD_PROJECT',
+    'PATENTS_GOOGLE_APPLICATION_CREDENTIALS',
+    'PATENTS_BIGQUERY_MAX_BYTES_BILLED',
   ]);
 }
 

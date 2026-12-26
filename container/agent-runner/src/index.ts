@@ -376,9 +376,11 @@ async function runQuery(
   sessionId: string | undefined,
   mcpServerPath: string,
   containerInput: ContainerInput,
-  { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv, secEnv }: ReturnType<typeof splitServerEnv>,
+  { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv, secEnv, patentsEnv }: ReturnType<typeof splitServerEnv>,
   resumeAt?: string,
 ): Promise<{ newSessionId?: string; lastAssistantUuid?: string; closedDuringQuery: boolean }> {
+  const patentsSource = ['/opt/patents-mcp-server/src', '/opt/mcp-bundled/patents-mcp-server/src']
+    .find(dir => fs.existsSync(`${dir}/patent_mcp_server/__main__.py`));
   const stream = new MessageStream();
   stream.push(prompt);
 
@@ -506,6 +508,7 @@ async function runQuery(
         'mcp__ncbi__*',
         'mcp__financials__*',
         'mcp__sec__*',
+        'mcp__patents__*',
         'mcp__clinpgx__*',
         'mcp__monarch__*',
         'mcp__jaspar__*',
@@ -752,6 +755,13 @@ async function runQuery(
             command: 'node',
             args: ['/tmp/sec-mcp-server/build/index.js'],
             env: secEnv,
+          },
+        } : {}),
+        ...(patentsSource ? {
+          patents: {
+            command: '/opt/patents/venv/bin/python',
+            args: ['-B', '-P', '-m', 'patent_mcp_server'],
+            env: { ...patentsEnv, PYTHONPATH: patentsSource },
           },
         } : {}),
         ...(fs.existsSync('/tmp/clinpgx-mcp-server/build/index.js') ? {

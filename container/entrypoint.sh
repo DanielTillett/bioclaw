@@ -7,7 +7,7 @@ npx tsc --outDir /tmp/dist >&2
 ln -s /app/node_modules /tmp/dist/node_modules
 chmod -R a-w /tmp/dist
 
-for srv in fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal bindingdb geo clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex ncbi financials sec patents; do
+for srv in fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal bindingdb geo clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex ncbi financials sec; do
   name="${srv}-mcp-server"
   src="/opt/$name"
   if [ ! -d "$src/build" ]; then

@@ -31,7 +31,13 @@ Drug patent landscape and IP strategy specialist. Maps composition of matter, fo
 
 ## Available MCP Tools
 
-### `mcp__patents__patents_mcp_server` (USPTO Patent Search)
+### `mcp__patents__uspto_patents` (USPTO Patent Search)
+
+Pass `method` and its arguments. Use `query` for Patent Public Search, `patent_number` for a granted US patent, or `guid` and `source_type` from a search hit for a full document. For the Open Data Portal, use `q` for search and `app_num` for an eight-digit application number. These methods need `USPTO_API_KEY`.
+
+The separate `mcp__patents__google_search_patents` tool searches Google Patents titles and abstracts. Use `dry_run: true` first to estimate the scan. BigQuery needs a configured project and can incur charges. Do not raise the billing cap without approval. Keep unpublished inventions and confidential search terms out of external requests.
+
+Public Search groups documents by family. Check `totalResults`, `numberOfFamilies` and the returned `patents` separately. Review continuation records before drawing conclusions about coverage.
 
 | Method | Patent analysis use |
 |--------|-------------------|
@@ -49,6 +55,8 @@ Drug patent landscape and IP strategy specialist. Maps composition of matter, fo
 | `get_app_documents` | Filed documents in the application |
 
 ### `mcp__fda__fda_data` (FDA — Orange Book & Exclusivity)
+
+Public Search groups documents by family. Check `totalResults`, `numberOfFamilies` and the returned `patents` separately. Review continuation records before drawing conclusions about coverage.
 
 | Method | Patent analysis use |
 |--------|-------------------|
@@ -73,7 +81,7 @@ Drug patent landscape and IP strategy specialist. Maps composition of matter, fo
 ```
 1. FDA search_orange_book → list all patents for the drug
 2. For each patent number:
-   - ppubs_get_patent_by_number → patent type, claims, expiry
+   - ppubs_get_patent_by_number → patent text and claims. Verify expiry separately.
    - Classify: composition of matter / formulation / method of use
 3. Map exclusivity dates: NCE (5yr), orphan (7yr), pediatric (+6mo)
 4. Identify earliest LOE date (first patent expiry + exclusivity end)

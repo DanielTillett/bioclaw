@@ -10,6 +10,10 @@ export function splitServerEnv(
     COSMIC_PASSWORD,
     NCBI_EMAIL,
     FRED_API_KEY,
+    USPTO_API_KEY,
+    PATENTS_GOOGLE_CLOUD_PROJECT,
+    PATENTS_GOOGLE_APPLICATION_CREDENTIALS,
+    PATENTS_BIGQUERY_MAX_BYTES_BILLED,
     ...sdkEnv
   } = {
     ...environment,
@@ -30,5 +34,16 @@ export function splitServerEnv(
   const secEnv: Record<string, string> = {};
   // The public EDGAR contact is also needed by Python skills and their child servers.
   if (sdkEnv.SEC_USER_AGENT) secEnv.SEC_USER_AGENT = sdkEnv.SEC_USER_AGENT;
-  return { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv, secEnv };
+  const patentsEnv: Record<string, string> = {};
+  if (USPTO_API_KEY) patentsEnv.USPTO_API_KEY = USPTO_API_KEY;
+  if (PATENTS_GOOGLE_CLOUD_PROJECT) {
+    patentsEnv.GOOGLE_CLOUD_PROJECT = PATENTS_GOOGLE_CLOUD_PROJECT;
+    if (PATENTS_GOOGLE_APPLICATION_CREDENTIALS) {
+      patentsEnv.GOOGLE_APPLICATION_CREDENTIALS = PATENTS_GOOGLE_APPLICATION_CREDENTIALS;
+    }
+    if (PATENTS_BIGQUERY_MAX_BYTES_BILLED) {
+      patentsEnv.BIGQUERY_MAX_BYTES_BILLED = PATENTS_BIGQUERY_MAX_BYTES_BILLED;
+    }
+  }
+  return { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv, secEnv, patentsEnv };
 }

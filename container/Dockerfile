@@ -1,6 +1,14 @@
 # NanoClaw Agent Container
 # Runs Claude Agent SDK in isolated Linux VM with browser automation
 
+# The Python MCP server uses an isolated runtime alongside the scientific tools.
+FROM node:26-slim AS patents
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
+ENV UV_PYTHON_INSTALL_DIR=/opt/patents/python
+COPY patents-requirements.txt /tmp/patents-requirements.txt
+RUN uv venv --managed-python --python 3.15 /opt/patents/venv && \
+    uv pip sync --python /opt/patents/venv/bin/python --require-hashes --only-binary :all: /tmp/patents-requirements.txt
+
 FROM node:26-slim AS fda
 WORKDIR /fda
 COPY fda-mcp/package*.json ./
@@ -10,6 +18,7 @@ COPY fda-mcp/src ./src
 RUN npm run build && npm prune --omit=dev --ignore-scripts
 
 FROM node:26-slim
+COPY --from=patents /opt/patents /opt/patents
 COPY --from=fda /fda/build /opt/fda-default/build
 COPY --from=fda /fda/node_modules /opt/fda-default/node_modules
 COPY --from=fda /fda/package.json /fda/fda-config.json /fda/LICENSE /opt/fda-default/

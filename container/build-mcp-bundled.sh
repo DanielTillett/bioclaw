@@ -25,7 +25,7 @@ MCP_SERVERS=(
   fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem
   biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome
   kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal
-  bindingdb geo ncbi financials sec clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex
+  bindingdb geo ncbi financials sec patents clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex
 )
 
 echo "=== Staging MCP server build artifacts ==="
@@ -55,7 +55,23 @@ for srv in "${MCP_SERVERS[@]}"; do
 
   dest="$STAGE_DIR/${srv}-mcp-server"
 
-  if [ -n "$srv_path" ] && [ -d "$srv_path/build" ]; then
+  if [ "$srv" = patents ] && [ -n "$srv_path" ]; then
+    package="$srv_path/src/patent_mcp_server"
+    target="$dest/src/patent_mcp_server"
+    if [ ! -f "$package/__main__.py" ]; then
+      echo "Invalid PATENTS_MCP_SERVER_PATH" >&2
+      exit 1
+    fi
+    mkdir -p "$target"/{json,google,uspto,util}
+    cp "$package"/*.py "$target/"
+    for sub in google uspto util; do
+      cp "$package/$sub"/*.py "$target/$sub/"
+    done
+    cp "$package/json/search_query.json" "$target/json/"
+    cp "$srv_path/LICENSE.md" "$dest/"
+    staged=$((staged + 1))
+    echo "  ✓ patents (Python source)"
+  elif [ -n "$srv_path" ] && [ -d "$srv_path/build" ]; then
     mkdir -p "$dest"
     cp -R "$srv_path/build" "$dest/build"
     cp "$srv_path/package.json" "$dest/package.json" 2>/dev/null || true

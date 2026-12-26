@@ -21,7 +21,7 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | **NCBI** | [NCBI](https://github.com/DanielTillett/ncbi-mcp-server) (Gene, Protein, Nucleotide, OMIM) |
 | **Financials** | [Financials](https://github.com/DanielTillett/financials-mcp) (Yahoo Finance, FRED economic data) |
 | **SEC Filings** | [SEC EDGAR](https://github.com/DanielTillett/sec-mcp) (10-K, 10-Q, 8-K, XBRL) |
-| **Patents** | [Patents](https://github.com/openpharma-org/patents-mcp) (USPTO patent search, applications) |
+| **Patents** | [Patents](https://github.com/DanielTillett/patents-mcp) (USPTO patent search, applications) |
 | **Pathways & Ontology** | [Reactome](https://github.com/DanielTillett/reactome-mcp-server), [KEGG](https://github.com/DanielTillett/kegg-mcp-server), [Gene Ontology](https://github.com/DanielTillett/geneontology-mcp-server), [HPO](https://github.com/DanielTillett/hpo-mcp-server), [Monarch](https://github.com/DanielTillett/monarch-mcp-server) |
 | **Cancer & Dependencies** | [DepMap](https://github.com/DanielTillett/depmap-mcp-server), [cBioPortal](https://github.com/DanielTillett/cbioportal-mcp-server) |
 | **Metabolomics** | [HMDB](https://github.com/DanielTillett/hmdb-mcp-server) |
@@ -31,6 +31,8 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 For Financials, clone the linked `financials-mcp` repository alongside BioClaw. With Node.js 26, run `npm ci && npm test` there. Set `FINANCIALS_MCP_SERVER_PATH` to the absolute checkout path in BioClaw’s `.env`. Set `FRED_API_KEY` for economic data. The market methods work without it. Rebuild the agent image for the new registration and sentiment library. Run `npm run test:financials` in BioClaw to test offline. Export the server path if you use a different checkout location.
 
 For SEC Filings, clone `sec-mcp` alongside BioClaw and run `npm ci && npm test` there with Node.js 26. In BioClaw’s `.env`, set `SEC_MCP_SERVER_PATH` to the absolute checkout path and `SEC_USER_AGENT` to your organisation and contact email for EDGAR requests. Run `npm run test:sec` in BioClaw to check the connection with offline fixtures. See the [SEC access guidance](https://www.sec.gov/about/developer-resources) before making live requests.
+
+For Patents, clone `patents-mcp` alongside BioClaw. Run `uv sync --locked && uv run --locked pytest` there with Python 3.15. Set `PATENTS_MCP_SERVER_PATH` to its absolute checkout path in BioClaw’s `.env` and rebuild the agent image. Run `npm run test:patents` here for offline integration checks. Public Search works without a key. Set `USPTO_API_KEY` for Open Data Portal access. Google Patents is optional and may incur BigQuery charges. Configure `PATENTS_GOOGLE_CLOUD_PROJECT` and provide Google application credentials inside the container before using it. Use `dry_run: true` to estimate scans. The default 10 GB cap blocked all seven queries in testing. See [Patents setup](https://github.com/DanielTillett/patents-mcp#setup).
 
 For NCBI, clone the linked server alongside BioClaw. Run `npm ci && npm test` there with Node.js 26. Set `NCBI_MCP_SERVER_PATH` in BioClaw’s `.env` to the absolute checkout path. Optionally set `NCBI_EMAIL` for E-utilities requests. Run `npm run test:ncbi` in BioClaw to check the integration offline. The test uses the sibling checkout unless you export a different path. Rebuild the agent image to pick up the new tool registration.
 
