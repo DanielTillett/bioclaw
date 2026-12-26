@@ -13,7 +13,7 @@ _script_dir = os.path.dirname(os.path.abspath(__file__))
 _claude_dir = os.path.dirname(os.path.dirname(os.path.dirname(_script_dir)))
 sys.path.insert(0, _claude_dir)
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from datetime import datetime
 import re
 
@@ -55,14 +55,6 @@ def estimate_patent_expiry_from_approval(
 
     except (ValueError, TypeError):
         return None
-
-
-def parse_year_from_text(text: str) -> Optional[int]:
-    """Extract a 4-digit year from text."""
-    years = re.findall(r'\b(20[2-4]\d)\b', text)
-    if years:
-        return int(years[0])
-    return None
 
 
 def check_if_generic_available(drug_name: str, mcp_funcs: Dict[str, Any]) -> Optional[bool]:

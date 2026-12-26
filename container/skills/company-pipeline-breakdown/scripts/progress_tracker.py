@@ -215,17 +215,6 @@ class ProgressTracker:
             self.step_progress = checked / total
         self.report(f"Checking FDA/EMA approvals: {checked}/{total} drugs")
 
-    def report_aggregation_progress(self, step_name: str, progress: float = 0.5):
-        """Report progress during aggregation phase.
-
-        Args:
-            step_name: Name of current aggregation step
-            progress: Progress within aggregation (0.0 to 1.0)
-        """
-        self.step_progress = progress
-        self.report(f"Building output: {step_name}")
-
-
 def create_progress_tracker(
     callback=None,
     skip_regulatory=False,

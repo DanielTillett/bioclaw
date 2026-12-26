@@ -10,7 +10,7 @@ NOTE: Adapted from drug-sales-forecasting skill's comparable_drugs.py
 FDA databases work much better with brand names than generic INN names.
 """
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict
 from collections import Counter
 
 # Cache to avoid repeated API calls
@@ -133,9 +133,3 @@ def get_brand_or_generic(fda_lookup_func, drug_name: str, use_cache: bool = True
 
     brand = get_brand_name(fda_lookup_func, drug_name, use_cache)
     return brand if brand else drug_name
-
-
-def clear_brand_cache():
-    """Clear the brand name cache."""
-    global _BRAND_NAME_CACHE
-    _BRAND_NAME_CACHE.clear()

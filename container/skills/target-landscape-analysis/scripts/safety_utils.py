@@ -9,7 +9,6 @@ Provides functions to:
 """
 
 from typing import Dict, Any, List
-from collections import defaultdict
 
 
 def get_adverse_events(fda_lookup_func, drug_name: str, top_reactions: int = 10) -> Dict[str, Any]:
@@ -302,35 +301,6 @@ def classify_by_safety_risk(safety_batch: Dict) -> Dict[str, List[Dict]]:
         'low_risk': low_risk,
         'insufficient_data': insufficient_data
     }
-
-
-def generate_safety_summary(safety_batch: Dict) -> str:
-    """
-    Generate text summary of safety analysis.
-
-    Args:
-        safety_batch: Output from get_safety_profile_batch
-
-    Returns:
-        Formatted text summary
-    """
-    summary = safety_batch['summary']
-    classified = classify_by_safety_risk(safety_batch)
-
-    lines = []
-    lines.append("\nSAFETY ANALYSIS")
-    lines.append("-" * 80)
-    lines.append(f"Drugs Analyzed: {summary['total_drugs_analyzed']}")
-    lines.append(f"With Adverse Event Data: {summary['drugs_with_adverse_event_data']}")
-    lines.append(f"With Boxed Warnings: {summary['drugs_with_boxed_warnings']}")
-    lines.append("")
-    lines.append("RISK CLASSIFICATION:")
-    lines.append(f"  High Risk: {len(classified['high_risk'])} drugs")
-    lines.append(f"  Moderate Risk: {len(classified['moderate_risk'])} drugs")
-    lines.append(f"  Low Risk: {len(classified['low_risk'])} drugs")
-    lines.append(f"  Insufficient Data: {len(classified['insufficient_data'])} drugs")
-
-    return "\n".join(lines)
 
 
 def aggregate_class_wide_safety(safety_batch: Dict, target_name: str = None) -> Dict[str, Any]:

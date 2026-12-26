@@ -9,25 +9,6 @@ from typing import Dict, Any, List
 from collections import defaultdict
 
 
-PHASE_PRIORITY = {
-    'PHASE1': 1,
-    'PHASE2': 2,
-    'PHASE3': 3,
-    'PHASE4': 4,
-    'NA': 0,
-    'EARLY_PHASE1': 0.5
-}
-
-PHASE_MAP = {
-    'PHASE1': 'Phase 1',
-    'PHASE2': 'Phase 2',
-    'PHASE3': 'Phase 3',
-    'PHASE4': 'Phase 4',
-    'EARLY_PHASE1': 'Early Phase 1',
-    'NA': 'Not Applicable'
-}
-
-
 def search_trials_for_drug(search_studies_func, drug_name: str, max_trials: int = 1000) -> List[Dict[str, Any]]:
     """
     Search ClinicalTrials.gov for trials testing a specific drug.
@@ -174,27 +155,6 @@ def normalize_phase_from_markdown(phase_text: str) -> str:
         return 'Not Applicable'
     else:
         return phase_text  # Return as-is if unrecognized
-
-
-def normalize_phase(phases: List[str]) -> str:
-    """
-    Normalize phase list to single phase string.
-    Takes highest phase if multiple.
-
-    Args:
-        phases: List of phase strings from CT.gov API
-
-    Returns:
-        Normalized phase string
-    """
-    if not phases:
-        return "Not Applicable"
-
-    # Sort by priority and take highest
-    phases_sorted = sorted(phases, key=lambda p: PHASE_PRIORITY.get(p, 0), reverse=True)
-    phase = phases_sorted[0] if phases_sorted else "Not Applicable"
-
-    return PHASE_MAP.get(phase, phase)
 
 
 def aggregate_trials_by_drug(search_studies_func, drugs: List[Dict], max_trials_per_drug: int = 1000) -> Dict[str, Any]:

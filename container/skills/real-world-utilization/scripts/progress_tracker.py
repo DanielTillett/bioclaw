@@ -128,32 +128,6 @@ class ProgressTracker:
         if message:
             self.report(message)
 
-    def report_specialty_progress(self, processed: int, total: int):
-        """Report progress on specialty analysis.
-
-        Args:
-            processed: Number of specialties processed
-            total: Total specialties to process
-        """
-        if total > 0:
-            self.step_progress = processed / total
-        msg = f"Analyzing prescriber specialties: {processed}/{total}"
-        self.report(msg)
-
-    def report_state_progress(self, processed: int, total: int, data_type: str = "utilization"):
-        """Report progress on state-level queries.
-
-        Args:
-            processed: Number of states processed
-            total: Total states to query
-            data_type: Type of data being collected
-        """
-        if total > 0:
-            self.step_progress = processed / total
-        msg = f"Collecting {data_type} data: {processed}/{total} states"
-        self.report(msg)
-
-
 def create_progress_tracker(callback=None, skip_medicaid=False) -> ProgressTracker:
     """Factory function to create a progress tracker.
 

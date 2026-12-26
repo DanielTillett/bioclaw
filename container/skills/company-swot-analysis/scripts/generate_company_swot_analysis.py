@@ -45,7 +45,6 @@ from report_formatter import format_swot_report
 # - swot_categorizer: categorize_swot
 # - report_formatter: format_swot_report
 #
-# NOTE: pipeline_collector.py is now deprecated - SWOT uses the full company-pipeline-breakdown skill
 # ============================================================================
 
 
@@ -359,7 +358,7 @@ def generate_company_swot_analysis(
                 drug_names.append(drug['name'])
         elif isinstance(drug, str) and drug not in drug_names:
             drug_names.append(drug)
-    # Also add all unique drugs (cleaned by get_company_pipeline + NON_DRUG_ITEMS filter)
+    # Also add all unique drugs (already cleaned + NON_DRUG_ITEMS filter)
     for drug in clinical_data.get('all_drugs', []):
         if drug and drug not in drug_names and drug.lower() not in NON_DRUG_ITEMS and len(drug) >= 3:
             drug_names.append(drug)

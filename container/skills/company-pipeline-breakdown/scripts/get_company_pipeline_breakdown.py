@@ -2044,49 +2044,6 @@ def _get_highest_phase(phases: set) -> str:
     return list(phases)[0] if phases else 'Unknown'
 
 
-def _build_cli_mcp_funcs():
-    """Build MCP functions dict for CLI execution."""
-    import importlib.util
-
-    def _load_mcp(name, path):
-        spec = importlib.util.spec_from_file_location(name, path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
-    ct_mod = _load_mcp('ctgov', os.path.join('.claude', 'mcp', 'servers', 'ct_gov_mcp', '__init__.py'))
-    fda_mod = _load_mcp('fda', os.path.join('.claude', 'mcp', 'servers', 'fda_mcp', '__init__.py'))
-    ema_mod = _load_mcp('ema', os.path.join('.claude', 'mcp', 'servers', 'ema_mcp', '__init__.py'))
-
-    def ct_search_wrapper(**kw):
-        kw.pop('method', None)
-        return ct_mod.search(**kw)
-
-    def ct_get_study_wrapper(**kw):
-        kw.pop('method', None)
-        return ct_mod.get_study(**kw)
-
-    def fda_lookup_wrapper(**kw):
-        kw.pop('method', None)
-        # Route device searches to lookup_device, drug searches to lookup_drug
-        search_type = kw.get('search_type', 'general')
-        if search_type.startswith('device_'):
-            return fda_mod.lookup_device(**kw)
-        return fda_mod.lookup_drug(**kw)
-
-    def ema_search_wrapper(**kw):
-        # EMA ema_info() requires method as positional arg — pass it through
-        return ema_mod.ema_info(**kw)
-
-    return {
-        'ctgov_search': ct_search_wrapper,
-        'ctgov_get_study': ct_get_study_wrapper,
-        'fda_lookup': fda_lookup_wrapper,
-        'fda_device_lookup': fda_lookup_wrapper,
-        'ema_search': ema_search_wrapper,
-    }
-
-
 if __name__ == "__main__":
     # Parse command line arguments
     if len(sys.argv) < 2:

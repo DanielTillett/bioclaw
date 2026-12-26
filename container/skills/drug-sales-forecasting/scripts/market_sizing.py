@@ -1017,67 +1017,6 @@ def get_disease_prevalence(indication: str, drug_indication_text: str = None, mc
     return result
 
 
-def get_prescriber_volume(drug_name: str, state: str = None, mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
-    """
-    Get prescriber volume data for a drug.
-
-    Args:
-        drug_name: Drug name
-        state: Optional state filter
-        mcp_funcs: MCP function dictionary
-
-    Returns:
-        dict: Prescriber volume data
-    """
-    result = {
-        'drug_name': drug_name,
-        'total_prescribers': 0,
-        'top_specialties': [],
-        'data_source': 'Medicare Part D Prescribers'
-    }
-
-    if not mcp_funcs:
-        return result
-
-    medicare_prescribers = mcp_funcs.get('medicare_prescribers')
-    if not medicare_prescribers:
-        return result
-
-    try:
-        params = {
-            'drug_name': drug_name,
-            'size': 100
-        }
-        if state:
-            params['state'] = state
-
-        prescribers = medicare_prescribers(**params)
-
-        data = prescribers.get('data', prescribers)
-        results = data.get('results', []) if isinstance(data, dict) else []
-
-        result['total_prescribers'] = len(results)
-
-        # Count by specialty
-        specialty_counts = {}
-        for item in results:
-            if isinstance(item, dict):
-                specialty = item.get('Prscrbr_Type', item.get('provider_type', 'Unknown'))
-                specialty_counts[specialty] = specialty_counts.get(specialty, 0) + 1
-
-        # Sort by count
-        sorted_specialties = sorted(specialty_counts.items(), key=lambda x: x[1], reverse=True)
-        result['top_specialties'] = [
-            {'specialty': s, 'count': c}
-            for s, c in sorted_specialties[:5]
-        ]
-
-    except Exception as e:
-        print(f"  Warning: Prescriber lookup failed: {e}")
-
-    return result
-
-
 def get_segment_revenue_validation(
     drug_name: str,
     indication: str = None,

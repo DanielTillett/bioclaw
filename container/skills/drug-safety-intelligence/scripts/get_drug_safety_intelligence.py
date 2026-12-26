@@ -126,59 +126,6 @@ def _resolve_drugs_via_opentargets(
         return []
 
 
-def _resolve_drugs_via_chembl(
-    chembl_drug_search_func,
-    chembl_get_mechanism_func,
-    chembl_target_search_func,
-    drug_name: str,
-) -> List[str]:
-    """Resolve a drug name to class peers via ChEMBL mechanism of action.
-
-    Flow: drug_search(name) → get_mechanism(chembl_id) → target_chembl_id
-          → find other drugs with same target via bioactivity.
-    """
-    drugs = [drug_name]
-    try:
-        # Step 1: Find the drug in ChEMBL
-        result = chembl_drug_search_func(method='drug_search', search_type='molecule_name', query=drug_name, limit=5)
-        if not result or not result.get('results'):
-            return drugs
-
-        # Find the matching drug
-        chembl_id = None
-        for r in result['results']:
-            pref_name = (r.get('pref_name', '') or '').lower()
-            if pref_name == drug_name.lower():
-                chembl_id = r.get('molecule_chembl_id')
-                break
-        if not chembl_id and result['results']:
-            chembl_id = result['results'][0].get('molecule_chembl_id')
-
-        if not chembl_id:
-            return drugs
-
-        # Step 2: Get mechanism to find target
-        mech = chembl_get_mechanism_func(method='get_mechanism', chembl_id=chembl_id)
-        if not mech or not mech.get('mechanisms'):
-            return drugs
-
-        target_chembl_id = mech['mechanisms'][0].get('target_chembl_id')
-
-        if not target_chembl_id:
-            return drugs
-
-        # Step 3: Search for the target to get its name, then search drugs
-        chembl_target_search_func(method='target_search', query=target_chembl_id, limit=1)
-
-        # For now, return what we have — ChEMBL doesn't easily enumerate
-        # all drugs by target without heavy API calls
-        return drugs
-
-    except Exception as e:
-        print(f"  Warning: ChEMBL drug resolution failed: {e}")
-        return drugs
-
-
 def _resolve_drugs_from_drugbank(drugbank_search_func, target_name: str) -> List[str]:
     """Resolve target name to list of drug names via DrugBank (legacy fallback)."""
     try:

@@ -6,7 +6,7 @@ Known M&A relationships are maintained in KNOWN_SUBSIDIARIES (lightweight map).
 """
 
 import re
-from typing import List, Dict, Optional
+from typing import List, Dict
 
 # Add script directory to path for local imports
 import sys
@@ -17,11 +17,6 @@ sys.path.insert(0, _script_dir)
 from constants import (
     COMPANY_ALIASES,
     KNOWN_SUBSIDIARIES,
-    MAJOR_PHARMA,
-    MAJOR_MEDTECH,
-    INDUSTRY_KEYWORDS,
-    ACADEMIC_KEYWORDS,
-    GOVERNMENT_KEYWORDS,
 )
 
 # =============================================================================
@@ -243,132 +238,6 @@ def resolve_company_names(
         'aliases': aliases,
         'original_input': company_input,
     }
-
-
-def attribute_company(sponsor_name: str, dynamic_hierarchy: dict = None) -> str:
-    """
-    Map a sponsor name from CT.gov to its parent company.
-
-    Uses known subsidiaries and alias lookups.
-
-    Args:
-        sponsor_name: Sponsor name from trial (e.g., "Celgene Corporation")
-        dynamic_hierarchy: Optional mapping of subsidiary → parent
-
-    Returns:
-        Parent company name (e.g., "Bristol Myers Squibb")
-    """
-    if not sponsor_name:
-        return "Unknown"
-
-    # Check dynamic hierarchy first
-    if dynamic_hierarchy:
-        if sponsor_name in dynamic_hierarchy:
-            return dynamic_hierarchy[sponsor_name]
-
-        # Case-insensitive + suffix-stripped lookup
-        stripped = _strip_legal_suffixes(sponsor_name)
-        for key, parent in dynamic_hierarchy.items():
-            if key.lower() == stripped.lower() or key.lower() == sponsor_name.lower():
-                return parent
-
-    # Fall back to alias-based normalization
-    normalized = normalize_company_name(sponsor_name)
-    return normalized
-
-
-def _keyword_match(keyword: str, text: str) -> bool:
-    """Match keyword in text, using word boundaries for short keywords (<=4 chars)."""
-    if len(keyword) <= 4:
-        return bool(re.search(r'\b' + re.escape(keyword) + r'\b', text))
-    return keyword in text
-
-
-def classify_sponsor_type(sponsor_name: str) -> str:
-    """
-    Classify a sponsor as Industry, Academic, Government, or Unknown.
-
-    Args:
-        sponsor_name: Sponsor name from trial
-
-    Returns:
-        Classification string
-    """
-    if not sponsor_name:
-        return 'Unknown'
-
-    name_lower = sponsor_name.lower()
-
-    # Check government keywords FIRST (before pharma — prevents "national center"
-    # from matching pharma keywords like short abbreviations)
-    for keyword in GOVERNMENT_KEYWORDS:
-        if _keyword_match(keyword, name_lower):
-            return 'Government'
-
-    # Check academic keywords (before pharma — prevents "cancer center"
-    # entities from matching pharma keywords)
-    for keyword in ACADEMIC_KEYWORDS:
-        if _keyword_match(keyword, name_lower):
-            return 'Academic'
-
-    # Check major pharma (definitive industry)
-    for pharma in MAJOR_PHARMA:
-        if _keyword_match(pharma, name_lower):
-            return 'Industry'
-
-    # Check industry keywords
-    for keyword in INDUSTRY_KEYWORDS:
-        if _keyword_match(keyword, name_lower):
-            return 'Industry'
-
-    # Default to Unknown (could be either)
-    return 'Unknown'
-
-
-def is_major_pharma(company_name: str) -> bool:
-    """Check if a company is a major pharmaceutical company."""
-    normalized = normalize_company_name(company_name)
-    name_lower = normalized.lower()
-
-    for pharma in MAJOR_PHARMA:
-        if _keyword_match(pharma, name_lower):
-            return True
-
-    return False
-
-
-def is_major_medtech(company_name: str) -> bool:
-    """Check if a company is a major medical device/medtech company."""
-    normalized = normalize_company_name(company_name)
-    name_lower = normalized.lower()
-
-    for medtech in MAJOR_MEDTECH:
-        if _keyword_match(medtech, name_lower):
-            return True
-
-    return False
-
-
-def get_company_type(company_name: str) -> str:
-    """
-    Get company type: 'Big Pharma', 'Medtech', 'Biotech', 'Academic', 'Government'.
-    """
-    if is_major_pharma(company_name):
-        return 'Big Pharma'
-
-    if is_major_medtech(company_name):
-        return 'Medtech'
-
-    sponsor_type = classify_sponsor_type(company_name)
-
-    if sponsor_type == 'Industry':
-        return 'Biotech'
-    elif sponsor_type == 'Academic':
-        return 'Academic'
-    elif sponsor_type == 'Government':
-        return 'Government'
-    else:
-        return 'Other'
 
 
 if __name__ == "__main__":

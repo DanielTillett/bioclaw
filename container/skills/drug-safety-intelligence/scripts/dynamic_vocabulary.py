@@ -10,7 +10,7 @@ Spelling/typo normalization uses fuzzy matching against FAERS MedDRA PTs
 (difflib.get_close_matches), not hardcoded correction tables.
 """
 
-from typing import Dict, Any, List, Set, Optional
+from typing import Dict, List, Set, Optional
 from difflib import get_close_matches
 
 
@@ -68,22 +68,6 @@ def build_noise_set_from_label(label_result: Dict) -> Set[str]:
         if sn and isinstance(sn, str):
             noise.add(sn.lower().strip())
 
-    return noise
-
-
-def build_noise_set_from_drug_names(drug_names: List[str]) -> Set[str]:
-    """Build baseline noise set from the drug names being analyzed.
-
-    Drug names themselves should be filtered as noise in risk event names.
-    """
-    noise = set()
-    for dn in drug_names:
-        if dn:
-            noise.add(dn.lower().strip())
-            # First word of multi-word names
-            first = dn.lower().split()[0]
-            if len(first) > 3:
-                noise.add(first)
     return noise
 
 

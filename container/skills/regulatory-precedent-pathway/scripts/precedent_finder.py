@@ -963,43 +963,6 @@ def _determine_pathway_from_app_number(app_number: Optional[str]) -> str:
         return f"Unknown ({app_number[:3]})"
 
 
-def _determine_pathway(app_number: Optional[str], drug_info: dict) -> str:
-    """Determine FDA approval pathway from application number with submission detail."""
-    if not app_number:
-        return "Unknown"
-
-    if app_number.startswith("BLA"):
-        return "BLA"
-    elif app_number.startswith("NDA"):
-        submissions = drug_info.get('submissions', [])
-        for sub in submissions:
-            sub_type = sub.get('submission_type', '')
-            if '505' in str(sub_type) or 'b)(2)' in str(sub_type):
-                return "505(b)(2)"
-        return "NDA"
-    elif app_number.startswith("ANDA"):
-        return "ANDA (Generic)"
-    else:
-        return f"Unknown ({app_number[:3]})"
-
-
-def _extract_approval_date(drug_info: dict) -> Optional[str]:
-    """Extract earliest approval date from FDA drug submissions."""
-    submissions = drug_info.get('submissions', [])
-    for sub in submissions:
-        sub_status = sub.get('submission_status', '')
-        sub_date = sub.get('submission_status_date', '')
-        if sub_status and 'AP' in sub_status.upper() and sub_date:
-            return sub_date
-
-    products = drug_info.get('products', [])
-    for prod in products:
-        start = prod.get('marketing_start_date', '')
-        if start:
-            return start
-    return None
-
-
 def _parse_ema_text_response(text: str) -> List[Dict[str, Any]]:
     """Parse EMA text/markdown response into structured data."""
     medicines = []

@@ -304,22 +304,6 @@ export function storeMessage(msg: NewMessage): void {
   );
 }
 
-/**
- * Store a message directly.
- */
-export function storeMessageDirect(msg: {
-  id: string;
-  chat_jid: string;
-  sender: string;
-  sender_name: string;
-  content: string;
-  timestamp: string;
-  is_from_me: boolean;
-  is_bot_message?: boolean;
-}): void {
-  storeMessage(msg);
-}
-
 // Delivery follows insertion order. Channel timestamps can tie or arrive late.
 // Replayed message IDs keep their original rowid through the upsert above.
 export interface MessageCursor {
@@ -460,14 +444,6 @@ export function getTaskById(id: string): ScheduledTask | undefined {
     ScheduledTask | undefined;
 }
 
-export function getTasksForGroup(groupFolder: string): ScheduledTask[] {
-  return db
-    .prepare(
-      'SELECT * FROM scheduled_tasks WHERE group_folder = ? ORDER BY created_at DESC',
-    )
-    .all(groupFolder) as ScheduledTask[];
-}
-
 export function getAllTasks(): ScheduledTask[] {
   return db
     .prepare('SELECT * FROM scheduled_tasks ORDER BY created_at DESC')
@@ -581,13 +557,6 @@ export function setRouterState(key: string, value: string): void {
 }
 
 // --- Session accessors ---
-
-export function getSession(groupFolder: string): string | undefined {
-  const row = db
-    .prepare('SELECT session_id FROM sessions WHERE group_folder = ?')
-    .get(groupFolder) as { session_id: string } | undefined;
-  return row?.session_id;
-}
 
 export function setSession(groupFolder: string, sessionId: string): void {
   db.prepare(

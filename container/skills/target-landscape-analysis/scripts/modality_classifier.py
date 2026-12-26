@@ -17,7 +17,7 @@ Chart Symbol Mapping:
 - square: Other Biologic (peptide, oligonucleotide, etc.)
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 
 def classify_modality(drug_details: Dict[str, Any]) -> Dict[str, str]:
@@ -245,37 +245,6 @@ def classify_modality(drug_details: Dict[str, Any]) -> Dict[str, str]:
         'modality_category': 'small_molecule',
         'chart_symbol': 'triangle',
         'route': route
-    }
-
-
-def get_modality_summary(drugs_with_modality: list) -> Dict[str, Any]:
-    """
-    Generate summary statistics for modality distribution.
-
-    Args:
-        drugs_with_modality: List of drugs with modality classification
-
-    Returns:
-        dict with modality counts and percentages
-    """
-    from collections import Counter
-
-    modality_counts = Counter([d.get('modality', 'Unknown') for d in drugs_with_modality])
-    total = len(drugs_with_modality)
-
-    return {
-        'total_drugs': total,
-        'modality_distribution': {
-            modality: {
-                'count': count,
-                'percentage': round((count / total) * 100, 1)
-            }
-            for modality, count in modality_counts.most_common()
-        },
-        'category_distribution': {
-            category: len([d for d in drugs_with_modality if d.get('modality_category') == category])
-            for category in ['small_molecule', 'antibody', 'bispecific', 'other_biologic', 'unknown']
-        }
     }
 
 

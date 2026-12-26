@@ -7,19 +7,6 @@ from typing import List, Dict, Any, Optional
 from constants import format_currency, format_number, get_state_name
 
 
-def build_header(title: str, width: int = 80) -> str:
-    """Build a section header.
-
-    Args:
-        title: Header title
-        width: Total width
-
-    Returns:
-        Formatted header string
-    """
-    return f"\n{'=' * width}\n{title}\n{'=' * width}"
-
-
 def build_subheader(title: str, width: int = 80) -> str:
     """Build a subsection header.
 

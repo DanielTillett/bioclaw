@@ -308,32 +308,6 @@ def get_competitive_set(drug_name: str) -> Optional[dict]:
     return None
 
 
-def get_competitors(drug_name: str) -> list:
-    """Get list of competitor brand names for a drug.
-
-    Args:
-        drug_name: Brand or generic drug name
-
-    Returns:
-        List of competitor brand names (excluding the input drug)
-    """
-    comp_set = get_competitive_set(drug_name)
-    if not comp_set:
-        return []
-
-    name_lower = drug_name.lower().strip()
-    generic = normalize_drug_name(name_lower)
-
-    competitors = []
-    for drug in comp_set["drugs"]:
-        # Skip the input drug itself
-        if drug["brand"].lower() == name_lower or drug["generic"].lower() == generic:
-            continue
-        competitors.append(drug["brand"])
-
-    return competitors
-
-
 # =============================================================================
 # Formatting Constants
 # =============================================================================

@@ -92,54 +92,6 @@ def check_fda_approval_for_indication(normalized_name: str, indication_synonyms:
         return {'name': normalized_name, 'approved': False, 'indication_match': None}
 
 
-def check_fda_approval(normalized_name: str, mcp_funcs: Dict[str, Any] = None) -> dict:
-    """
-    Check FDA approval for a drug name (any indication). Used for parallel processing.
-    DEPRECATED: Use check_fda_approval_for_indication for indication-specific checks.
-
-    Returns:
-        dict with drug name and approval status
-    """
-    if not mcp_funcs:
-        return {'name': normalized_name, 'approved': False}
-
-    try:
-        fda_lookup = mcp_funcs.get('fda_lookup')
-        if not fda_lookup:
-            return {'name': normalized_name, 'approved': False}
-
-        # Strategy 1: Search by generic name
-        fda_result = fda_lookup(search_term=normalized_name, search_type='general', count='openfda.generic_name.exact', limit=1)
-        data = fda_result.get('data', {})
-        if data.get('results') and len(data.get('results', [])) > 0:
-            return {'name': normalized_name, 'approved': True}
-
-        # Strategy 2: Search by brand name
-        fda_result = fda_lookup(search_term=normalized_name, search_type='general', count='openfda.brand_name.exact', limit=1)
-        data = fda_result.get('data', {})
-        if data.get('results') and len(data.get('results', [])) > 0:
-            return {'name': normalized_name, 'approved': True}
-
-        # Strategy 3: General label search (using count pattern to avoid token overflow)
-        fda_result = fda_lookup(
-            search_term=normalized_name,
-            search_type='label',
-            count='openfda.brand_name.exact',
-            limit=1
-        )
-        data = fda_result.get('data', {})
-        if data.get('results') and len(data.get('results', [])) > 0:
-            return {'name': normalized_name, 'approved': True}
-
-        return {'name': normalized_name, 'approved': False}
-    except Exception:
-        return {'name': normalized_name, 'approved': False}
-
-
-def check_ema_approval(normalized_name: str, mcp_funcs: Dict[str, Any] = None) -> dict:
-    return check_ema_approval_for_indication(normalized_name, None, mcp_funcs)
-
-
 def check_ema_approval_for_indication(normalized_name: str, indication_synonyms: list, mcp_funcs: Dict[str, Any] = None) -> dict:
     """Return None for unavailable evidence, distinct from a completed negative search."""
     outcome = {'name': normalized_name, 'approved': None, 'indication_match': None}

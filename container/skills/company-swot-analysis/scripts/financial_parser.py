@@ -4,7 +4,6 @@ Financial data parsing utilities for SWOT analysis.
 This module provides functions for:
 - Currency conversion (API-based with fallback)
 - XBRL parsing (units, contexts, segment revenue)
-- Yahoo Finance text parsing
 """
 
 import json
@@ -93,21 +92,6 @@ def get_historical_exchange_rate(currency: str, date: str | None = None, *, stri
             raise
         print(f"   Failed to fetch exchange rate for {currency}: {e}. Using fallback.")
         return CURRENCY_TO_USD_FALLBACK.get(currency, 1.0)
-
-
-def convert_to_usd(value: float, currency: str, date: str | None = None) -> float:
-    """Convert a value from foreign currency to USD using historical exchange rates.
-
-    Args:
-        value: Amount in foreign currency
-        currency: ISO 4217 currency code
-        date: Optional date string (YYYY-MM-DD) for historical rate. If None, uses latest rate.
-
-    Returns:
-        float: Amount in USD
-    """
-    rate = get_historical_exchange_rate(currency, date)
-    return value * rate
 
 
 # ============================================================================
@@ -436,42 +420,6 @@ def extract_xbrl_segment_revenue(xml_root, contexts: dict) -> list[dict]:
                         pass
 
     return facts
-
-
-# ============================================================================
-# Yahoo Finance Text Parsing
-# ============================================================================
-
-def parse_yahoo_value(text: str, label: str) -> float | None:
-    """Parse a value from Yahoo Finance formatted text response.
-
-    Handles formats like:
-    - **Total Revenue:** 56.37B USD
-    - **EBITDA:** 24.92B USD
-    - **Net Income:** 1.5T USD
-
-    Args:
-        text: Formatted text from Yahoo Finance MCP
-        label: Label to search for (e.g., 'Total Revenue', 'EBITDA')
-
-    Returns:
-        float: Parsed numeric value or None if not found
-    """
-    pattern = rf'\*\*{label}:\*\*\s*([\d.]+)([BTMKbtmk])?\s*USD'
-    match = re.search(pattern, text, re.IGNORECASE)
-    if match:
-        value = float(match.group(1))
-        multiplier = match.group(2).upper() if match.group(2) else ''
-        if multiplier == 'T':
-            value *= 1_000_000_000_000
-        elif multiplier == 'B':
-            value *= 1_000_000_000
-        elif multiplier == 'M':
-            value *= 1_000_000
-        elif multiplier == 'K':
-            value *= 1_000
-        return value
-    return None
 
 
 # ============================================================================

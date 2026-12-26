@@ -25,9 +25,6 @@ sys.path.insert(0, _scripts_dir)
 
 from constants import (
     get_competitive_set,
-    get_competitors,
-    COMPETITIVE_SETS,
-    format_currency,
     format_number,
 )
 
@@ -759,7 +756,6 @@ def _build_switching_summary(analysis: Dict[str, Any], drug_name: str) -> Dict[s
 # =============================================================================
 
 if __name__ == "__main__":
-    import json
 
     if len(sys.argv) < 2:
         print("Usage: python3 switching_analysis.py <DRUG_NAME>")
