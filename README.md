@@ -117,6 +117,12 @@ The test uses Docker and the real agent entrypoint. It checks registration, tool
 
 Run `npm run test:live-tools` for individual checks of all 189 advertised tools. The same optional image argument works for both commands. This longer test compares the tool list against its cases and checks each response separately. It samples one method per tool that offers several methods. Google Patents calls request dry runs and report missing Google Cloud configuration separately.
 
+Run `npm run test:live-methods` to check 491 operations across 41 servers. This expands 31 tools into 333 named methods and retains 158 single-operation tools. It checks each tool and method against the running image. A missing method, duplicate case or invalid response fails the run.
+
+The command takes the same optional image argument. It needs the DepMap, HMDB, SEC, Financials and EU Filings repositories alongside BioClaw for their test fixtures. Set `MCP_REPO_ROOT` to their parent directory if they are elsewhere.
+
+The first container runs 92 checks with networking disabled. These cover synthetic DrugBank records, restricted providers, operations requiring credentials, fixed filing totals and unavailable ESG data. Each `SYNTHETIC` line gives the reason. Run `npm run test:live-tools` to check current provider access separately. The second container runs 399 checks without fixtures, including local calculations and public API calls. Some cases deliberately check an empty result. A successful run confirms the tested examples and does not establish live access to every service.
+
 Exit code 0 means all probes passed. Code 2 means at least one probe was blocked by access or configuration and the others passed. Code 1 indicates a test failure. Code 124 indicates the 45-minute timeout expired before the run finished. An image missing a configured server fails the test.
 
 ### Dev Override

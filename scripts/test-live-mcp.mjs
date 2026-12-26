@@ -1,13 +1,19 @@
 // Run via test-live-mcp.sh in an isolated bundled image.
+import { methods } from './live-method-cases.mjs';
 import { extra } from './live-tool-cases.mjs';
 import { setTimeout as pause } from 'node:timers/promises';
 import { registerHooks } from 'node:module';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const phase = process.env.MCP_METHOD_PHASE;
+const offline = phase === 'offline';
 
 if (import.meta.main) {
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync('/opt/drugbank-data/drugbank.db');
-  db.exec(`CREATE TABLE drugs (
+  if (phase) db.exec(readFileSync('/tmp/check/live-drugbank.sql', 'utf8'));
+  else
+    db.exec(`CREATE TABLE drugs (
     drugbank_id TEXT PRIMARY KEY, name TEXT, drug_interactions TEXT, products TEXT, pathways TEXT
   );
   INSERT INTO drugs VALUES ('DB00001','BioClaw Synthetic Fixture','[]','[]','[]');`);
@@ -225,10 +231,122 @@ const probes = {
   ],
 };
 
-const all = process.env.CHECK_ALL_TOOLS === '1';
+const all = !!phase || process.env.CHECK_ALL_TOOLS === '1';
+
+function operation([name, args]) {
+  return args.method ? `${name}.${args.method}` : name;
+}
+
+function fixture(server, [name, args]) {
+  const method = args.method;
+  switch (server) {
+    case 'depmap':
+    case 'hmdb':
+    case 'sec':
+    case 'drugbank':
+      return true;
+    case 'patents':
+      return name.startsWith('google_') || !method.startsWith('ppubs_');
+    case 'cosmic':
+      return method === 'get_file_download_url';
+    case 'financials':
+      return (
+        method === 'stock_esg' ||
+        method === 'economic_indicators' ||
+        (method.startsWith('fred_') && method !== 'fred_series_search')
+      );
+    case 'eu_filings':
+      return (
+        method.includes('_uk_') ||
+        [
+          'get_filing_facts',
+          'get_dimensional_facts',
+          'build_fact_table',
+          'search_facts_by_value',
+          'time_series_analysis',
+        ].includes(method)
+      );
+    default:
+      return false;
+  }
+}
+
+function fixtureReason(server, method) {
+  if (server === 'drugbank') return 'synthetic SQLite only';
+  if (server === 'depmap') return 'portal verification';
+  if (server === 'hmdb' || server === 'sec')
+    return 'provider access restricted';
+  if (server === 'eu_filings' && !method.includes('_uk_'))
+    return 'fixed filing and known totals';
+  if (method === 'stock_esg') return 'ESG data unavailable';
+  return 'credentials excluded';
+}
+
+function fixtureConfig(server, config) {
+  const env = { ...config.env };
+  const dir = '/tmp/check/mcp-fixtures';
+  const args = [...config.args];
+  if (server === 'patents') {
+    env.PYTHONPATH = `${dir}:${env.PYTHONPATH ?? ''}`;
+    env.GOOGLE_CLOUD_PROJECT = 'synthetic';
+    env.USPTO_API_KEY = 'fixture-only';
+  } else if (server !== 'drugbank') {
+    const suffix = ['cosmic', 'hmdb', 'depmap'].includes(server)
+      ? 'mjs'
+      : 'cjs';
+    const imports = ['--import', `${dir}/${server}.${suffix}`];
+    if (server === 'eu_filings') {
+      env.UK_COMPANIES_HOUSE_API_KEY = 'fixture-only';
+      imports.push('--import', `${dir}/uk.cjs`);
+    }
+    if (server === 'cosmic') {
+      env.COSMIC_EMAIL = 'test@example.invalid';
+      env.COSMIC_PASSWORD = 'fixture-only';
+    }
+    if (server === 'financials') env.FRED_API_KEY = 'fixture-only';
+    if (server === 'sec') env.SEC_USER_AGENT = 'fixture-only';
+    args.unshift(...imports);
+  }
+  return { ...config, env, args };
+}
+
+function matches(data, path, args) {
+  if (data?.found === false || data?.data?.success === false) return false;
+  if (path === 'text') {
+    if (typeof data !== 'string') return false;
+    if (args.method === 'get') return data.includes(args.nctId);
+    if (args.method === 'suggest')
+      return data.toLowerCase().includes(args.input);
+    return data.includes('Clinical Trials Search') && /NCT\d{8}/.test(data);
+  }
+  if (typeof path === 'function') return path(data, args);
+  const list = path.endsWith('[]');
+  const key = list ? path.slice(0, -2) : path;
+  const field = key ? key.split('.').reduce((v, k) => v?.[k], data) : data;
+  if (list) return Array.isArray(field) && field.length > 0;
+  if (field && typeof field === 'object') return Object.keys(field).length > 0;
+  return Boolean(field);
+}
 
 function cases(server) {
-  return [probes[server], ...(all ? (extra[server] ?? []) : [])];
+  const tests = [probes[server], ...(all ? (extra[server] ?? []) : [])];
+  if (!phase) return tests;
+  return tests.flatMap(([name, args, accept]) => {
+    if (!args.method) {
+      if (server === 'patents' && name.startsWith('google_'))
+        return [
+          [name, args, (r) => accept(r, args) && r.estimated_bytes === 12345],
+        ];
+      return [[name, args, accept]];
+    }
+    return Object.entries(methods[server]).map(([method, [params, path]]) => [
+      name,
+      method === args.method && !offline ? args : { method, ...params },
+      (r, input) =>
+        matches(r, path, input) &&
+        (offline || method !== args.method || accept(r, input)),
+    ]);
+  });
 }
 
 async function invoke(client, server, schema, [name, args, accept]) {
@@ -238,7 +356,7 @@ async function invoke(client, server, schema, [name, args, accept]) {
   )
     throw Error('missing tool or invalid input');
   const result = await client.callTool({ name, arguments: args }, undefined, {
-    timeout: 45000,
+    timeout: server === 'cdc' || server === 'eu_filings' ? 75000 : 45000,
   });
   const text = result.content.map((part) => part.text).join('\n');
   if (result.isError) {
@@ -282,6 +400,8 @@ async function check(server, config, allowedTools, record) {
   if (!config) throw Error('missing from runner');
   if (!allowedTools.includes(`mcp__${server}__*`))
     throw Error('missing tool permission');
+  if (offline && cases(server).some((test) => fixture(server, test)))
+    config = fixtureConfig(server, config);
   const client = new Client({ name: 'bioclaw-integration', version: '1.0.0' });
   const transport = new StdioClientTransport({
     ...config,
@@ -309,15 +429,21 @@ async function check(server, config, allowedTools, record) {
     } while (cursor);
     const tests = cases(server);
     if (all) {
-      const names = new Set(tests.map((test) => test[0]));
-      if (names.size !== tests.length) throw Error('duplicate probes');
-      for (const name of schemas.keys())
-        if (!names.has(name)) record('FAIL', server, name, 'no probe');
+      const keys = tests.map(phase ? operation : ([name]) => name);
+      const names = new Set(keys);
+      if (names.size !== keys.length) throw Error('duplicate probes');
+      for (const [name, schema] of schemas) {
+        const values = phase && schema.properties.method?.enum;
+        for (const key of values ? values.map((m) => `${name}.${m}`) : [name])
+          if (!names.has(key)) throw Error(`no probe for ${key}`);
+      }
     }
     for (const test of tests) {
-      const [name] = test;
+      if (phase && fixture(server, test) !== offline) continue;
+      const name = phase ? operation(test) : test[0];
       try {
-        const reason = await invoke(client, server, schemas.get(name), test);
+        const reason = await invoke(client, server, schemas.get(test[0]), test);
+        if (reason && offline) throw Error(reason);
         if (reason) {
           record(
             server === 'patents' ? 'UNCONFIGURED' : 'BLOCKED',
@@ -327,16 +453,16 @@ async function check(server, config, allowedTools, record) {
           );
         } else {
           record(
-            server === 'drugbank' ? 'SYNTHETIC' : 'PASS',
+            offline || server === 'drugbank' ? 'SYNTHETIC' : 'PASS',
             server,
             name,
-            '',
+            offline ? fixtureReason(server, test[1].method) : '',
           );
         }
       } catch (error) {
         record('FAIL', server, name, error.message);
       }
-      if (tests.length > 1) await pause(420);
+      if (!offline && tests.length > 1) await pause(420);
     }
     return schemas.size;
   } finally {
@@ -379,19 +505,42 @@ export async function* query({ options }) {
         );
         tools += advertised;
       } catch (error) {
-        for (const [name] of cases(server))
-          record('FAIL', server, name, error.message);
+        for (const test of cases(server))
+          if (!phase || fixture(server, test) === offline)
+            record(
+              'FAIL',
+              server,
+              phase ? operation(test) : test[0],
+              error.message,
+            );
       }
     }
   }
   await Promise.all(Array.from({ length: 5 }, worker));
   const checked = Object.values(counts).reduce((sum, n) => sum + n, 0);
-  const mismatch = all && (tools !== 189 || checked !== 189);
+  const tests = Object.keys(probes).flatMap((server) =>
+    cases(server).map((test) => ({ server, test })),
+  );
+  const expectedCount = phase
+    ? tests.filter(({ server, test }) => fixture(server, test) === offline)
+        .length
+    : 189;
+  const mismatch =
+    all &&
+    (tools !== 189 ||
+      checked !== expectedCount ||
+      (phase && tests.length !== 491));
   if (mismatch)
-    console.error('Expected 189 advertised tools and 189 individual results');
+    console.error(
+      `Expected 189 advertised tools and ${expectedCount} results for this run`,
+    );
   console.log(
     `${counts.PASS} passed, ${counts.SYNTHETIC} synthetic, ${counts.BLOCKED} blocked, ${counts.UNCONFIGURED} unconfigured, ${counts.FAIL} failed, ${tools} tools`,
   );
+  if (offline)
+    console.log(
+      'Synthetic checks use local fixtures. Provider access is not tested in this phase.',
+    );
   writeFileSync('/tmp/check/complete', '');
   process.exit(
     counts.FAIL || mismatch ? 1 : counts.BLOCKED || counts.UNCONFIGURED ? 2 : 0,
