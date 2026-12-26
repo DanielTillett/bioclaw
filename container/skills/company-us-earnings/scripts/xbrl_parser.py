@@ -14,7 +14,6 @@ Key Functions:
     - _process_revenue_element: Helper to process individual revenue elements
 """
 
-import xml.etree.ElementTree as ET
 import re
 
 
@@ -292,19 +291,7 @@ def convert_cumulative_to_quarterly(time_series_data, fiscal_year_end='1231'):
     prev_fiscal_year = None
     prev_quarter = None
 
-    # Build a map of which fiscal years have Q1 data (for detecting mid-year segment starts)
-    periods_by_fy = {}
     for period in sorted_periods:
-        quarter_label = get_quarter_label(period, fiscal_year_end)
-        match = re.match(r'FY(\d{4})\s+Q(\d)', quarter_label)
-        if match:
-            fy = int(match.group(1))
-            q = int(match.group(2))
-            if fy not in periods_by_fy:
-                periods_by_fy[fy] = set()
-            periods_by_fy[fy].add(q)
-
-    for i, period in enumerate(sorted_periods):
         cumulative_value = time_series_data[period]
 
         # Use get_quarter_label to correctly determine fiscal year and quarter
@@ -319,50 +306,13 @@ def convert_cumulative_to_quarterly(time_series_data, fiscal_year_end='1231'):
             quarterly_data[period] = cumulative_value
             continue
 
-        # Detect fiscal year change
-        is_new_fiscal_year = prev_fiscal_year is not None and fiscal_year != prev_fiscal_year
-
-        # Also detect Q1 directly
-        is_q1 = (quarter == 1)
-
-        # Detect if this segment is missing Q1 for this fiscal year
-        # This happens when a segment starts mid-year (e.g., renamed from another segment)
-        # In this case, Q2/Q3/Q4 values are cumulative YTD but we can't properly subtract Q1
-        fy_has_q1 = 1 in periods_by_fy.get(fiscal_year, set())
-
-        # Special case: fiscal year change to a non-Q1 quarter where this FY has no Q1
-        # This means the segment started mid-year and the value is cumulative YTD
-        # We CANNOT calculate the true quarterly value, so skip it
-        if is_new_fiscal_year and not is_q1 and not fy_has_q1:
-            # SKIP - this is cumulative YTD for a segment that started mid-year
-            # We can't calculate quarterly because there's no Q1 to reference
-            prev_cumulative = cumulative_value
-            prev_fiscal_year = fiscal_year
-            prev_quarter = quarter
-            continue
-
-        # Detect if this is first data point for a NEW segment starting mid-year
-        # Skip if: first period AND not Q1 AND this FY has no Q1
-        is_first_period = (i == 0)
-
-        if is_first_period and not is_q1 and not fy_has_q1:
-            # SKIP this data point - it's YTD cumulative but we can't properly calculate quarterly
-            # because the prior quarters were under a different segment name
-            prev_cumulative = cumulative_value
-            prev_fiscal_year = fiscal_year
-            prev_quarter = quarter
-            continue
-
-        if is_new_fiscal_year or is_q1:
-            # Q1 is actual quarterly (not cumulative)
-            quarterly_value = cumulative_value
-            prev_cumulative = cumulative_value
-        else:
-            # Q2, Q3, Q4 are cumulative - calculate delta
-            quarterly_value = cumulative_value - prev_cumulative
-            prev_cumulative = cumulative_value
-
-        quarterly_data[period] = quarterly_value
+        # A gap in filings makes the difference span multiple quarters.
+        # Keep this baseline for the next quarter, but withhold the gap itself.
+        if quarter == 1:
+            quarterly_data[period] = cumulative_value
+        elif prev_fiscal_year == fiscal_year and prev_quarter == quarter - 1:
+            quarterly_data[period] = cumulative_value - prev_cumulative
+        prev_cumulative = cumulative_value
         prev_fiscal_year = fiscal_year
         prev_quarter = quarter
 
@@ -537,7 +487,7 @@ def extract_dimensional_revenue(xml_root, contexts, revenue_concepts, form):
     # CRITICAL FIX: Scan entire document for accounting namespace elements
     # XBRL files have thousands of <context> elements before financial facts
     # We need to find actual revenue/financial elements, not just contexts
-    print(f"    XBRL namespace discovery: scanning for us-gaap, ifrs-full elements...")
+    print("    XBRL namespace discovery: scanning for us-gaap, ifrs-full elements...")
 
     elem_count = 0
     for elem in xml_root.iter():
@@ -570,7 +520,7 @@ def extract_dimensional_revenue(xml_root, contexts, revenue_concepts, form):
     # Log discovered namespaces
     print(f"    XBRL namespace discovery: scanned {elem_count} elements")
     if not namespaces_found:
-        print(f"    ⚠ No us-gaap, ifrs-full, or company namespace found!")
+        print("    ⚠ No us-gaap, ifrs-full, or company namespace found!")
         # Show sample of actual namespaces to help diagnose
         sample_ns = [ns.split('/')[-1] for ns in list(all_namespaces_seen)[:5]]
         if sample_ns:

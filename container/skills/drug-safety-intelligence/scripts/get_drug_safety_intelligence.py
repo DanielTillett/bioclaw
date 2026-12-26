@@ -25,6 +25,7 @@ Ported from riot-flames for BioClaw container execution.
 import sys
 import os
 import argparse
+from contextlib import ExitStack
 from typing import Dict, Any, List, Optional
 
 # Add script directory to path for local imports
@@ -202,6 +203,69 @@ def _resolve_drugs_from_name_drugbank(drugbank_search_func, drug_name: str) -> L
     return drugs
 
 
+def _close_client(client: McpClient) -> None:
+    """Close an owned client without losing a finished report."""
+    try:
+        client.close()
+    except OSError as error:
+        print(f"  Warning: Could not close {client.server_name} cleanly: {error}")
+
+
+def _connect_clients(stack: ExitStack) -> Dict[str, Any]:
+    """Start the optional MCP servers and leave the stack to close them."""
+    mcp_funcs = {}
+    server_map = {
+        'drugbank': ('drugbank_info', {
+            'drugbank_search': {'method': 'search_by_target'},
+        }),
+        'fda': ('fda_info', {
+            'fda_lookup': {'method': 'lookup_drug'},
+        }),
+        'ema': ('ema_info', {
+            'ema_search': {'method': 'search_medicines'},
+        }),
+        'opentargets': ('opentargets_info', {
+            'opentargets_search': {'method': 'search_targets'},
+            'opentargets_get_target': {'method': 'get_target_details'},
+            'opentargets_get_associations': {'method': 'get_target_disease_associations'},
+        }),
+        'ctgov': ('ct_gov_studies', {
+            'ctgov_search': {'method': 'search'},
+        }),
+        'pubmed': ('pubmed_articles', {
+            'pubmed_search': {'method': 'search_keywords'},
+        }),
+        'biorxiv': ('biorxiv_info', {
+            'biorxiv_search': {'method': 'search_preprints'},
+        }),
+        'cdc': ('cdc_health_data', {
+            'cdc_health_data': {},
+        }),
+        'chembl': ('chembl_info', {
+            'chembl_drug_search': {'method': 'drug_search', 'search_type': 'molecule_name'},
+            'chembl_get_mechanism': {'method': 'get_mechanism'},
+            'chembl_target_search': {'method': 'target_search'},
+            'chembl_get_admet': {'method': 'get_admet'},
+        }),
+    }
+    for srv_name, (tool_name, funcs) in server_map.items():
+        try:
+            client = McpClient(srv_name)
+            stack.callback(_close_client, client)
+            client.connect()
+            for func_key, defaults in funcs.items():
+                def make_fn(c, t, d):
+                    def fn(**kw):
+                        merged = {**d, **kw}
+                        return c.call(t, **merged)
+                    return fn
+                mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
+        except Exception:
+            pass  # Optional servers silently skipped
+    print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
+    return mcp_funcs
+
+
 def get_drug_safety_intelligence(
     drug_name: str = None,
     target_name: str = None,
@@ -237,60 +301,40 @@ def get_drug_safety_intelligence(
     if not drug_name and not target_name and not drug_class:
         return {'error': 'Must provide drug_name, target_name, or drug_class'}
 
-    # BioClaw adaptation: auto-init MCP functions via McpClient if not injected
-    if not mcp_funcs:
-        _clients = {}
-        mcp_funcs = {}
-        _server_map = {
-            'drugbank': ('drugbank_info', {
-                'drugbank_search': {'method': 'search_by_target'},
-            }),
-            'fda': ('fda_info', {
-                'fda_lookup': {'method': 'lookup_drug'},
-            }),
-            'ema': ('ema_info', {
-                'ema_search': {'method': 'search_medicines'},
-            }),
-            'opentargets': ('opentargets_info', {
-                'opentargets_search': {'method': 'search_targets'},
-                'opentargets_get_target': {'method': 'get_target_details'},
-                'opentargets_get_associations': {'method': 'get_target_disease_associations'},
-            }),
-            'ctgov': ('ct_gov_studies', {
-                'ctgov_search': {'method': 'search'},
-            }),
-            'pubmed': ('pubmed_articles', {
-                'pubmed_search': {'method': 'search_keywords'},
-            }),
-            'biorxiv': ('biorxiv_info', {
-                'biorxiv_search': {'method': 'search_preprints'},
-            }),
-            'cdc': ('cdc_health_data', {
-                'cdc_health_data': {},
-            }),
-            'chembl': ('chembl_info', {
-                'chembl_drug_search': {'method': 'drug_search', 'search_type': 'molecule_name'},
-                'chembl_get_mechanism': {'method': 'get_mechanism'},
-                'chembl_target_search': {'method': 'target_search'},
-                'chembl_get_admet': {'method': 'get_admet'},
-            }),
-        }
-        for srv_name, (tool_name, funcs) in _server_map.items():
-            try:
-                client = McpClient(srv_name)
-                client.connect()
-                _clients[srv_name] = client
-                for func_key, defaults in funcs.items():
-                    def make_fn(c, t, d):
-                        def fn(**kw):
-                            merged = {**d, **kw}
-                            return c.call(t, **merged)
-                        return fn
-                    mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
-            except Exception:
-                pass  # Optional servers silently skipped
-        print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
+    options = {
+        'drug_name': drug_name,
+        'target_name': target_name,
+        'drug_class': drug_class,
+        'include_target_biology': include_target_biology,
+        'include_label_comparison': include_label_comparison,
+        'include_trial_signals': include_trial_signals,
+        'include_literature': include_literature,
+        'include_interactions': include_interactions,
+        'include_epidemiology': include_epidemiology,
+        'progress_callback': progress_callback,
+    }
+    if mcp_funcs:
+        return _analyse_drug_safety(mcp_funcs, **options)
 
+    # BioClaw adaptation: auto-init MCP functions via McpClient if not injected
+    with ExitStack() as stack:
+        return _analyse_drug_safety(_connect_clients(stack), **options)
+
+
+def _analyse_drug_safety(
+    mcp_funcs: Dict[str, Any],
+    drug_name: Optional[str],
+    target_name: Optional[str],
+    drug_class: Optional[str],
+    include_target_biology: bool,
+    include_label_comparison: bool,
+    include_trial_signals: bool,
+    include_literature: bool,
+    include_interactions: bool,
+    include_epidemiology: bool,
+    progress_callback,
+) -> Dict[str, Any]:
+    """Run the analysis with connected or injected MCP functions."""
     # Extract MCP functions (now populated from either injection or auto-init)
     drugbank_search = mcp_funcs.get('drugbank_search')
     fda_lookup = mcp_funcs.get('fda_lookup')

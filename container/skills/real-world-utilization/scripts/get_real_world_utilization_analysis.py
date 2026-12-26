@@ -5,11 +5,13 @@ Provides prescriber specialty breakdown, spending trends, geographic hotspots,
 and NADAC acquisition pricing - data completely missing from consulting reports.
 """
 
+import math
 import sys
 import os
+from contextlib import ExitStack
 from datetime import datetime
 from collections import defaultdict
-from typing import Dict, Any
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -26,7 +28,246 @@ from constants import (
     format_currency,
     format_number,
 )
-from visualization_utils import build_full_visualization
+from visualization_utils import STATUS_LABELS, build_full_visualization, format_amount, format_count
+
+
+SAMPLE_SCOPE = "Returned prescriber sample, not a national or annual total; suppressed values are not counted"
+
+
+def _to_number(value: Any) -> Optional[float]:
+    """Convert a reported value, keeping missing or invalid values distinct from zero."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _empty_annual_spending(status: str) -> Dict[str, Any]:
+    """Describe an annual source without usable figures."""
+    return {
+        'status': status,
+        'by_year': {},
+        'latest_year': None,
+        'spending': None,
+        'claims': None,
+        'beneficiaries': None,
+        'matched_name': None,
+        'failed_names': [],
+        'unsearched_names': [],
+    }
+
+
+def _aggregate_annual_records(drugs: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """Add matching drug records by year, leaving a sum missing if any part is missing."""
+    by_year = {}
+    for drug_record in drugs:
+        # Skip duplicate manufacturer entries (prefer "Overall")
+        manufacturer = drug_record.get('manufacturer', '')
+        if manufacturer and manufacturer != 'Overall':
+            continue
+        for year, data in drug_record.get('spending_by_year', {}).items():
+            values = {
+                'spending': _to_number(data.get('total_spending')),
+                'claims': _to_number(data.get('total_claims', data.get('total_services'))),
+                'beneficiaries': _to_number(data.get('total_beneficiaries')),
+            }
+            totals = by_year.setdefault(int(year), {'spending': 0, 'claims': 0, 'beneficiaries': 0})
+            for key, value in values.items():
+                if value is None or totals[key] is None:
+                    totals[key] = None
+                else:
+                    totals[key] += value if key == 'spending' else int(value)
+    return by_year
+
+
+def _add_annual_metrics(by_year: Dict[int, Dict[str, Any]]) -> None:
+    """Add average cost and growth where the figures support them."""
+    for year, data in by_year.items():
+        spending, claims = data['spending'], data['claims']
+        data['avg_cost_per_claim'] = spending / claims if spending is not None and claims else None
+        previous = by_year.get(year - 1, {})
+        for key in ('spending', 'beneficiaries'):
+            current, base = data[key], previous.get(key)
+            data[f'yoy_{key}_growth'] = (
+                (current - base) / base * 100 if current is not None and base else None
+            )
+
+
+def _collect_annual_spending(
+    medicare_spending, search_names: List[str], spending_type: str
+) -> Dict[str, Any]:
+    """Collect annual figures for the first drug name with matching records."""
+    annual = _empty_annual_spending('no_records')
+    for index, search_name in enumerate(search_names):
+        try:
+            response = medicare_spending(
+                spending_drug_name=search_name,
+                spending_type=spending_type,
+                size=50
+            )
+            if not isinstance(response, dict) or not isinstance(response.get('drugs'), list):
+                raise ValueError((response or {}).get('error') or 'unexpected response')
+            by_year = _aggregate_annual_records(response['drugs'])
+        except Exception as e:
+            print(f"  Warning: {spending_type} error for '{search_name}': {e}")
+            annual['failed_names'].append(search_name)
+            continue
+
+        reported_years = [year for year, data in by_year.items() if data['spending'] is not None]
+        if reported_years:
+            _add_annual_metrics(by_year)
+            latest_year = max(reported_years)
+            print(f"  Found {spending_type} spending data for '{search_name}' ({len(reported_years)} years)")
+            annual.update(
+                status='available',
+                by_year=by_year,
+                latest_year=latest_year,
+                matched_name=search_name,
+                unsearched_names=search_names[index + 1:],
+                **{key: by_year[latest_year][key] for key in ('spending', 'claims', 'beneficiaries')},
+            )
+            return annual
+        if by_year:
+            annual['failed_names'].append(search_name)
+
+    if annual['failed_names']:
+        annual['status'] = 'unavailable'
+    return annual
+
+
+def _annual_spending_output(annual: Dict[str, Any]) -> Dict[str, Any]:
+    """Build the public spending trend fields."""
+    latest = annual['by_year'].get(annual['latest_year'], {})
+    return {
+        'status': annual['status'],
+        'matched_name': annual['matched_name'],
+        'total_spending': annual['spending'],
+        'total_claims': annual['claims'],
+        'avg_cost_per_claim': latest.get('avg_cost_per_claim'),
+        'total_beneficiaries': annual['beneficiaries'],
+        'latest_year': annual['latest_year'],
+        'by_year': [{'year': year, **annual['by_year'][year]} for year in sorted(annual['by_year'])],
+    }
+
+
+def _annual_spending_caveats(annual: Dict[str, Any], label: str) -> List[str]:
+    """Explain missing annual figures and any limit on the names they cover."""
+    if annual['status'] == 'unavailable':
+        return [f"⚠️ {label} annual figures are unavailable. This does not mean spending was zero."]
+    if annual['status'] == 'no_records':
+        return [f"⚠️ No {label} annual records matched. This does not confirm zero spending."]
+    missing = annual['failed_names'] + annual['unsearched_names']
+    if annual['status'] == 'available' and missing:
+        return [
+            f"⚠️ {label} figures cover records matching '{annual['matched_name']}'. "
+            f"Other names not included: {', '.join(missing)}."
+        ]
+    return []
+
+
+def _print_annual_spending(annual: Dict[str, Any], label: str) -> None:
+    """Print annual figures, or say why they are missing."""
+    if annual['status'] != 'available':
+        print(f"  {label}: {format_amount(None, annual['status'])}")
+        return
+
+    print(f"\n  Spending Trends ({label}):")
+    by_year = annual['by_year']
+    for year in sorted(by_year):
+        data = by_year[year]
+        growth = data['yoy_spending_growth']
+        yoy = f" ({growth:+.0f}% YoY)" if growth is not None else ""
+        print(f"    {year}: {format_amount(data['spending'])} | {format_count(data['beneficiaries'])} patients{yoy}")
+
+    # Calculate CAGR if we have multiple years
+    reported_years = [year for year in sorted(by_year) if by_year[year]['spending'] is not None]
+    first_year, last_year = reported_years[0], reported_years[-1]
+    first_val, last_val = by_year[first_year]['spending'], by_year[last_year]['spending']
+    if first_val > 0 and last_val >= 0 and last_year > first_year:
+        cagr = ((last_val / first_val) ** (1 / (last_year - first_year)) - 1) * 100
+        print(f"\n    CAGR ({first_year}-{last_year}): {cagr:.1f}%")
+
+
+def _complete_calendar_year(periods: Set[Tuple[Optional[float], Optional[float]]]) -> Optional[int]:
+    """Return the year if the records cover all four quarters of one year only."""
+    years = {year for year, _ in periods}
+    if len(years) == 1 and None not in years and {quarter for _, quarter in periods} == {1, 2, 3, 4}:
+        return int(years.pop())
+    return None
+
+
+def _combine_annual_spending(
+    components: List[Tuple[str, Optional[float], str, Optional[int]]]
+) -> Tuple[Optional[float], Optional[str]]:
+    """Add (label, amount, status, year) figures, or explain why no total is supported."""
+    reasons = [
+        f"{label} is {STATUS_LABELS[status].lower()}"
+        for label, _, status, _ in components if status != 'available'
+    ]
+    reasons += [
+        f"{label} does not cover one full calendar year"
+        for label, _, status, year in components if status == 'available' and year is None
+    ]
+    years = {label: year for label, _, _, year in components if year is not None}
+    if len(set(years.values())) > 1:
+        reasons.append("data years differ (" + ", ".join(f"{label} {year}" for label, year in years.items()) + ")")
+    if reasons:
+        return None, "; ".join(reasons)
+    return sum(amount for _, amount, _, _ in components), None
+
+
+def _close_client(client: McpClient) -> None:
+    """Close an owned client without losing a finished report."""
+    try:
+        client.close()
+    except OSError as error:
+        print(f"  Warning: Could not close {client.server_name} cleanly: {error}")
+
+
+def _connect_clients(stack: ExitStack) -> Dict[str, Any]:
+    """Start the optional MCP servers and leave the stack to close them."""
+    mcp_funcs = {}
+    server_map = {
+        'medicare': ('medicare_info', {
+            'medicare_prescribers': {'method': 'search_prescribers'},
+            'medicare_spending': {'method': 'search_spending'},
+            'medicare_asp_pricing': {'method': 'get_asp_pricing'},
+        }),
+        'medicaid': ('medicaid_info', {
+            'medicaid_info': {},
+        }),
+        'pubmed': ('pubmed_articles', {
+            'pubmed_search': {'method': 'search_keywords'},
+        }),
+        'nlm': ('nlm_ct_codes', {
+            'nlm_search_codes': {},
+        }),
+        'drugbank': ('drugbank_info', {
+            'drugbank_search': {},
+        }),
+        'fda': ('fda_info', {
+            'fda_lookup': {'method': 'lookup_drug'},
+        }),
+    }
+    for srv_name, (tool_name, funcs) in server_map.items():
+        try:
+            client = McpClient(srv_name)
+            stack.callback(_close_client, client)
+            client.connect()
+            for func_key, defaults in funcs.items():
+                def make_fn(c, t, d):
+                    def fn(**kw):
+                        merged = {**d, **kw}
+                        return c.call(t, **merged)
+                    return fn
+                mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
+        except Exception:
+            pass  # Optional servers silently skipped
+    print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
+    return mcp_funcs
 
 
 def get_real_world_utilization_analysis(
@@ -65,55 +306,56 @@ def get_real_world_utilization_analysis(
         progress_callback: Function for progress updates (percent, message)
 
     Returns:
-        dict: Complete utilization analysis with visualization
+        dict: Complete utilization analysis with visualization. Annual amounts are None
+            when unavailable, and combined amounts are None when the parts cannot be added.
     """
+    options = {
+        'drug_name': drug_name,
+        'include_prescriber_analysis': include_prescriber_analysis,
+        'include_spending_trends': include_spending_trends,
+        'include_geographic_breakdown': include_geographic_breakdown,
+        'include_nadac_pricing': include_nadac_pricing,
+        'include_medicaid': include_medicaid,
+        'include_asp_pricing': include_asp_pricing,
+        'include_drug_interactions': include_drug_interactions,
+        'include_fda_safety': include_fda_safety,
+        'include_switching_analysis': include_switching_analysis,
+        'include_part_b_spending': include_part_b_spending,
+        'top_states': top_states,
+        'top_specialties': top_specialties,
+        'progress_callback': progress_callback,
+    }
+    if mcp_funcs:
+        return _analyse_utilization(mcp_funcs, **options)
+
+    # BioClaw: auto-init MCP functions via McpClient if not injected
+    with ExitStack() as stack:
+        return _analyse_utilization(_connect_clients(stack), **options)
+
+
+def _analyse_utilization(
+    mcp_funcs: Dict[str, Any],
+    drug_name: str,
+    include_prescriber_analysis: bool,
+    include_spending_trends: bool,
+    include_geographic_breakdown: bool,
+    include_nadac_pricing: bool,
+    include_medicaid: bool,
+    include_asp_pricing: bool,
+    include_drug_interactions: bool,
+    include_fda_safety: bool,
+    include_switching_analysis: bool,
+    include_part_b_spending: bool,
+    top_states: int,
+    top_specialties: int,
+    progress_callback,
+) -> Dict[str, Any]:
+    """Run the analysis with connected or injected MCP functions."""
     # Initialize progress tracker
     progress = create_progress_tracker(
         callback=progress_callback,
         skip_medicaid=not include_medicaid
     )
-
-    # BioClaw: auto-init MCP functions via McpClient if not injected
-    if not mcp_funcs:
-        _clients = {}
-        mcp_funcs = {}
-        _server_map = {
-            'medicare': ('medicare_info', {
-                'medicare_prescribers': {'method': 'search_prescribers'},
-                'medicare_spending': {'method': 'search_spending'},
-                'medicare_asp_pricing': {'method': 'get_asp_pricing'},
-            }),
-            'medicaid': ('medicaid_info', {
-                'medicaid_info': {},
-            }),
-            'pubmed': ('pubmed_articles', {
-                'pubmed_search': {'method': 'search_keywords'},
-            }),
-            'nlm': ('nlm_ct_codes', {
-                'nlm_search_codes': {},
-            }),
-            'drugbank': ('drugbank_info', {
-                'drugbank_search': {},
-            }),
-            'fda': ('fda_info', {
-                'fda_lookup': {'method': 'lookup_drug'},
-            }),
-        }
-        for srv_name, (tool_name, funcs) in _server_map.items():
-            try:
-                client = McpClient(srv_name)
-                client.connect()
-                _clients[srv_name] = client
-                for func_key, defaults in funcs.items():
-                    def make_fn(c, t, d):
-                        def fn(**kw):
-                            merged = {**d, **kw}
-                            return c.call(t, **merged)
-                        return fn
-                    mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
-            except Exception:
-                pass
-        print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
 
     medicare_prescribers = mcp_funcs.get('medicare_prescribers')
     medicare_spending = mcp_funcs.get('medicare_spending')
@@ -222,11 +464,13 @@ def get_real_world_utilization_analysis(
     if administration_routes:
         print(f"  Administration routes: {', '.join(administration_routes)}")
 
-    # Track totals
-    total_medicare_spending = 0
-    total_medicare_claims = 0
-    total_medicare_beneficiaries = 0
+    # Track prescriber sample totals; these are not annual figures
+    sampled_part_d_spending = 0
+    sampled_claims = 0
+    sampled_beneficiaries = 0
     total_prescribers = 0
+    sample_status = 'disabled'
+    availability_caveats = []
 
     # =========================================================================
     # Phase 2: Medicare Part D Prescriber Analysis
@@ -261,6 +505,7 @@ def get_real_world_utilization_analysis(
         print(f"\n{'─' * 60}")
         print("Collecting Medicare Part D prescriber data...")
 
+        sample_status = 'unavailable'
         try:
             # Search for prescribers of this drug
             prescriber_result = medicare_prescribers(
@@ -275,6 +520,8 @@ def get_real_world_utilization_analysis(
                     records = prescriber_result.get('prescribers', [])
                 elif 'data' in prescriber_result:
                     records = prescriber_result.get('data', [])
+                if 'prescribers' in prescriber_result or 'data' in prescriber_result:
+                    sample_status = 'available'
 
             print(f"  Found {len(records)} prescriber records")
 
@@ -305,9 +552,9 @@ def get_real_world_utilization_analysis(
                 if npi:
                     specialty_aggregates[specialty]['npis'].add(npi)
 
-                total_medicare_claims += claims
-                total_medicare_beneficiaries += beneficiaries
-                total_medicare_spending += drug_cost
+                sampled_claims += claims
+                sampled_beneficiaries += beneficiaries
+                sampled_part_d_spending += drug_cost
 
                 # Extract demographics (Phase 1 improvement)
                 # Age bands - Medicare Part D uses these field names
@@ -377,7 +624,7 @@ def get_real_world_utilization_analysis(
 
             # Convert to sorted list
             for specialty, data in specialty_aggregates.items():
-                pct = (data['total_claims'] / total_medicare_claims * 100) if total_medicare_claims > 0 else 0
+                pct = (data['total_claims'] / sampled_claims * 100) if sampled_claims > 0 else 0
                 prescriber_data.append({
                     'specialty': specialty,
                     'total_claims': data['total_claims'],
@@ -392,13 +639,14 @@ def get_real_world_utilization_analysis(
 
             # Show top specialties
             if prescriber_data:
-                print("\n  Top Prescribing Specialties:")
+                print("\n  Top Prescribing Specialties (prescriber sample):")
                 for i, item in enumerate(prescriber_data[:5], 1):
                     print(f"    {i}. {item['specialty']}: {item['pct_of_claims']:.1f}% ({format_number(item['total_claims'])} claims)")
 
-                print(f"\n  Total Spending from Prescribers: {format_currency(total_medicare_spending)}")
+                print(f"\n  Spending in Prescriber Sample: {format_currency(sampled_part_d_spending)}")
 
         except Exception as e:
+            sample_status = 'unavailable'
             print(f"  Warning: Error collecting prescriber data: {e}")
             import traceback
             traceback.print_exc()
@@ -463,13 +711,13 @@ def get_real_world_utilization_analysis(
         'has_data': False,
     }
 
-    if all_prescriber_records and total_medicare_claims > 0:
+    if all_prescriber_records and sampled_claims > 0:
         # Sort by claims descending
         sorted_prescribers = sorted(all_prescriber_records, key=lambda x: x['claims'], reverse=True)
 
         # Top 20 prescribers (anonymized - just specialty and state)
         for i, p in enumerate(sorted_prescribers[:20], 1):
-            pct = (p['claims'] / total_medicare_claims * 100) if total_medicare_claims > 0 else 0
+            pct = (p['claims'] / sampled_claims * 100) if sampled_claims > 0 else 0
             prescriber_concentration['top_prescribers'].append({
                 'rank': i,
                 'specialty': p['specialty'],
@@ -481,7 +729,7 @@ def get_real_world_utilization_analysis(
 
         # Top 10 prescribers concentration (CR10)
         top_10_claims = sum(p['claims'] for p in sorted_prescribers[:10])
-        cr10 = (top_10_claims / total_medicare_claims * 100) if total_medicare_claims > 0 else 0
+        cr10 = (top_10_claims / sampled_claims * 100) if sampled_claims > 0 else 0
         prescriber_concentration['top_10_concentration'] = cr10
         prescriber_concentration['cr10'] = cr10  # Alias for template clarity
 
@@ -501,11 +749,11 @@ def get_real_world_utilization_analysis(
 
         # Top 20 prescribers concentration
         top_20_claims = sum(p['claims'] for p in sorted_prescribers[:20])
-        prescriber_concentration['top_20_concentration'] = (top_20_claims / total_medicare_claims * 100) if total_medicare_claims > 0 else 0
+        prescriber_concentration['top_20_concentration'] = (top_20_claims / sampled_claims * 100) if sampled_claims > 0 else 0
 
         # Calculate HHI (sum of squared market shares)
         # Scale: 0-10000, where <1500 = unconcentrated, 1500-2500 = moderate, >2500 = highly concentrated
-        hhi = sum((p['claims'] / total_medicare_claims * 100) ** 2 for p in sorted_prescribers)
+        hhi = sum((p['claims'] / sampled_claims * 100) ** 2 for p in sorted_prescribers)
         prescriber_concentration['hhi'] = min(hhi, 10000)  # Cap at 10000
 
         # HHI interpretation
@@ -519,9 +767,9 @@ def get_real_world_utilization_analysis(
         prescriber_concentration['has_data'] = True
         prescriber_concentration['total_prescribers_analyzed'] = len(sorted_prescribers)
 
-        print("\n  Prescriber Concentration:")
-        print(f"    CR10 (Top 10): {prescriber_concentration['cr10']:.1f}% of claims ({prescriber_concentration['cr10_interpretation']})")
-        print(f"    Top 20 prescribers: {prescriber_concentration['top_20_concentration']:.1f}% of claims")
+        print("\n  Prescriber Concentration (prescriber sample):")
+        print(f"    CR10 (Top 10): {prescriber_concentration['cr10']:.1f}% of sampled claims ({prescriber_concentration['cr10_interpretation']})")
+        print(f"    Top 20 prescribers: {prescriber_concentration['top_20_concentration']:.1f}% of sampled claims")
         print(f"    HHI: {prescriber_concentration['hhi']:.0f} ({prescriber_concentration['hhi_interpretation']})")
 
     # Store prescriber results
@@ -529,9 +777,16 @@ def get_real_world_utilization_analysis(
         'by_specialty': prescriber_data[:top_specialties],
         'total_prescribers': total_prescribers,
         'avg_beneficiaries_per_prescriber': (
-            total_medicare_beneficiaries / total_prescribers if total_prescribers > 0 else 0
+            sampled_beneficiaries / total_prescribers if total_prescribers > 0 else 0
         ),
         'concentration': prescriber_concentration,
+        'sample': {
+            'status': sample_status,
+            'scope': SAMPLE_SCOPE,
+            'total_drug_cost': sampled_part_d_spending if sample_status == 'available' else None,
+            'total_claims': sampled_claims if sample_status == 'available' else None,
+            'total_beneficiaries': sampled_beneficiaries if sample_status == 'available' else None,
+        },
     }
 
     # Store patient demographics
@@ -540,8 +795,7 @@ def get_real_world_utilization_analysis(
     # =========================================================================
     # Phase 2b: Medicare Part D Spending Data (with YoY Trends)
     # =========================================================================
-    spending_by_year = {}  # Year -> {spending, claims, beneficiaries, yoy_growth}
-    latest_year = None
+    part_d = _empty_annual_spending('disabled')
 
     if include_spending_trends:
         progress.start_step('spending_data', "Collecting Medicare Part D spending data...")
@@ -553,123 +807,14 @@ def get_real_world_utilization_analysis(
         if drug_name not in spending_search_names:
             spending_search_names.append(drug_name)
 
-        for search_name in spending_search_names:
-            try:
-                spending_result = medicare_spending(
-                    spending_drug_name=search_name,
-                    spending_type="part_d",
-                    size=50
-                )
-
-                # The API returns {drugs: [{brand_name, generic_name, manufacturer, spending_by_year: {year: {...}}}]}
-                if spending_result and 'drugs' in spending_result:
-                    drugs_list = spending_result.get('drugs', [])
-
-                    for drug_record in drugs_list:
-                        # Skip duplicate manufacturer entries (prefer "Overall")
-                        manufacturer = drug_record.get('manufacturer', '')
-                        if manufacturer and manufacturer != 'Overall':
-                            continue
-
-                        year_data = drug_record.get('spending_by_year', {})
-
-                        for year_str, data in year_data.items():
-                            year = int(year_str)
-                            spending = float(data.get('total_spending', 0) or 0)
-                            claims = int(float(data.get('total_claims', 0) or 0))
-                            beneficiaries = int(float(data.get('total_beneficiaries', 0) or 0))
-
-                            # Aggregate if multiple brand forms (Ozempic + Rybelsus)
-                            if year not in spending_by_year:
-                                spending_by_year[year] = {
-                                    'spending': 0,
-                                    'claims': 0,
-                                    'beneficiaries': 0,
-                                    'avg_cost_per_claim': 0,
-                                    'yoy_spending_growth': None,
-                                    'yoy_beneficiaries_growth': None,
-                                }
-                            spending_by_year[year]['spending'] += spending
-                            spending_by_year[year]['claims'] += claims
-                            spending_by_year[year]['beneficiaries'] += beneficiaries
-
-                    if spending_by_year:
-                        print(f"  Found spending data for '{search_name}' ({len(spending_by_year)} years)")
-                        break  # Found data, stop searching
-
-            except Exception as e:
-                print(f"  Warning: Error for '{search_name}': {e}")
-                continue
-
-        # Calculate YoY growth rates
-        years_sorted = sorted(spending_by_year.keys())
-        for i, year in enumerate(years_sorted):
-            data = spending_by_year[year]
-            # Calculate avg cost per claim
-            if data['claims'] > 0:
-                data['avg_cost_per_claim'] = data['spending'] / data['claims']
-
-            # Calculate YoY growth
-            if i > 0:
-                prev_year = years_sorted[i - 1]
-                prev_data = spending_by_year[prev_year]
-
-                if prev_data['spending'] > 0:
-                    data['yoy_spending_growth'] = (
-                        (data['spending'] - prev_data['spending']) / prev_data['spending'] * 100
-                    )
-                if prev_data['beneficiaries'] > 0:
-                    data['yoy_beneficiaries_growth'] = (
-                        (data['beneficiaries'] - prev_data['beneficiaries']) / prev_data['beneficiaries'] * 100
-                    )
-
-        # Use latest year for totals
-        if years_sorted:
-            latest_year = years_sorted[-1]
-            total_medicare_spending = spending_by_year[latest_year]['spending']
-            total_medicare_claims = spending_by_year[latest_year]['claims']
-            total_medicare_beneficiaries = spending_by_year[latest_year]['beneficiaries']
-
-            print("\n  Spending Trends (Medicare Part D):")
-            for year in years_sorted:
-                data = spending_by_year[year]
-                yoy = f" (+{data['yoy_spending_growth']:.0f}% YoY)" if data['yoy_spending_growth'] else ""
-                print(f"    {year}: {format_currency(data['spending'])} | {format_number(data['beneficiaries'])} patients{yoy}")
-
-            # Calculate CAGR if we have multiple years
-            if len(years_sorted) >= 2:
-                first_year = years_sorted[0]
-                last_year = years_sorted[-1]
-                first_val = spending_by_year[first_year]['spending']
-                last_val = spending_by_year[last_year]['spending']
-                num_years = last_year - first_year
-                if first_val > 0 and num_years > 0:
-                    cagr = ((last_val / first_val) ** (1 / num_years) - 1) * 100
-                    print(f"\n    CAGR ({first_year}-{last_year}): {cagr:.1f}%")
+        part_d = _collect_annual_spending(medicare_spending, spending_search_names, 'part_d')
+        _print_annual_spending(part_d, 'Medicare Part D')
 
         progress.complete_step("Spending data complete")
 
-    result['spending_trends']['medicare_part_d'] = {
-        'total_spending': total_medicare_spending,
-        'total_claims': total_medicare_claims,
-        'avg_cost_per_claim': (
-            total_medicare_spending / total_medicare_claims if total_medicare_claims > 0 else 0
-        ),
-        'total_beneficiaries': total_medicare_beneficiaries,
-        'latest_year': latest_year,
-        'by_year': [
-            {
-                'year': year,
-                'spending': spending_by_year[year]['spending'],
-                'claims': spending_by_year[year]['claims'],
-                'beneficiaries': spending_by_year[year]['beneficiaries'],
-                'avg_cost_per_claim': spending_by_year[year]['avg_cost_per_claim'],
-                'yoy_spending_growth': spending_by_year[year]['yoy_spending_growth'],
-                'yoy_beneficiaries_growth': spending_by_year[year]['yoy_beneficiaries_growth'],
-            }
-            for year in sorted(spending_by_year.keys())
-        ],
-    }
+    latest_year = part_d['latest_year']
+    result['spending_trends']['medicare_part_d'] = _annual_spending_output(part_d)
+    availability_caveats.extend(_annual_spending_caveats(part_d, 'Medicare Part D'))
 
     # Store data year for provenance
     result['data_sources']['medicare_part_d_year'] = latest_year
@@ -679,9 +824,7 @@ def get_real_world_utilization_analysis(
     # =========================================================================
     # Part B covers drugs administered in physician offices/clinics (IV infusions)
     # This is CRITICAL for oncology drugs, biologics, and other infusion therapies
-    total_part_b_spending = 0
-    part_b_spending_by_year = {}
-    part_b_latest_year = None
+    part_b = _empty_annual_spending('disabled')
 
     if include_part_b_spending:
         progress.start_step('part_b_spending', "Collecting Medicare Part B spending data...")
@@ -695,102 +838,26 @@ def get_real_world_utilization_analysis(
         if generic_name and generic_name not in [n.lower() for n in part_b_search_names]:
             part_b_search_names.append(generic_name)
 
-        for search_name in part_b_search_names:
-            try:
-                part_b_result = medicare_spending(
-                    spending_drug_name=search_name,
-                    spending_type="part_b",  # KEY: Part B instead of Part D
-                    size=50
+        part_b = _collect_annual_spending(medicare_spending, part_b_search_names, 'part_b')
+        _print_annual_spending(part_b, 'Medicare Part B - Physician-Administered')
+
+        # Add warning if Part B is significantly larger than Part D
+        if part_b['spending'] and part_d['spending']:
+            ratio = part_b['spending'] / part_d['spending']
+            if ratio > 2:
+                caveat = (
+                    f"⚠️ Medicare Part B spending ({format_currency(part_b['spending'])}) is "
+                    f"{ratio:.1f}x larger than Part D ({format_currency(part_d['spending'])}). "
+                    "This drug is primarily physician-administered."
                 )
-
-                if part_b_result and 'drugs' in part_b_result:
-                    drugs_list = part_b_result.get('drugs', [])
-
-                    for drug_record in drugs_list:
-                        # Skip duplicate manufacturer entries
-                        manufacturer = drug_record.get('manufacturer', '')
-                        if manufacturer and manufacturer != 'Overall':
-                            continue
-
-                        year_data = drug_record.get('spending_by_year', {})
-
-                        for year_str, data in year_data.items():
-                            year = int(year_str)
-                            spending = float(data.get('total_spending', 0) or 0)
-                            claims = int(float(data.get('total_claims', data.get('total_services', 0)) or 0))
-                            beneficiaries = int(float(data.get('total_beneficiaries', 0) or 0))
-
-                            if year not in part_b_spending_by_year:
-                                part_b_spending_by_year[year] = {
-                                    'spending': 0,
-                                    'claims': 0,
-                                    'beneficiaries': 0,
-                                    'yoy_spending_growth': None,
-                                }
-                            part_b_spending_by_year[year]['spending'] += spending
-                            part_b_spending_by_year[year]['claims'] += claims
-                            part_b_spending_by_year[year]['beneficiaries'] += beneficiaries
-
-                    if part_b_spending_by_year:
-                        print(f"  Found Part B spending data for '{search_name}' ({len(part_b_spending_by_year)} years)")
-                        break
-
-            except Exception as e:
-                print(f"  Warning: Part B error for '{search_name}': {e}")
-                continue
-
-        # Calculate YoY growth for Part B
-        years_sorted_b = sorted(part_b_spending_by_year.keys())
-        for i, year in enumerate(years_sorted_b):
-            data = part_b_spending_by_year[year]
-            if i > 0:
-                prev_year = years_sorted_b[i - 1]
-                prev_data = part_b_spending_by_year[prev_year]
-                if prev_data['spending'] > 0:
-                    data['yoy_spending_growth'] = (
-                        (data['spending'] - prev_data['spending']) / prev_data['spending'] * 100
-                    )
-
-        if years_sorted_b:
-            part_b_latest_year = years_sorted_b[-1]
-            total_part_b_spending = part_b_spending_by_year[part_b_latest_year]['spending']
-
-            print("\n  Spending Trends (Medicare Part B - Physician-Administered):")
-            for year in years_sorted_b:
-                data = part_b_spending_by_year[year]
-                yoy = f" (+{data['yoy_spending_growth']:.0f}% YoY)" if data['yoy_spending_growth'] else ""
-                print(f"    {year}: {format_currency(data['spending'])}{yoy}")
-
-            # Add warning if Part B is significantly larger than Part D
-            if total_part_b_spending > 0 and total_medicare_spending > 0:
-                ratio = total_part_b_spending / total_medicare_spending
-                if ratio > 2:
-                    caveat = (
-                        f"⚠️ Medicare Part B spending ({format_currency(total_part_b_spending)}) is "
-                        f"{ratio:.1f}x larger than Part D ({format_currency(total_medicare_spending)}). "
-                        "This drug is primarily physician-administered."
-                    )
-                    result['data_caveats'].append(caveat)
-                    print(f"\n  {caveat}")
-        else:
-            print("  No Part B spending data found (drug may be primarily retail/Part D)")
+                result['data_caveats'].append(caveat)
+                print(f"\n  {caveat}")
 
         progress.complete_step("Part B spending complete")
 
-    result['spending_trends']['medicare_part_b'] = {
-        'total_spending': total_part_b_spending,
-        'latest_year': part_b_latest_year,
-        'by_year': [
-            {
-                'year': year,
-                'spending': part_b_spending_by_year[year]['spending'],
-                'claims': part_b_spending_by_year[year]['claims'],
-                'beneficiaries': part_b_spending_by_year[year]['beneficiaries'],
-                'yoy_spending_growth': part_b_spending_by_year[year]['yoy_spending_growth'],
-            }
-            for year in sorted(part_b_spending_by_year.keys())
-        ],
-    }
+    part_b_latest_year = part_b['latest_year']
+    result['spending_trends']['medicare_part_b'] = _annual_spending_output(part_b)
+    availability_caveats.extend(_annual_spending_caveats(part_b, 'Medicare Part B'))
 
     # Store data year for provenance
     result['data_sources']['medicare_part_b_year'] = part_b_latest_year
@@ -943,7 +1010,7 @@ def get_real_world_utilization_analysis(
         geographic_data.sort(key=lambda x: x['total_spending'], reverse=True)
 
         if geographic_data:
-            print("\n  Top States by Spending:")
+            print("\n  Top States in Prescriber Sample:")
             for item in geographic_data[:5]:
                 print(f"    {item['state']}: {format_currency(item['total_spending'])} ({item['pct_of_total']:.1f}%)")
         else:
@@ -951,14 +1018,17 @@ def get_real_world_utilization_analysis(
 
     result['geographic_analysis'] = {
         'by_state': geographic_data[:top_states],
+        'scope': SAMPLE_SCOPE,
     }
 
     # =========================================================================
     # Phase 3b: Medicaid Utilization
     # =========================================================================
     medicaid_data = []
-    total_medicaid_spending = 0
-    total_medicaid_prescriptions = 0
+    total_medicaid_spending = None
+    total_medicaid_prescriptions = None
+    medicaid_status = 'disabled'
+    medicaid_periods = set()
     incomplete_utilization = False
     seen_utilization = set()
 
@@ -1005,6 +1075,7 @@ def get_real_world_utilization_analysis(
                         if spending is None or prescriptions is None:
                             incomplete_utilization = True
                             continue
+                        medicaid_periods.add((_to_number(record.get('year')), _to_number(record.get('quarter'))))
                         state_aggregates_medicaid[state]['total_spending'] += float(spending)
                         state_aggregates_medicaid[state]['total_prescriptions'] += int(prescriptions)
                     count = page.get('meta', {}).get('total_count')
@@ -1023,6 +1094,15 @@ def get_real_world_utilization_analysis(
                 print(f"    Warning: Error for '{search_name}' Medicaid: {e}")
                 continue
 
+        if state_aggregates_medicaid:
+            medicaid_status = 'partial' if incomplete_utilization else 'available'
+            total_medicaid_spending = sum(data['total_spending'] for data in state_aggregates_medicaid.values())
+            total_medicaid_prescriptions = sum(
+                data['total_prescriptions'] for data in state_aggregates_medicaid.values()
+            )
+        else:
+            medicaid_status = 'unavailable' if incomplete_utilization else 'no_records'
+
         # Convert aggregates to list
         for state, data in state_aggregates_medicaid.items():
             if data['total_spending'] > 0 or data['total_prescriptions'] > 0:
@@ -1032,8 +1112,6 @@ def get_real_world_utilization_analysis(
                     'total_spending': data['total_spending'],
                     'total_prescriptions': data['total_prescriptions'],
                 })
-                total_medicaid_spending += data['total_spending']
-                total_medicaid_prescriptions += data['total_prescriptions']
 
         # Sort by spending descending
         medicaid_data.sort(key=lambda x: x['total_spending'], reverse=True)
@@ -1045,11 +1123,17 @@ def get_real_world_utilization_analysis(
         else:
             print("  No Medicaid utilization data found (API limitation)")
 
-        print(f"\n  Total Medicaid Spending: {format_currency(total_medicaid_spending)}")
+        print(f"\n  Total Medicaid Spending: {format_amount(total_medicaid_spending, medicaid_status)}")
 
         progress.complete_step("Medicaid data complete")
 
+    medicaid_year = _complete_calendar_year(medicaid_periods)
+    medicaid_years = sorted({year for year, _ in medicaid_periods if year is not None})
+    if len(medicaid_years) == 1:
+        result['data_sources']['medicaid_year'] = int(medicaid_years[0])
+
     result['medicaid_utilization'] = {
+        'status': medicaid_status,
         'partial': incomplete_utilization,
         'total_spending': total_medicaid_spending,
         'total_prescriptions': total_medicaid_prescriptions,
@@ -1057,6 +1141,7 @@ def get_real_world_utilization_analysis(
     }
 
     result['spending_trends']['medicaid'] = {
+        'status': medicaid_status,
         'partial': incomplete_utilization,
         'total_spending': total_medicaid_spending,
         'total_prescriptions': total_medicaid_prescriptions,
@@ -1514,12 +1599,24 @@ def get_real_world_utilization_analysis(
     progress.start_step('visualization', "Building summary and visualization...")
 
     # Build summary
-    top_specialty = prescriber_data[0]['specialty'] if prescriber_data else "N/A"
-    top_specialty_pct = prescriber_data[0]['pct_of_claims'] if prescriber_data else 0
+    top_specialty = (
+        f"{prescriber_data[0]['specialty']} ({prescriber_data[0]['pct_of_claims']:.1f}% of sampled claims)"
+        if prescriber_data else "N/A"
+    )
     top_state = geographic_data[0]['state'] if geographic_data else "N/A"
 
-    # Calculate combined Medicare spending (Part D + Part B)
-    combined_medicare_spending = total_medicare_spending + total_part_b_spending
+    # Combine only complete annual figures for the same year
+    medicare_components = [
+        ('Medicare Part D', part_d['spending'], part_d['status'], part_d['latest_year']),
+        ('Medicare Part B', part_b['spending'], part_b['status'], part_b['latest_year']),
+    ]
+    combined_medicare_spending, medicare_withheld_reason = _combine_annual_spending(medicare_components)
+    combined_spending, combined_withheld_reason = _combine_annual_spending([
+        *medicare_components,
+        ('Medicaid', total_medicaid_spending, medicaid_status, medicaid_year),
+    ])
+    if combined_withheld_reason:
+        availability_caveats.append(f"⚠️ Combined government total withheld: {combined_withheld_reason}.")
 
     # Add standard data caveats
     standard_caveats = [
@@ -1537,8 +1634,8 @@ def get_real_world_utilization_analysis(
     # =========================================================================
     # If DrugBank didn't provide route info, use Part B >> Part D as heuristic
     # Drugs where Part B is >5x Part D are almost certainly IV/infusion
-    if total_part_b_spending > 0 and total_medicare_spending > 0:
-        part_b_to_d_ratio = total_part_b_spending / total_medicare_spending
+    if part_b['spending'] and part_d['spending']:
+        part_b_to_d_ratio = part_b['spending'] / part_d['spending']
         if part_b_to_d_ratio >= 5 and not result['drug_characteristics']['is_iv_infusion']:
             # Update drug characteristics
             result['drug_characteristics']['is_iv_infusion'] = True
@@ -1547,41 +1644,51 @@ def get_real_world_utilization_analysis(
 
             # Add caveat about this
             ratio_msg = (
-                f"⚠️ Medicare Part B spending (${total_part_b_spending/1e9:.1f}B) is "
-                f"{part_b_to_d_ratio:.1f}x larger than Part D (${total_medicare_spending/1e6:.1f}M). "
+                f"⚠️ Medicare Part B spending ({format_currency(part_b['spending'])}) is "
+                f"{part_b_to_d_ratio:.1f}x larger than Part D ({format_currency(part_d['spending'])}). "
                 "This drug is primarily physician-administered (IV/infusion)."
             )
             # Insert at beginning of caveats for visibility
             result['data_caveats'].insert(0, ratio_msg)
             print(f"\n  {ratio_msg}")
 
+    # Availability limits come first so shortened displays still show them
+    result['data_caveats'][:0] = availability_caveats
+
     result['summary'] = {
         # Part D (retail pharmacy)
-        'total_medicare_part_d_spending': format_currency(total_medicare_spending),
-        'total_medicare_part_d_spending_raw': total_medicare_spending,
+        'total_medicare_part_d_spending': format_amount(part_d['spending'], part_d['status']),
+        'total_medicare_part_d_spending_raw': part_d['spending'],
+        'medicare_part_d_status': part_d['status'],
         'medicare_part_d_year': latest_year,
         # Part B (physician-administered)
-        'total_medicare_part_b_spending': format_currency(total_part_b_spending),
-        'total_medicare_part_b_spending_raw': total_part_b_spending,
+        'total_medicare_part_b_spending': format_amount(part_b['spending'], part_b['status']),
+        'total_medicare_part_b_spending_raw': part_b['spending'],
+        'medicare_part_b_status': part_b['status'],
         'medicare_part_b_year': part_b_latest_year,
         # Combined Medicare
-        'total_medicare_spending': format_currency(combined_medicare_spending),
+        'total_medicare_spending': format_amount(combined_medicare_spending, 'withheld'),
         'total_medicare_spending_raw': combined_medicare_spending,
+        'total_medicare_spending_withheld_reason': medicare_withheld_reason,
         # Legacy fields for backward compatibility
         'medicaid_partial': incomplete_utilization,
-        'total_medicaid_spending': format_currency(total_medicaid_spending),
+        'medicaid_status': medicaid_status,
+        'medicaid_years': [int(year) for year in medicaid_years],
+        'medicaid_full_year': medicaid_year is not None,
+        'total_medicaid_spending': format_amount(total_medicaid_spending, medicaid_status),
         'total_medicaid_spending_raw': total_medicaid_spending,
-        'combined_spending': format_currency(combined_medicare_spending + total_medicaid_spending),
-        'combined_spending_raw': combined_medicare_spending + total_medicaid_spending,
-        'medicare_beneficiaries': total_medicare_beneficiaries,
-        'medicare_claims': total_medicare_claims,
-        'top_prescribing_specialty': f"{top_specialty} ({top_specialty_pct:.1f}%)",
+        'combined_spending': format_amount(combined_spending, 'withheld'),
+        'combined_spending_raw': combined_spending,
+        'combined_spending_withheld_reason': combined_withheld_reason,
+        'medicare_beneficiaries': part_d['beneficiaries'],
+        'medicare_claims': part_d['claims'],
+        'top_prescribing_specialty': top_specialty,
         'top_state': top_state,
         # NEW: Spending breakdown clarity
         'spending_note': (
-            f"Medicare Part D (retail): {format_currency(total_medicare_spending)} | "
-            f"Medicare Part B (physician-admin): {format_currency(total_part_b_spending)} | "
-            f"Medicaid: {format_currency(total_medicaid_spending)}"
+            f"Medicare Part D (retail): {format_amount(part_d['spending'], part_d['status'])} | "
+            f"Medicare Part B (physician-admin): {format_amount(part_b['spending'], part_b['status'])} | "
+            f"Medicaid: {format_amount(total_medicaid_spending, medicaid_status)}"
         ),
         'is_gross_spending': True,
         'rebate_caveat': "Figures are gross spending before manufacturer rebates (actual cost is 20-40% lower)",
@@ -1606,12 +1713,13 @@ def get_real_world_utilization_analysis(
     print(f"\n{'=' * 60}")
     print("✅ ANALYSIS COMPLETE")
     print(f"{'=' * 60}")
-    print(f"Medicare Part D (retail pharmacy): {format_currency(total_medicare_spending)} ({latest_year or 'N/A'})")
-    print(f"Medicare Part B (physician-admin): {format_currency(total_part_b_spending)} ({part_b_latest_year or 'N/A'})")
-    print(f"Combined Medicare Spending: {format_currency(combined_medicare_spending)}")
-    print(f"Medicaid Spending: {format_currency(total_medicaid_spending)}")
-    print(f"Total Government Spending: {format_currency(combined_medicare_spending + total_medicaid_spending)}")
-    print(f"Total Prescribers: {format_number(total_prescribers)}")
+    print(f"Medicare Part D (retail pharmacy): {result['summary']['total_medicare_part_d_spending']} ({latest_year or 'N/A'})")
+    print(f"Medicare Part B (physician-admin): {result['summary']['total_medicare_part_b_spending']} ({part_b_latest_year or 'N/A'})")
+    print(f"Combined Medicare Spending: {result['summary']['total_medicare_spending']}")
+    print(f"Medicaid Spending: {result['summary']['total_medicaid_spending']}")
+    print(f"Total Government Spending: {result['summary']['combined_spending']}")
+    if sample_status == 'available':
+        print(f"Prescribers in Sample: {format_number(total_prescribers)}")
 
     # Print data caveats
     if result['data_caveats']:

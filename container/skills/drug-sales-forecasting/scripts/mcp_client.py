@@ -10,21 +10,29 @@ Usage:
         result = ctgov.call("ct_gov_studies", method="search", lead="Pfizer")
 """
 
-import subprocess
+import io
 import json
 import os
-import sys
-from typing import Any, Optional
+import selectors
+import subprocess
+import time
+from threading import Lock
+from typing import Any
 
 
 class McpClient:
     """Minimal MCP client that talks to a local Node.js MCP server via stdio."""
 
-    def __init__(self, server_name: str, server_dir: Optional[str] = None):
+    RESPONSE_TIMEOUT_SECONDS = 120
+    RAISE_ON_TOOL_ERROR = ()
+
+    def __init__(self, server_name: str, server_dir: str | None = None):
         self.server_name = server_name
         self.server_dir = server_dir or self._find_server(server_name)
         self.proc = None
         self.msg_id = 0
+        self._call_lock = Lock()
+        self._buffer = bytearray()
         self._tool_name = None
 
     @staticmethod
@@ -40,6 +48,11 @@ class McpClient:
         env_path = os.environ.get(env_key, "")
         if env_path and os.path.exists(os.path.join(env_path, "build", "index.js")):
             return env_path
+
+        if name == 'fda':
+            included = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../fda-mcp'))
+            if os.path.isfile(os.path.join(included, 'build', 'index.js')):
+                return included
 
         # Local dev path (~/code/{name}-mcp-server)
         home = os.environ.get("HOME", os.path.expanduser("~"))
@@ -62,15 +75,26 @@ class McpClient:
         if not os.path.exists(entry):
             raise FileNotFoundError(f"MCP server not found: {entry}")
 
+        if self.proc is not None:
+            raise RuntimeError("MCP client already connected")
+        self._buffer.clear()
+        self._tool_name = None
         self.proc = subprocess.Popen(
             ["node", entry],
             cwd=self.server_dir,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
         )
 
+        try:
+            self._initialize()
+        except Exception:
+            self.close()
+            raise
+
+    def _initialize(self):
         # Initialize
         self.msg_id += 1
         self._send({
@@ -84,7 +108,7 @@ class McpClient:
             },
         })
         resp = self._recv()
-        if not resp or "result" not in resp:
+        if "result" not in resp:
             raise ConnectionError(f"Failed to initialize {self.server_name}")
 
         # Send initialized notification
@@ -94,13 +118,22 @@ class McpClient:
         self.msg_id += 1
         self._send({"jsonrpc": "2.0", "id": self.msg_id, "method": "tools/list", "params": {}})
         tools_resp = self._recv()
-        if tools_resp and "result" in tools_resp:
-            tools = tools_resp["result"].get("tools", [])
-            if tools:
-                self._tool_name = tools[0]["name"]
+        if "error" in tools_resp:
+            raise ConnectionError(f"Failed to list tools for {self.server_name}")
+        tools = tools_resp['result'].get('tools', [])
+        expected = {'ema': 'ema_info', 'fda': 'fda_info'}.get(self.server_name)
+        if expected and not any(t['name'] == expected for t in tools):
+            raise ConnectionError(f'{self.server_name} server does not advertise {expected}')
+        if tools:
+            self._tool_name = expected or tools[0]['name']
 
-    def call(self, tool_name: str = None, **kwargs) -> Any:
+    def call(self, tool_name: str | None = None, **kwargs) -> Any:
         """Call a tool on the MCP server. Returns parsed result or raw text."""
+        # This synchronous client has one pending request per connection.
+        with self._call_lock:
+            return self._call(tool_name, kwargs)
+
+    def _call(self, tool_name, kwargs):
         tool = tool_name or self._tool_name
         if not tool:
             raise ValueError("No tool name specified and none discovered")
@@ -114,15 +147,14 @@ class McpClient:
         })
 
         resp = self._recv()
-        if not resp:
-            return None
-
         if "error" in resp:
             raise RuntimeError(f"MCP error: {resp['error'].get('message', resp['error'])}")
 
         result = resp.get("result", {})
         if result.get("isError"):
-            text = result.get("content", [{}])[0].get("text", "Unknown error")
+            text = (result.get("content") or [{}])[0].get("text", "Unknown error")
+            if self.server_name in self.RAISE_ON_TOOL_ERROR:
+                raise RuntimeError(f"{self.server_name} error: {text}")
             return {"error": text}
 
         content = result.get("content", [])
@@ -138,26 +170,80 @@ class McpClient:
     def close(self):
         """Terminate the MCP server process."""
         if self.proc:
-            try:
-                self.proc.stdin.close()
-                self.proc.terminate()
-                self.proc.wait(timeout=5)
-            except Exception:
-                if self.proc.poll() is None:
-                    self.proc.kill()
+            with self.proc as proc:
+                if proc.poll() is None:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            self.proc = None
 
     def _send(self, msg: dict):
-        if self.proc and self.proc.stdin:
-            self.proc.stdin.write(json.dumps(msg) + "\n")
-            self.proc.stdin.flush()
+        if not self.proc or not self.proc.stdin:
+            raise ConnectionError(f"{self.server_name} is not connected")
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
 
-    def _recv(self) -> Optional[dict]:
-        if not self.proc or not self.proc.stdout:
-            return None
-        line = self.proc.stdout.readline()
-        if not line:
-            return None
+    def _recv(self) -> dict:
         try:
-            return json.loads(line.strip())
-        except json.JSONDecodeError:
-            return None
+            return self._receive_reply_for_id(self.msg_id)
+        except (ConnectionError, TimeoutError):
+            # Late frames on a failed stream must never reach another caller.
+            self.close()
+            raise
+
+    def _receive_reply_for_id(self, expected_id: int) -> dict:
+        if not self.proc or not self.proc.stdout:
+            raise ConnectionError(f"{self.server_name} is not connected")
+        deadline = time.monotonic() + self.RESPONSE_TIMEOUT_SECONDS
+        while True:
+            line = self._read_line(self.proc.stdout, deadline)
+            if not line:
+                raise ConnectionError(f"{self.server_name} closed its output")
+            try:
+                message = json.loads(line)
+            except (ValueError, UnicodeError) as exc:
+                raise ConnectionError("Invalid JSON from MCP server") from exc
+            if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+                raise ConnectionError("Invalid JSON-RPC message")
+            if "method" in message:
+                if "id" in message:
+                    # Servers can ping while a long tool call is pending.
+                    reply = {"jsonrpc": "2.0", "id": message["id"]}
+                    if message["method"] == "ping":
+                        reply["result"] = {}
+                    else:
+                        reply["error"] = {"code": -32601, "message": "Method not found"}
+                    self._send(reply)
+                continue
+            if type(message.get("id")) is not int or message["id"] != expected_id:
+                raise ConnectionError(f"Unexpected MCP reply ID, expected {expected_id}")
+            if ("result" in message) == ("error" in message):
+                raise ConnectionError("Invalid JSON-RPC reply")
+            return message
+
+    def _read_line(self, stream, deadline):
+        # Poll the pipe directly. TextIOWrapper can prefetch a second line, and
+        # readline() on a partially written message can block past the deadline.
+        if isinstance(stream, io.StringIO):
+            return stream.readline()
+        with selectors.DefaultSelector() as selector:
+            selector.register(stream, selectors.EVENT_READ)
+            start = 0
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"Timed out waiting for {self.server_name}")
+                end = self._buffer.find(b"\n", start)
+                if end >= 0:
+                    line = self._buffer[:end]
+                    del self._buffer[:end + 1]
+                    return line
+                if not selector.select(remaining):
+                    raise TimeoutError(f"Timed out waiting for {self.server_name}")
+                chunk = os.read(stream.fileno(), 65536)
+                if not chunk:
+                    raise ConnectionError(f"{self.server_name} closed its output")
+                start = len(self._buffer)
+                self._buffer.extend(chunk)

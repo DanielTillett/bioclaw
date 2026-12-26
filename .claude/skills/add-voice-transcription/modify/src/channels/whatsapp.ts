@@ -13,7 +13,7 @@ import makeWASocket, {
 
 import { ASSISTANT_HAS_OWN_NUMBER, ASSISTANT_NAME, STORE_DIR } from '../config.js';
 import {
-  getLastGroupSync,
+  getRouterState, setRouterState, getLastGroupSync,
   setLastGroupSync,
   updateChatName,
 } from '../db.js';
@@ -38,6 +38,10 @@ export class WhatsAppChannel implements Channel {
   private lidToPhoneMap: Record<string, string> = {};
   private outgoingQueue: Array<{ jid: string; text: string }> = [];
   private flushing = false;
+  private sentHead?: (typeof this.outgoingQueue)[number];
+  private outboxKey?: string;
+  private sendRetry?: ReturnType<typeof setTimeout>;
+  private retryDelayMs = 5000;
   private groupSyncTimerStarted = false;
 
   private opts: WhatsAppChannelOpts;
@@ -87,6 +91,7 @@ export class WhatsAppChannel implements Channel {
       }
 
       if (connection === 'close') {
+        this.clearSendRetry();
         this.connected = false;
         const reason = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode;
         const shouldReconnect = reason !== DisconnectReason.loggedOut;
@@ -107,6 +112,7 @@ export class WhatsAppChannel implements Channel {
           process.exit(0);
         }
       } else if (connection === 'open') {
+        this.restoreOutgoingQueue();
         this.connected = true;
         logger.info('Connected to WhatsApp');
 
@@ -238,19 +244,9 @@ export class WhatsAppChannel implements Channel {
       ? text
       : `${ASSISTANT_NAME}: ${text}`;
 
-    if (!this.connected) {
-      this.outgoingQueue.push({ jid, text: prefixed });
-      logger.info({ jid, length: prefixed.length, queueSize: this.outgoingQueue.length }, 'WA disconnected, message queued');
-      return;
-    }
-    try {
-      await this.sock.sendMessage(jid, { text: prefixed });
-      logger.info({ jid, length: prefixed.length }, 'Message sent');
-    } catch (err) {
-      // If send fails, queue it for retry on reconnect
-      this.outgoingQueue.push({ jid, text: prefixed });
-      logger.warn({ jid, err, queueSize: this.outgoingQueue.length }, 'Failed to send, message queued');
-    }
+    // A resolved call means the channel accepted the message, including offline.
+    this.replaceOutgoingQueue([...this.outgoingQueue, { jid, text: prefixed }]);
+    if (!this.sendRetry) await this.flushOutgoingQueue();
   }
 
   isConnected(): boolean {
@@ -262,6 +258,7 @@ export class WhatsAppChannel implements Channel {
   }
 
   async disconnect(): Promise<void> {
+    this.clearSendRetry();
     this.connected = false;
     this.sock?.end(undefined);
   }
@@ -339,16 +336,62 @@ export class WhatsAppChannel implements Channel {
     return jid;
   }
 
+  private clearSendRetry(): void {
+    clearTimeout(this.sendRetry);
+    this.sendRetry = undefined;
+  }
+
+  private restoreOutgoingQueue(): void {
+    const account = this.sock.user?.id.split(/[:@]/)[0];
+    if (!account) return;
+    const key = `whatsapp_outbox:${account}`;
+    if (this.outboxKey === key) return;
+
+    // Before the first connection, messages have no account key yet.
+    const pending = this.outboxKey ? [] : this.outgoingQueue;
+    const stored = JSON.parse(getRouterState(key) ?? '[]');
+    const queue = [...stored, ...pending];
+    if (pending.length) setRouterState(key, JSON.stringify(queue));
+    this.clearSendRetry();
+    this.sentHead = undefined;
+    this.retryDelayMs = 5000;
+    this.outboxKey = key;
+    this.outgoingQueue = queue;
+  }
+
+  private replaceOutgoingQueue(queue: typeof this.outgoingQueue): void {
+    if (this.outboxKey) setRouterState(this.outboxKey, JSON.stringify(queue));
+    this.outgoingQueue = queue;
+  }
+
   private async flushOutgoingQueue(): Promise<void> {
-    if (this.flushing || this.outgoingQueue.length === 0) return;
+    if (!this.connected || this.flushing || !this.outgoingQueue.length) return;
+    this.clearSendRetry();
     this.flushing = true;
     try {
-      logger.info({ count: this.outgoingQueue.length }, 'Flushing outgoing message queue');
-      while (this.outgoingQueue.length > 0) {
-        const item = this.outgoingQueue.shift()!;
-        // Send directly — queued items are already prefixed by sendMessage
-        await this.sock.sendMessage(item.jid, { text: item.text });
-        logger.info({ jid: item.jid, length: item.text.length }, 'Queued message sent');
+      while (this.connected && this.outgoingQueue.length) {
+        const item = this.outgoingQueue[0];
+        // If the database write fails after delivery, retry just the write.
+        if (this.sentHead !== item) {
+          await this.sock.sendMessage(item.jid, { text: item.text });
+          this.sentHead = item;
+        }
+        // Another account may have connected while the send was in flight.
+        if (this.outgoingQueue[0] === item) {
+          this.replaceOutgoingQueue(this.outgoingQueue.slice(1));
+        }
+        this.sentHead = undefined;
+        this.retryDelayMs = 5000;
+        logger.info({ jid: item.jid, length: item.text.length }, 'Message sent');
+      }
+    } catch (err) {
+      logger.warn({ err, queueSize: this.outgoingQueue.length }, 'WhatsApp outbox flush failed, keeping pending messages');
+      if (this.connected) {
+        this.sendRetry = setTimeout(() => {
+          void this.flushOutgoingQueue();
+        }, this.retryDelayMs);
+        this.sendRetry.unref();
+        this.retryDelayMs = Math.min(60000, this.retryDelayMs * 2);
       }
     } finally {
       this.flushing = false;

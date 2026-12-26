@@ -60,6 +60,8 @@ Returns:
         - cik: SEC Central Index Key
         - latest_period: Most recent reporting period
         - quarters_requested/displayed/fetched: Data availability metrics
+        - filings_attempted/processed: Filing coverage behind the report
+        - skipped_filings: Filings that failed or held no matching facts, with stage and reason
         - segment_revenue: Business segment breakdown by quarter
         - geographic_revenue: Geographic region breakdown by quarter
         - consolidated_revenue: Total revenue, margins, cash flow
@@ -83,11 +85,13 @@ import logging
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from datetime import datetime
 from typing import Any
 
 # Path setup for imports (works from any working directory)
@@ -157,6 +161,236 @@ logger = logging.getLogger(__name__)
 LOOKUP_ERRORS = (http.client.HTTPException, OSError, RuntimeError, LookupError, ValueError, TypeError, AttributeError)
 
 
+@contextmanager
+def _owned_client(server_name: str) -> Iterator[McpClient]:
+    """Run a server for this report without letting a failed close discard it."""
+    client = McpClient(server_name)
+    connected = client.__enter__()
+    try:
+        yield connected
+    finally:
+        try:
+            client.__exit__(None, None, None)
+        except OSError as error:
+            logger.warning("Could not close MCP client cleanly: %s", error)
+
+
+def _filing_url(cik: str, filing: dict[str, Any]) -> str:
+    """Build the XBRL instance document URL for a filing."""
+    primary_doc = filing['primary_doc']
+    # Find the XML instance document (usually ends with .xml or .htm)
+    if primary_doc.lower().endswith(('.htm', '.html')):
+        xml_filename = primary_doc.replace('.', '_') + '.xml'
+    else:
+        xml_filename = primary_doc
+    return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{filing['accession']}/{xml_filename}"
+
+
+def _download_filing(url: str) -> bytes:
+    """Download a filing within the SEC request limit."""
+    # SEC requires User-Agent with email
+    req = urllib.request.Request(url, headers={
+        'User-Agent': (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp')
+    })
+
+    # Rate limiting: SEC allows max 10 req/sec
+    time.sleep(0.17)  # ~6 req/sec to be safe
+
+    with urllib.request.urlopen(req) as response:
+        return response.read()
+
+
+def _extract_filing_facts(
+    xml_root: ET.Element, form: str, concept_groups: tuple[list[str], ...]
+) -> list[list[dict[str, Any]]]:
+    """Extract one list of facts for each concept group."""
+    contexts, dimension_axes = parse_xbrl_contexts(xml_root)
+
+    # Log dimension axes found (for IFRS debugging)
+    if dimension_axes:
+        print(f"    📊 Dimension axes found: {', '.join(sorted(dimension_axes))}")
+
+    return [
+        extract_dimensional_revenue(xml_root, contexts, concepts, form) or []
+        for concepts in concept_groups
+    ]
+
+
+def _skipped_filing(
+    filing: dict[str, Any], url: str | None, stage: str, error: Exception | None = None
+) -> dict[str, Any]:
+    """Describe a filing missing from the report, or only partly included in it."""
+    if error is None:
+        reason = 'no_facts'
+    elif isinstance(error, urllib.error.HTTPError):
+        reason = 'http_error'
+    elif isinstance(error, ET.ParseError):
+        reason = 'invalid_xml'
+    elif stage == 'download' and isinstance(error, (OSError, http.client.HTTPException)):
+        reason = 'network_error'
+    else:
+        reason = 'processing_error'
+    return {
+        'accession': filing['accession'],
+        'form': filing['form'],
+        'filing_date': filing['filing_date'],
+        'report_date': filing['report_date'],
+        'url': url,
+        'stage': stage,
+        'reason': reason,
+        'http_status': error.code if isinstance(error, urllib.error.HTTPError) else None,
+        'detail': f'{type(error).__name__}: {error}'[:300] if error else 'No matching XBRL facts found',
+        # Facts are combined one at a time, so an aggregation failure can leave some behind
+        'partially_included': stage == 'aggregate',
+    }
+
+
+def _format_skipped_filings(skipped_filings: list[dict[str, Any]]) -> str:
+    """Format the filings that leave gaps in the report."""
+    lines = ["=" * 80, "SKIPPED FILINGS", "=" * 80]
+    for item in skipped_filings:
+        partial = " (some facts included)" if item['partially_included'] else ""
+        lines.append(
+            f"{item['form']} for {item['report_date'] or 'unknown period'}, filed {item['filing_date']}: "
+            f"{item['reason']} during {item['stage']}{partial} - {item['detail']}"
+        )
+    lines.append("Periods may be missing. Quarterly values derived from year-to-date figures may also be affected.")
+    return "\n".join(lines)
+
+
+def is_native_data(data_period: str, filing_report_date: str) -> bool:
+    """Check if data is native to this filing (period matches filing's report date).
+
+    Native data is the primary data the filing reports on. Comparative data is
+    historical data restated for comparison purposes.
+
+    Args:
+        data_period: Data period end date (YYYY-MM-DD format)
+        filing_report_date: Filing's primary report period end date (YYYY-MM-DD)
+
+    Returns:
+        True if data period matches filing period (within 7 days tolerance),
+        False otherwise
+    """
+    if not filing_report_date:
+        return False
+    try:
+        data_dt = datetime.strptime(data_period, '%Y-%m-%d')
+        report_dt = datetime.strptime(filing_report_date, '%Y-%m-%d')
+        return abs((data_dt - report_dt).days) <= 7
+    except (ValueError, TypeError):
+        return data_period == filing_report_date
+
+
+def should_replace_owner(
+    current_owner: dict[str, Any],
+    new_filing_date: str,
+    new_report_date: str,
+    data_period: str
+) -> bool:
+    """Determine if new filing should replace current owner for this period's data.
+
+    Priority hierarchy:
+    1. Native data (primary reporting period) > Comparative data (restatements)
+    2. Within same category: prefer filing closer to the data period
+
+    Args:
+        current_owner: Dict with 'filing_date', 'is_native' keys
+        new_filing_date: New filing's filing date (YYYY-MM-DD)
+        new_report_date: New filing's report period (YYYY-MM-DD)
+        data_period: Data period being evaluated (YYYY-MM-DD)
+
+    Returns:
+        True if new filing should own this period's data, False otherwise
+    """
+    if not current_owner['filing_date']:
+        return True
+
+    new_is_native = is_native_data(data_period, new_report_date)
+    current_is_native = current_owner['is_native']
+
+    if new_is_native and not current_is_native:
+        return True
+    if current_is_native and not new_is_native:
+        return False
+
+    try:
+        new_fd = datetime.strptime(new_filing_date, '%Y-%m-%d')
+        current_fd = datetime.strptime(current_owner['filing_date'], '%Y-%m-%d')
+        period_dt = datetime.strptime(data_period, '%Y-%m-%d')
+        return abs((new_fd - period_dt).days) < abs((current_fd - period_dt).days)
+    except (ValueError, TypeError):
+        return False
+
+
+def calculate_duration(start_date: str | None, end_date: str | None) -> int | None:
+    """Calculate duration in days between start and end dates.
+
+    Args:
+        start_date: Period start date (YYYY-MM-DD format), None for instant facts
+        end_date: Period end date (YYYY-MM-DD format)
+
+    Returns:
+        Number of days between dates, or None if dates invalid/missing
+    """
+    if not start_date or not end_date:
+        return None
+    try:
+        start_dt = datetime.strptime(start_date, '%Y-%m-%d')
+        end_dt = datetime.strptime(end_date, '%Y-%m-%d')
+        return (end_dt - start_dt).days
+    except (ValueError, TypeError):
+        return None
+
+
+def is_quarterly_duration(duration: int | None) -> bool:
+    """Check if duration is approximately quarterly (70-100 days).
+
+    Allows flexibility for fiscal calendar differences (70-100 day range).
+
+    Args:
+        duration: Duration in days, or None
+
+    Returns:
+        True if duration represents a quarter (70-100 days), False otherwise
+    """
+    if duration is None:
+        return False
+    return 70 <= duration <= 100
+
+
+def should_prefer_fact(
+    new_duration: int | None,
+    existing_duration: int | None,
+    new_value: float,
+    existing_value: float
+) -> bool:
+    """Determine if new fact should replace existing for same segment/period.
+
+    Priority hierarchy:
+    1. Quarterly data (70-100 days) > Cumulative data (YTD/QTD)
+    2. Within same type: larger value (handles decimal precision differences)
+
+    Args:
+        new_duration: New fact's duration in days
+        existing_duration: Existing fact's duration in days
+        new_value: New fact's value
+        existing_value: Existing fact's value
+
+    Returns:
+        True if new fact should replace existing, False otherwise
+    """
+    new_is_quarterly = is_quarterly_duration(new_duration)
+    existing_is_quarterly = is_quarterly_duration(existing_duration)
+
+    if new_is_quarterly and not existing_is_quarterly:
+        return True
+    if existing_is_quarterly and not new_is_quarterly:
+        return False
+
+    return new_value > existing_value
+
+
 def get_company_us_earnings(
     ticker: str,
     quarters: int = 8,
@@ -196,6 +430,9 @@ def get_company_us_earnings(
             'quarters_requested': int,
             'quarters_displayed': int,
             'quarters_fetched': int,
+            'filings_attempted': int,
+            'filings_processed': int,
+            'skipped_filings': list,
             'segment_revenue': dict,
             'geographic_revenue': dict,
             'reconciliation': dict,
@@ -209,8 +446,8 @@ def get_company_us_earnings(
     if not mcp_funcs:
         with ExitStack() as stack:
             try:
-                _sec_client = stack.enter_context(McpClient("sec"))
-                _fin_client = stack.enter_context(McpClient("financials"))
+                _sec_client = stack.enter_context(_owned_client("sec"))
+                _fin_client = stack.enter_context(_owned_client("financials"))
             except LOOKUP_ERRORS as error:
                 return {'error': f'MCP servers not available: {error}', 'ticker': ticker}
 
@@ -655,56 +892,32 @@ def get_company_us_earnings(
     annual_rd_data = defaultdict(lambda: defaultdict(lambda: {'value': 0.0, 'filing_date': ''}))
     cumulative_rd_data = defaultdict(lambda: defaultdict(lambda: {'value': 0.0, 'duration': 0}))
 
+    skipped_filings = []
     for filing_idx, filing in enumerate(target_filings):
         # Update progress
         tracker.report_filing_progress(filing_idx, len(target_filings))
 
-        # Construct XBRL instance document URL
-        archive_cik = int(cik)
-        accession = filing['accession']
-        primary_doc = filing['primary_doc']
-
-        # Find the XML instance document (usually ends with .xml or .htm)
-        if primary_doc.lower().endswith(('.htm', '.html')):
-            xml_filename = primary_doc.replace('.', '_') + '.xml'
-        else:
-            xml_filename = primary_doc
-
-        url = f"https://www.sec.gov/Archives/edgar/data/{archive_cik}/{accession}/{xml_filename}"
-
-        print(f"  Downloading {filing['form']} from {filing['filing_date']}...")
-
+        url = None
+        stage = 'download'
         try:
-            # SEC requires User-Agent with email
-            req = urllib.request.Request(url, headers={
-                'User-Agent': (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp')
-            })
+            url = _filing_url(cik, filing)
+            print(f"  Downloading {filing['form']} from {filing['filing_date']}...")
+            xml_content = _download_filing(url)
 
-            # Rate limiting: SEC allows max 10 req/sec
-            time.sleep(0.17)  # ~6 req/sec to be safe
-
-            with urllib.request.urlopen(req) as response:
-                xml_content = response.read()
-
+            stage = 'parse'
             xml_root = ET.fromstring(xml_content)
 
-            # Parse contexts to extract dimensional information
-            contexts, dimension_axes = parse_xbrl_contexts(xml_root)
-
-            # Log dimension axes found (for IFRS debugging)
-            if dimension_axes:
-                print(f"    📊 Dimension axes found: {', '.join(sorted(dimension_axes))}")
-
-            # Extract revenue facts with dimensions
-            filing_facts = extract_dimensional_revenue(
-                xml_root, contexts, revenue_concepts, filing['form']
+            stage = 'extract'
+            filing_facts, filing_oi_facts, filing_rd_facts, filing_cf_facts = _extract_filing_facts(
+                xml_root, filing['form'],
+                (revenue_concepts, operating_income_concepts, rd_expense_concepts, cash_flow_concepts),
             )
+            if not (filing_facts or filing_oi_facts or filing_rd_facts or filing_cf_facts):
+                print(f"    Warning: No matching facts in {filing['form']}")
+                skipped_filings.append(_skipped_filing(filing, url, stage))
+                continue
 
-            # Defensive: ensure filing_facts is a list
-            if filing_facts is None:
-                print(f"    Warning: extract_dimensional_revenue returned None for {filing['form']}")
-                filing_facts = []
-
+            stage = 'aggregate'
             dimensional_facts_count += len(filing_facts)
 
             # Debug: Log unique segments and geographies found in this filing
@@ -726,7 +939,6 @@ def get_company_us_earnings(
                     duration = 'N/A'
                     if start and end:
                         try:
-                            from datetime import datetime
                             d1 = datetime.strptime(start, '%Y-%m-%d')
                             d2 = datetime.strptime(end, '%Y-%m-%d')
                             duration = f"{(d2 - d1).days} days"
@@ -734,33 +946,8 @@ def get_company_us_earnings(
                             duration = 'N/A'
                     print(f"    📝 Sample geo fact: {sample_geo_fact['geography']} = ${sample_geo_fact['value']:,.0f}, period={end}, duration={duration}")
 
-            # Extract operating income facts with dimensions
-            filing_oi_facts = extract_dimensional_revenue(
-                xml_root, contexts, operating_income_concepts, filing['form']
-            )
-
-            if filing_oi_facts is None:
-                filing_oi_facts = []
-
             dimensional_facts_count += len(filing_oi_facts)
-
-            # Extract R&D expense facts with dimensions
-            filing_rd_facts = extract_dimensional_revenue(
-                xml_root, contexts, rd_expense_concepts, filing['form']
-            )
-
-            if filing_rd_facts is None:
-                filing_rd_facts = []
-
             dimensional_facts_count += len(filing_rd_facts)
-
-            # Extract consolidated cash flow facts (non-dimensional) for payout analysis
-            filing_cf_facts = extract_dimensional_revenue(
-                xml_root, contexts, cash_flow_concepts, filing['form']
-            )
-
-            if filing_cf_facts is None:
-                filing_cf_facts = []
 
             # Store cash flow facts by concept (these are consolidated, not segment-level)
             for cf_fact in filing_cf_facts:
@@ -780,137 +967,6 @@ def get_company_us_earnings(
             # Get filing metadata for ownership determination
             filing_date = filing['filing_date']
             report_date = filing.get('report_date', '')  # Primary period end date for this filing
-
-            def is_native_data(data_period: str, filing_report_date: str) -> bool:
-                """Check if data is native to this filing (period matches filing's report date).
-
-                Native data is the primary data the filing reports on. Comparative data is
-                historical data restated for comparison purposes.
-
-                Args:
-                    data_period: Data period end date (YYYY-MM-DD format)
-                    filing_report_date: Filing's primary report period end date (YYYY-MM-DD)
-
-                Returns:
-                    True if data period matches filing period (within 7 days tolerance),
-                    False otherwise
-                """
-                if not filing_report_date:
-                    return False
-                from datetime import datetime
-                try:
-                    data_dt = datetime.strptime(data_period, '%Y-%m-%d')
-                    report_dt = datetime.strptime(filing_report_date, '%Y-%m-%d')
-                    return abs((data_dt - report_dt).days) <= 7
-                except (ValueError, TypeError):
-                    return data_period == filing_report_date
-
-            def should_replace_owner(
-                current_owner: dict[str, Any],
-                new_filing_date: str,
-                new_report_date: str,
-                data_period: str
-            ) -> bool:
-                """Determine if new filing should replace current owner for this period's data.
-
-                Priority hierarchy:
-                1. Native data (primary reporting period) > Comparative data (restatements)
-                2. Within same category: prefer filing closer to the data period
-
-                Args:
-                    current_owner: Dict with 'filing_date', 'is_native' keys
-                    new_filing_date: New filing's filing date (YYYY-MM-DD)
-                    new_report_date: New filing's report period (YYYY-MM-DD)
-                    data_period: Data period being evaluated (YYYY-MM-DD)
-
-                Returns:
-                    True if new filing should own this period's data, False otherwise
-                """
-                if not current_owner['filing_date']:
-                    return True
-
-                new_is_native = is_native_data(data_period, new_report_date)
-                current_is_native = current_owner['is_native']
-
-                if new_is_native and not current_is_native:
-                    return True
-                if current_is_native and not new_is_native:
-                    return False
-
-                from datetime import datetime
-                try:
-                    new_fd = datetime.strptime(new_filing_date, '%Y-%m-%d')
-                    current_fd = datetime.strptime(current_owner['filing_date'], '%Y-%m-%d')
-                    period_dt = datetime.strptime(data_period, '%Y-%m-%d')
-                    return abs((new_fd - period_dt).days) < abs((current_fd - period_dt).days)
-                except (ValueError, TypeError):
-                    return False
-
-            def calculate_duration(start_date: str | None, end_date: str | None) -> int | None:
-                """Calculate duration in days between start and end dates.
-
-                Args:
-                    start_date: Period start date (YYYY-MM-DD format), None for instant facts
-                    end_date: Period end date (YYYY-MM-DD format)
-
-                Returns:
-                    Number of days between dates, or None if dates invalid/missing
-                """
-                if not start_date or not end_date:
-                    return None
-                from datetime import datetime
-                try:
-                    start_dt = datetime.strptime(start_date, '%Y-%m-%d')
-                    end_dt = datetime.strptime(end_date, '%Y-%m-%d')
-                    return (end_dt - start_dt).days
-                except (ValueError, TypeError):
-                    return None
-
-            def is_quarterly_duration(duration: int | None) -> bool:
-                """Check if duration is approximately quarterly (70-100 days).
-
-                Allows flexibility for fiscal calendar differences (70-100 day range).
-
-                Args:
-                    duration: Duration in days, or None
-
-                Returns:
-                    True if duration represents a quarter (70-100 days), False otherwise
-                """
-                if duration is None:
-                    return False
-                return 70 <= duration <= 100
-
-            def should_prefer_fact(
-                new_duration: int | None,
-                existing_duration: int | None,
-                new_value: float,
-                existing_value: float
-            ) -> bool:
-                """Determine if new fact should replace existing for same segment/period.
-
-                Priority hierarchy:
-                1. Quarterly data (70-100 days) > Cumulative data (YTD/QTD)
-                2. Within same type: larger value (handles decimal precision differences)
-
-                Args:
-                    new_duration: New fact's duration in days
-                    existing_duration: Existing fact's duration in days
-                    new_value: New fact's value
-                    existing_value: Existing fact's value
-
-                Returns:
-                    True if new fact should replace existing, False otherwise
-                """
-                new_is_quarterly = is_quarterly_duration(new_duration)
-                existing_is_quarterly = is_quarterly_duration(existing_duration)
-
-                if new_is_quarterly and not existing_is_quarterly:
-                    return True
-                if existing_is_quarterly and not new_is_quarterly:
-                    return False
-
-                return new_value > existing_value
 
             # Organize revenue by segment and geography
             # Priority: native data (period == report_date) over comparative/restated data
@@ -1171,7 +1227,7 @@ def get_company_us_earnings(
                         all_operating_income_data[geography_key][period] = {
                             'value': value,
                             'filing_date': filing_date,
-                            'is_native': data_is_native,
+                            'is_native': is_native_data(period, report_date),
                             'duration': fact_duration
                         }
 
@@ -1231,21 +1287,26 @@ def get_company_us_earnings(
             print(f"           URL: {url}")
             if e.code == 404:
                 print("           File not found - may use different naming convention or not have XBRL")
-            continue
+            skipped_filings.append(_skipped_filing(filing, url, stage, e))
         except urllib.error.URLError as e:
             print(f"    Error: Network error downloading {filing['form']}: {e.reason}")
-            continue
+            skipped_filings.append(_skipped_filing(filing, url, stage, e))
         except ET.ParseError as e:
             print(f"    Error: Invalid XML in {filing['form']}: {str(e)[:200]}")
             print(f"           URL: {url}")
-            continue
+            skipped_filings.append(_skipped_filing(filing, url, stage, e))
         except LOOKUP_ERRORS as e:
             print(f"    Error: {type(e).__name__} processing {filing['form']}: {e}")
             print(f"           URL: {url}")
             print("           This may indicate a data extraction issue - check XBRL namespace/concepts")
-            continue
+            skipped_filings.append(_skipped_filing(filing, url, stage, e))
 
     print(f"✓ Processed {dimensional_facts_count} dimensional facts")
+    filing_coverage = {
+        'filings_attempted': len(target_filings),
+        'filings_processed': len(target_filings) - len(skipped_filings),
+        'skipped_filings': skipped_filings,
+    }
 
     # Debug: Log what made it into all_geography_data
     total_geo_facts = sum(len(periods) for periods in all_geography_data.values())
@@ -1302,11 +1363,11 @@ def get_company_us_earnings(
         print("   this skill currently has limited support.")
         return {
             'error': 'No financial data extracted',
-            'detail': f'Processed {len(target_filings)} filings but found 0 dimensional facts. This typically occurs with Inline XBRL (iXBRL) filings or custom taxonomies not using standard us-gaap/ifrs-full namespaces.',
+            'detail': f'Attempted {len(target_filings)} filings and found 0 dimensional facts. {len(skipped_filings)} were skipped; see skipped_filings for reasons. If downloads succeeded, this typically occurs with Inline XBRL (iXBRL) filings or custom taxonomies not using standard us-gaap/ifrs-full namespaces.',
             'company': company_name,
             'ticker': ticker,
             'cik': cik,
-            'filings_attempted': len(target_filings),
+            **filing_coverage,
             'recommendation': 'This company may use Inline XBRL format which requires enhanced parsing. Consider using SEC EDGAR viewer or company investor relations site for financial data.'
         }
 
@@ -2546,6 +2607,8 @@ def get_company_us_earnings(
         dimensional_facts_count=dimensional_facts_count
     )
     print("\n" + summary_section)
+    if skipped_filings:
+        print("\n" + _format_skipped_filings(skipped_filings))
 
     # Deep dive into SEC filing narrative (if requested)
     deep_dive_result = None
@@ -2589,6 +2652,7 @@ def get_company_us_earnings(
         'quarters_requested': quarters,
         'quarters_displayed': len(periods_to_display),
         'quarters_fetched': len(all_periods_sorted),
+        **filing_coverage,
         'consolidated_quarters': consolidated_quarters,
         'capital_allocation': capital_allocation_quarters,
         'segment_revenue': segment_revenue_summary,

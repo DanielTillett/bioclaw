@@ -27,6 +27,12 @@ jobs:
       - name: Tests
         run: npx vitest run
 
+      - name: Check packaged skill clients and actor polling
+        run: npm run test:skill-runtime
+
+      - name: Check report totals, client cleanup and filing provenance
+        run: npm run test:skill-reports
+
       - name: Check commercial response validation
         run: node --import tsx --test scripts/pharma-mcp-checks.test.ts
 

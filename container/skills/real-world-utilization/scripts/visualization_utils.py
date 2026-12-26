@@ -7,6 +7,27 @@ from typing import List, Dict, Any, Optional
 from constants import format_currency, format_number, get_state_name
 
 
+STATUS_LABELS = {
+    'disabled': 'Not requested',
+    'unavailable': 'Unavailable',
+    'no_records': 'No records',
+    'partial': 'Partial',
+    'withheld': 'Withheld',
+}
+
+
+def format_amount(value: Optional[float], status: str = 'unavailable') -> str:
+    """Format an amount, or say why it is missing."""
+    if value is None:
+        return STATUS_LABELS[status]
+    return format_currency(value) + (' (partial)' if status == 'partial' else '')
+
+
+def format_count(value: Optional[int]) -> str:
+    """Format a count that may be missing."""
+    return STATUS_LABELS['unavailable'] if value is None else format_number(value)
+
+
 def build_subheader(title: str, width: int = 80) -> str:
     """Build a subsection header.
 
@@ -22,21 +43,19 @@ def build_subheader(title: str, width: int = 80) -> str:
 
 def build_prescriber_table(
     prescriber_data: List[Dict[str, Any]],
-    total_claims: int,
     width: int = 80
 ) -> str:
     """Build ASCII table for prescriber specialty breakdown.
 
     Args:
         prescriber_data: List of specialty dictionaries
-        total_claims: Total claims for percentage calculation
         width: Table width
 
     Returns:
         Formatted ASCII table
     """
     lines = []
-    lines.append(build_subheader("PRESCRIBER ANALYSIS (Medicare Part D)", width))
+    lines.append(build_subheader("PRESCRIBER ANALYSIS (Medicare Part D sample)", width))
 
     # Header row
     header = f"{'Specialty':<30} {'% Claims':>10} {'Claims':>12} {'Beneficiaries':>14} {'Providers':>10}"
@@ -71,10 +90,10 @@ def build_geographic_table(
         Formatted ASCII table
     """
     lines = []
-    lines.append(build_subheader("GEOGRAPHIC HOTSPOTS (Top States by Spending)", width))
+    lines.append(build_subheader("GEOGRAPHIC HOTSPOTS (Top States in Prescriber Sample)", width))
 
     # Header row
-    header = f"{'State':<15} {'Spending':>12} {'% Total':>10} {'Claims':>12} {'Per Capita':>12}"
+    header = f"{'State':<15} {'Spending':>12} {'% Sample':>10} {'Claims':>12} {'Per Capita':>12}"
     lines.append(header)
     lines.append("─" * width)
 
@@ -93,26 +112,11 @@ def build_geographic_table(
     return "\n".join(lines)
 
 
-def build_spending_summary(
-    medicare_part_d_spending: float,
-    medicare_part_b_spending: float,
-    medicaid_spending: float,
-    medicare_beneficiaries: int,
-    medicare_claims: int,
-    part_d_year: Optional[int] = None,
-    part_b_year: Optional[int] = None,
-    width: int = 80
-) -> str:
+def build_spending_summary(summary: Dict[str, Any], width: int = 80) -> str:
     """Build spending summary section with Part B support.
 
     Args:
-        medicare_part_d_spending: Total Medicare Part D spending (retail pharmacy)
-        medicare_part_b_spending: Total Medicare Part B spending (physician-administered)
-        medicaid_spending: Total Medicaid spending
-        medicare_beneficiaries: Number of Medicare beneficiaries
-        medicare_claims: Number of Medicare claims
-        part_d_year: Data year for Part D
-        part_b_year: Data year for Part B
+        summary: Summary statistics dict, with None for unsupported amounts
         width: Section width
 
     Returns:
@@ -121,24 +125,24 @@ def build_spending_summary(
     lines = []
     lines.append(build_subheader("SPENDING SUMMARY (GROSS - Pre-Rebate)", width))
 
-    combined_medicare = medicare_part_d_spending + medicare_part_b_spending
-    combined_all = combined_medicare + medicaid_spending
-
-    # Part D with year
-    part_d_label = f"Medicare Part D ({part_d_year}):" if part_d_year else "Medicare Part D:"
-    lines.append(f"{part_d_label:<30} {format_currency(medicare_part_d_spending):>15}")
-
-    # Part B with year (if any)
-    if medicare_part_b_spending > 0:
-        part_b_label = f"Medicare Part B ({part_b_year}):" if part_b_year else "Medicare Part B:"
-        lines.append(f"{part_b_label:<30} {format_currency(medicare_part_b_spending):>15}")
-        lines.append(f"{'  Combined Medicare:':<30} {format_currency(combined_medicare):>15}")
-
-    lines.append(f"{'Medicaid:':<30} {format_currency(medicaid_spending):>15}")
-    lines.append(f"{'Total Government Spend:':<30} {format_currency(combined_all):>15}")
+    part_d_year = summary.get('medicare_part_d_year')
+    part_b_year = summary.get('medicare_part_b_year')
+    medicaid_years = '-'.join(str(year) for year in summary.get('medicaid_years', []))
+    if medicaid_years and not summary.get('medicaid_full_year'):
+        medicaid_years += ', part year' if len(summary['medicaid_years']) == 1 else ', several years'
+    rows = [
+        ('Medicare Part D', part_d_year, summary['total_medicare_part_d_spending']),
+        ('Medicare Part B', part_b_year, summary['total_medicare_part_b_spending']),
+        ('  Combined Medicare', None, summary['total_medicare_spending']),
+        ('Medicaid', medicaid_years, summary['total_medicaid_spending']),
+        ('Total Government Spend', None, summary['combined_spending']),
+    ]
+    for label, year, amount in rows:
+        label = f"{label} ({year}):" if year else f"{label}:"
+        lines.append(f"{label:<30} {amount:>15}")
     lines.append("")
-    lines.append(f"{'Medicare Beneficiaries:':<30} {format_number(medicare_beneficiaries):>15}")
-    lines.append(f"{'Medicare Claims:':<30} {format_number(medicare_claims):>15}")
+    lines.append(f"{'Part D Beneficiaries:':<30} {format_count(summary.get('medicare_beneficiaries')):>15}")
+    lines.append(f"{'Part D Claims:':<30} {format_count(summary.get('medicare_claims')):>15}")
 
     return "\n".join(lines)
 
@@ -295,39 +299,23 @@ def build_full_visualization(
     part_d_year = summary.get('medicare_part_d_year', '')
     part_b_year = summary.get('medicare_part_b_year', '')
     data_sources = f"Data Sources: Medicare Part D ({part_d_year or 'N/A'})"
-    if summary.get('total_medicare_part_b_spending_raw', 0) > 0:
+    if summary.get('total_medicare_part_b_spending_raw') is not None:
         data_sources += f", Part B ({part_b_year or 'N/A'})"
     data_sources += ", Medicaid, NADAC"
     lines.append(data_sources)
 
     # Spending summary with Part B support
-    medicare_part_d_spending = summary.get('total_medicare_part_d_spending_raw', summary.get('total_medicare_spending_raw', 0))
-    medicare_part_b_spending = summary.get('total_medicare_part_b_spending_raw', 0)
-    medicaid_spending = summary.get('total_medicaid_spending_raw', 0)
-    medicare_beneficiaries = summary.get('medicare_beneficiaries', 0)
-    medicare_claims = summary.get('medicare_claims', 0)
-
-    lines.append(build_spending_summary(
-        medicare_part_d_spending,
-        medicare_part_b_spending,
-        medicaid_spending,
-        medicare_beneficiaries,
-        medicare_claims,
-        part_d_year,
-        part_b_year,
-        width
-    ))
+    lines.append(build_spending_summary(summary, width))
 
     # Prescriber analysis
     if prescriber_data:
-        total_claims = summary.get('medicare_claims', 0)
-        lines.append(build_prescriber_table(prescriber_data, total_claims, width))
+        lines.append(build_prescriber_table(prescriber_data, width))
 
         # Prescriber totals
         lines.append("")
-        lines.append(f"Total Prescribers: {format_number(total_prescribers)}")
+        lines.append(f"Prescribers in Sample: {format_number(total_prescribers)}")
         if avg_beneficiaries_per_prescriber > 0:
-            lines.append(f"Avg Beneficiaries per Prescriber: {avg_beneficiaries_per_prescriber:.1f}")
+            lines.append(f"Avg Beneficiaries per Prescriber in Sample: {avg_beneficiaries_per_prescriber:.1f}")
 
     # Geographic analysis
     if geographic_data:

@@ -87,7 +87,7 @@ export function startIpcWatcher(deps: IpcDeps): void {
                   await deps.sendMessage(data.chatJid, text);
                   logger.info(
                     { chatJid: data.chatJid, sourceGroup, sender: data.sender },
-                    'IPC message sent',
+                    'IPC message accepted by channel',
                   );
                 } else {
                   logger.warn(

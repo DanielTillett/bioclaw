@@ -38,6 +38,17 @@ python3 scripts/get_real_world_utilization_analysis.py metformin --skip-medicaid
 python3 scripts/get_real_world_utilization_analysis.py pembrolizumab --skip-nadac
 ```
 
+## Interpret spending totals
+
+Use `prescriber_analysis.sample` for the returned prescriber records. A person
+can appear under more than one prescriber. Use `summary` for annual figures and
+check each source’s status and year before comparing them.
+
+Missing annual amounts, claims and beneficiary counts are `null`. A reported
+zero stays zero. Combined totals require complete figures for the same calendar
+year. When a total is unavailable, check `total_medicare_spending_withheld_reason`
+or `combined_spending_withheld_reason` and the report’s `data_caveats`.
+
 ## Cross-Reference: Other Skills
 
 - **Drug sales forecast** → use drug-sales-forecasting (revenue projections)

@@ -236,7 +236,7 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
   };
   await setTyping(true);
   let hadError = false;
-  let outputSentToUser = false;
+  let outputAcceptedByChannel = false;
 
   const output = await runAgent(
     group,
@@ -258,7 +258,7 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
         );
         if (text) {
           await channel.sendMessage(chatJid, text);
-          outputSentToUser = true;
+          outputAcceptedByChannel = true;
         }
         // Only reset idle timer on actual results, not session-update markers (result: null)
         resetIdleTimer();
@@ -283,12 +283,11 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
   if (idleTimer) clearTimeout(idleTimer);
 
   if (output === 'error' || hadError) {
-    // If we already sent output to the user, don't roll back the cursor —
-    // the user got their response and re-processing would send duplicates.
-    if (outputSentToUser) {
+    // A channel may still be retrying a queued message. Reprocessing would duplicate it.
+    if (outputAcceptedByChannel) {
       logger.warn(
         { group: group.name },
-        'Agent error after output was sent, skipping cursor rollback to prevent duplicates',
+        'Agent error after channel accepted output, skipping cursor rollback to prevent duplicates',
       );
       return true;
     }

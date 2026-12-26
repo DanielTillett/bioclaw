@@ -22,6 +22,8 @@ vi.mock('../logger.js', () => ({
 
 // Mock db
 vi.mock('../db.js', () => ({
+  getRouterState: vi.fn(),
+  setRouterState: vi.fn(),
   getLastGroupSync: vi.fn(() => null),
   setLastGroupSync: vi.fn(),
   updateChatName: vi.fn(),
@@ -740,6 +742,24 @@ describe('WhatsAppChannel', () => {
 
       // Should not throw, message queued for retry
       // The queue should have the message
+    });
+
+    it('sends immediately after switching accounts during a pending retry', async () => {
+      const channel = new WhatsAppChannel(createTestOpts());
+      await connectChannel(channel);
+      fakeSocket.sendMessage.mockRejectedValueOnce(new Error('Offline'));
+      await channel.sendMessage('test@g.us', 'Old account');
+      await channel.disconnect();
+
+      fakeSocket = createFakeSocket();
+      fakeSocket.user.id = '4321:1@s.whatsapp.net';
+      await connectChannel(channel);
+      await channel.sendMessage('test@g.us', 'New account');
+      expect(fakeSocket.sendMessage).toHaveBeenCalledTimes(1);
+      expect(fakeSocket.sendMessage).toHaveBeenCalledWith('test@g.us', {
+        text: 'Andy: New account',
+      });
+      await channel.disconnect();
     });
 
     it('flushes multiple queued messages in order', async () => {

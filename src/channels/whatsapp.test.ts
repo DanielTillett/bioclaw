@@ -23,6 +23,8 @@ vi.mock('../logger.js', () => ({
 
 // Mock db
 vi.mock('../db.js', () => ({
+  getRouterState: vi.fn(),
+  setRouterState: vi.fn(),
   getLastGroupSync: vi.fn(() => null),
   setLastGroupSync: vi.fn(),
   updateChatName: vi.fn(),
@@ -125,7 +127,13 @@ import makeWASocket, {
   downloadMediaMessage,
   fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
-import { getLastGroupSync, updateChatName, setLastGroupSync } from '../db.js';
+import {
+  getRouterState,
+  setRouterState,
+  getLastGroupSync,
+  updateChatName,
+  setLastGroupSync,
+} from '../db.js';
 import { isImageMessage, processImage } from '../image.js';
 import { transcribeAudioMessage } from '../transcription.js';
 
@@ -173,6 +181,8 @@ async function triggerMessages(messages: unknown[]) {
 describe('WhatsAppChannel', () => {
   beforeEach(() => {
     fakeSocket = createFakeSocket();
+    vi.mocked(getRouterState).mockReset();
+    vi.mocked(setRouterState).mockReset();
     vi.mocked(getLastGroupSync).mockReturnValue(null);
   });
 
@@ -1130,19 +1140,124 @@ describe('WhatsAppChannel', () => {
       expect(fakeSocket.sendMessage).not.toHaveBeenCalled();
     });
 
-    it('queues message on send failure', async () => {
-      const opts = createTestOpts();
-      const channel = new WhatsAppChannel(opts);
-
+    it('retains a failed head and queues arrivals behind an in-flight retry', async () => {
+      const channel = new WhatsAppChannel(createTestOpts());
+      await channel.sendMessage('test@g.us', 'First');
+      await channel.sendMessage('test@g.us', 'Second');
+      fakeSocket.sendMessage.mockRejectedValueOnce(new Error('Offline'));
       await connectChannel(channel);
+      let release!: () => void;
+      fakeSocket.sendMessage.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      triggerConnection('open');
+      await channel.sendMessage('test@g.us', 'Third');
+      expect(fakeSocket.sendMessage).toHaveBeenCalledTimes(2);
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fakeSocket.sendMessage.mock.calls.map(([, m]) => m.text)).toEqual([
+        'Andy: First',
+        'Andy: First',
+        'Andy: Second',
+        'Andy: Third',
+      ]);
+      await channel.disconnect();
+    });
 
-      // Make sendMessage fail
-      fakeSocket.sendMessage.mockRejectedValueOnce(new Error('Network error'));
+    it('retries on an open socket and cancels the timer on disconnect', async () => {
+      const channel = new WhatsAppChannel(createTestOpts());
+      await connectChannel(channel);
+      vi.useFakeTimers();
+      try {
+        fakeSocket.sendMessage.mockRejectedValue(
+          new Error('Transient failure'),
+        );
+        await channel.sendMessage('test@g.us', 'First');
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(fakeSocket.sendMessage).toHaveBeenCalledTimes(2);
+        await channel.disconnect();
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(fakeSocket.sendMessage).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
 
-      await channel.sendMessage('test@g.us', 'Will fail');
+    it('retries a failed database acknowledgement without resending', async () => {
+      const channel = new WhatsAppChannel(createTestOpts());
+      await connectChannel(channel);
+      vi.useFakeTimers();
+      try {
+        vi.mocked(setRouterState)
+          .mockImplementationOnce(() => {})
+          .mockImplementationOnce(() => {
+            throw new Error('Storage unavailable');
+          });
+        await channel.sendMessage('test@g.us', 'First');
+        await channel.sendMessage('test@g.us', 'Second');
+        expect(fakeSocket.sendMessage).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(
+          fakeSocket.sendMessage.mock.calls.map(([, m]) => m.text),
+        ).toEqual(['Andy: First', 'Andy: Second']);
+        expect(setRouterState).toHaveBeenLastCalledWith(
+          expect.any(String),
+          '[]',
+        );
+      } finally {
+        vi.useRealTimers();
+        await channel.disconnect();
+      }
+    });
 
-      // Should not throw, message queued for retry
-      // The queue should have the message
+    it('restores pending sends only for the original account after restart', async () => {
+      const state = new Map<string, string>();
+      vi.mocked(getRouterState).mockImplementation((key) => state.get(key));
+      vi.mocked(setRouterState).mockImplementation((key, value) => {
+        state.set(key, value);
+      });
+      const channel = new WhatsAppChannel(createTestOpts());
+      await connectChannel(channel);
+      fakeSocket.sendMessage.mockRejectedValueOnce(new Error('Offline'));
+      await channel.sendMessage('test@g.us', 'Pending');
+      await channel.disconnect();
+
+      fakeSocket = createFakeSocket();
+      fakeSocket.user.id = '4321:1@s.whatsapp.net';
+      const other = new WhatsAppChannel(createTestOpts());
+      await connectChannel(other);
+      expect(fakeSocket.sendMessage).not.toHaveBeenCalled();
+      await other.disconnect();
+
+      fakeSocket = createFakeSocket();
+      const restarted = new WhatsAppChannel(createTestOpts());
+      await connectChannel(restarted);
+      expect(fakeSocket.sendMessage).toHaveBeenCalledWith('test@g.us', {
+        text: 'Andy: Pending',
+      });
+      expect([...state.values()]).toEqual(['[]']);
+      await restarted.disconnect();
+    });
+
+    it('sends immediately after switching accounts during a pending retry', async () => {
+      const channel = new WhatsAppChannel(createTestOpts());
+      await connectChannel(channel);
+      fakeSocket.sendMessage.mockRejectedValueOnce(new Error('Offline'));
+      await channel.sendMessage('test@g.us', 'Old account');
+      await channel.disconnect();
+
+      fakeSocket = createFakeSocket();
+      fakeSocket.user.id = '4321:1@s.whatsapp.net';
+      await connectChannel(channel);
+      await channel.sendMessage('test@g.us', 'New account');
+      expect(fakeSocket.sendMessage).toHaveBeenCalledTimes(1);
+      expect(fakeSocket.sendMessage).toHaveBeenCalledWith('test@g.us', {
+        text: 'Andy: New account',
+      });
+      await channel.disconnect();
     });
 
     it('flushes multiple queued messages in order', async () => {

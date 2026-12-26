@@ -40,6 +40,13 @@ python3 scripts/get_company_us_earnings.py MDT 8 --subsegments
 python3 scripts/get_company_us_earnings.py MDT 4 --deep-dive "PFA,ablation"
 ```
 
+## Check filing coverage
+
+Compare `filings_attempted` with `filings_processed` before comparing quarters.
+Each entry in `skipped_filings` identifies the filing, the stage that failed and
+the reason. If `partially_included` is true, some facts may already be in the report.
+The report omits quarterly changes that would span a gap in cumulative figures.
+
 ## Cross-Reference: Other Skills
 
 - **Company pipeline** → use company-pipeline-breakdown (clinical trial pipeline)

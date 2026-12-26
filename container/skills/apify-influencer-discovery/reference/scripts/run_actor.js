@@ -11,7 +11,7 @@
  */
 
 import { parseArgs } from 'node:util';
-import { writeFileSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync } from 'node:fs';
 
 // User-Agent for tracking skill usage in Apify analytics
 const USER_AGENT = 'apify-agent-skills/apify-influencer-discovery-1.0.0';
@@ -19,6 +19,7 @@ const USER_AGENT = 'apify-agent-skills/apify-influencer-discovery-1.0.0';
 // Parse command-line arguments
 function parseCliArgs() {
     const options = {
+        'run-id': { type: 'string' },
         actor: { type: 'string', short: 'a' },
         input: { type: 'string', short: 'i' },
         output: { type: 'string', short: 'o' },
@@ -35,25 +36,28 @@ function parseCliArgs() {
         process.exit(0);
     }
 
-    if (!values.actor) {
-        console.error('Error: --actor is required');
-        printHelp();
-        process.exit(1);
+    const runId = values['run-id'];
+    if (runId !== undefined) {
+        if (!/^[A-Za-z0-9_-]+$/.test(runId) || values.actor || values.input) {
+            throw new Error('Use --run-id alone to resume an existing run');
+        }
+    } else if (!values.actor || !values.input) {
+        throw new Error('Provide --actor and --input, or --run-id to resume');
     }
-
-    if (!values.input) {
-        console.error('Error: --input is required');
-        printHelp();
-        process.exit(1);
+    const maxWaitSeconds = Number(values.timeout);
+    const pollIntervalSeconds = Number(values['poll-interval']);
+    for (const seconds of [maxWaitSeconds, pollIntervalSeconds]) {
+        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 2147483) {
+            throw new Error('Wait times must be whole seconds between 1 and 2147483');
+        }
     }
 
     return {
+        runId, maxWaitSeconds, pollIntervalSeconds,
         actor: values.actor,
         input: values.input,
         output: values.output,
         format: values.format || 'csv',
-        timeout: parseInt(values.timeout, 10),
-        pollInterval: parseInt(values['poll-interval'], 10),
     };
 }
 
@@ -65,8 +69,9 @@ Usage:
   node --env-file=.env scripts/run_actor.js --actor ACTOR_ID --input '{}'
 
 Options:
-  --actor, -a       Actor ID (e.g., compass/crawler-google-places) [required]
-  --input, -i       Actor input as JSON string [required]
+  --run-id          Resume polling a run instead of starting one
+  --actor, -a       Actor ID (e.g., compass/crawler-google-places) [required for new runs]
+  --input, -i       Actor input as JSON string [required for new runs]
   --output, -o      Output file path (optional - if not provided, displays quick answer)
   --format, -f      Output format: csv, json (default: csv)
   --timeout, -t     Max wait time in seconds (default: 600)
@@ -133,41 +138,36 @@ async function startActor(token, actorId, inputJson) {
     };
 }
 
-// Poll run status until complete or timeout
-async function pollUntilComplete(token, runId, timeout, interval) {
+// The local deadline stops polling. It does not stop the remote run.
+async function pollUntilComplete(token, runId, maxWaitSeconds, pollIntervalSeconds) {
     const url = `https://api.apify.com/v2/actor-runs/${runId}?token=${encodeURIComponent(token)}`;
-    const startTime = Date.now();
-    let lastStatus = null;
+    const deadline = performance.now() + maxWaitSeconds * 1000;
+    let actorStatus = 'UNKNOWN';
 
-    while (true) {
-        const response = await fetch(url);
-        if (!response.ok) {
-            const text = await response.text();
-            console.error(`Error: Failed to get run status: ${text}`);
-            process.exit(1);
+    while (performance.now() < deadline) {
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0) break;
+        const signal = AbortSignal.timeout(remaining);
+        let data;
+        try {
+            const response = await fetch(url, { signal });
+            if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+            ({ data } = await response.json());
+        } catch (err) {
+            if (signal.aborted) break;
+            throw err;
         }
-
-        const result = await response.json();
-        const status = result.data.status;
-
-        // Only print when status changes
-        if (status !== lastStatus) {
-            console.log(`Status: ${status}`);
-            lastStatus = status;
+        if (data.status !== actorStatus) {
+            actorStatus = data.status;
+            console.log(`Status: ${actorStatus}`);
         }
-
-        if (['SUCCEEDED', 'FAILED', 'ABORTED', 'TIMED-OUT'].includes(status)) {
-            return status;
+        if (['SUCCEEDED', 'FAILED', 'ABORTED', 'TIMED-OUT'].includes(actorStatus)) {
+            return { actorStatus, localWaitExpired: false, datasetId: data.defaultDatasetId };
         }
-
-        const elapsed = (Date.now() - startTime) / 1000;
-        if (elapsed > timeout) {
-            console.error(`Warning: Timeout after ${timeout}s, actor still running`);
-            return 'TIMED-OUT';
-        }
-
-        await sleep(interval * 1000);
+        const delay = Math.min(pollIntervalSeconds * 1000, deadline - performance.now());
+        if (delay > 0) await sleep(delay);
     }
+    return { actorStatus, localWaitExpired: true };
 }
 
 // Download dataset items
@@ -292,7 +292,7 @@ function reportSummary(outputPath, format) {
 
     let count;
     try {
-        const content = require('fs').readFileSync(outputPath, 'utf-8');
+        const content = readFileSync(outputPath, 'utf-8');
         if (format === 'json') {
             const data = JSON.parse(content);
             count = Array.isArray(data) ? data.length : 1;
@@ -331,20 +331,27 @@ async function main() {
         process.exit(1);
     }
 
-    // Start the actor run
-    console.log(`Starting actor: ${args.actor}`);
-    const { runId, datasetId } = await startActor(token, args.actor, args.input);
+    const run = args.runId
+        ? { runId: args.runId }
+        : await startActor(token, args.actor, args.input);
+    const { runId } = run;
     console.log(`Run ID: ${runId}`);
-    console.log(`Dataset ID: ${datasetId}`);
+    const result = await pollUntilComplete(token, runId, args.maxWaitSeconds, args.pollIntervalSeconds);
 
-    // Poll for completion
-    const status = await pollUntilComplete(token, runId, args.timeout, args.pollInterval);
-
-    if (status !== 'SUCCEEDED') {
-        console.error(`Error: Actor run ${status}`);
-        console.error(`Details: https://console.apify.com/actors/runs/${runId}`);
-        process.exit(1);
+    if (result.localWaitExpired) {
+        console.error(`Local wait expired. Last actor status: ${result.actorStatus}. Resume with --run-id ${runId}`);
+        process.exitCode = 2;
+        return;
     }
+    if (result.actorStatus !== 'SUCCEEDED') {
+        console.error(`Error: Actor run ${result.actorStatus}`);
+        console.error(`Details: https://console.apify.com/actors/runs/${runId}`);
+        process.exitCode = 1;
+        return;
+    }
+    const datasetId = result.datasetId || run.datasetId;
+    if (!datasetId) throw new Error(`Run ${runId} has no dataset`);
+    console.log(`Dataset ID: ${datasetId}`);
 
     // Determine output mode
     if (args.output) {
