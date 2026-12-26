@@ -349,6 +349,8 @@ axios.defaults.adapter = async config => {
   const body = JSON.parse(config.data || '{}');
   if (config.url.includes('drug_indication')) throw Error('upstream unavailable');
   let data = {url:config.url};
+  if (config.url.includes('/synonyms/')) data.InformationList = {Information:[{CID:1}]};
+  if (config.url.includes('/pug_view/')) data.Record = {Section:[{Heading:'Classification'}]};
   if (config.url.includes('medicines-output')) data = {data:[
     {name_of_medicine:'Demo Plus'},
     {name_of_medicine:'Demo', active_substance:'', international_non_proprietary_name_common_name:'Ibrutinib'},
