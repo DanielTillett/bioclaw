@@ -355,8 +355,12 @@ async function invoke(client, server, schema, [name, args, accept]) {
     Object.keys(args).some((k) => !Object.hasOwn(schema.properties, k))
   )
     throw Error('missing tool or invalid input');
+  // Allow for PubChem backoff or a slow Public Search session and document.
+  const publicSearch =
+    server === 'patents' && args.method?.startsWith('ppubs_');
+  const timeout = server === 'cdc' || server === 'eu_filings' ? 75000 : 45000;
   const result = await client.callTool({ name, arguments: args }, undefined, {
-    timeout: server === 'cdc' || server === 'eu_filings' ? 75000 : 45000,
+    timeout: publicSearch || server === 'pubchem' ? 120000 : timeout,
   });
   const text = result.content.map((part) => part.text).join('\n');
   if (result.isError) {
@@ -462,7 +466,8 @@ async function check(server, config, allowedTools, record) {
       } catch (error) {
         record('FAIL', server, name, error.message);
       }
-      if (!offline && tests.length > 1) await pause(420);
+      if (!offline && tests.length > 1)
+        await pause(server === 'pubchem' ? 2500 : 420);
     }
     return schemas.size;
   } finally {

@@ -36,6 +36,8 @@ npm run test:live-methods -- nanoclaw-agent-mcp:my-tag
 
 The method check also reads test fixtures from `depmap-mcp-server`, `hmdb-mcp-server`, `sec-mcp`, `financials-mcp` and `eu-filings-mcp-server`. Keep them beside BioClaw or set `MCP_REPO_ROOT` to their common parent directory.
 
+The live checks allow up to 120 seconds for each USPTO Public Search or PubChem operation. This covers slow USPTO sessions and PubChem retry delays. The runner waits 2.5 seconds between PubChem checks. Avoid running several copies together because they share the provider’s usage limits.
+
 ## Interpret the results
 
 The first phase runs 92 checks with networking disabled. These cover licensed data, restricted providers, credentials, fixed filing totals and unavailable ESG data. The second phase runs 399 checks without fixtures, including local calculations and live public requests. Some test cases deliberately expect no matches.
