@@ -27,5 +27,8 @@ export function splitServerEnv(
   if (NCBI_EMAIL) ncbiEnv.NCBI_EMAIL = NCBI_EMAIL;
   const financialsEnv: Record<string, string> = {};
   if (FRED_API_KEY) financialsEnv.FRED_API_KEY = FRED_API_KEY;
-  return { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv };
+  const secEnv: Record<string, string> = {};
+  // The public EDGAR contact is also needed by Python skills and their child servers.
+  if (sdkEnv.SEC_USER_AGENT) secEnv.SEC_USER_AGENT = sdkEnv.SEC_USER_AGENT;
+  return { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv, secEnv };
 }

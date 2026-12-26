@@ -25,7 +25,7 @@ MCP_SERVERS=(
   fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem
   biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome
   kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal
-  bindingdb geo ncbi financials clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex
+  bindingdb geo ncbi financials sec clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex
 )
 
 echo "=== Staging MCP server build artifacts ==="

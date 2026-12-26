@@ -366,6 +366,7 @@ function readSecrets(): Record<string, string> {
     'COSMIC_PASSWORD',
     'NCBI_EMAIL',
     'FRED_API_KEY',
+    'SEC_USER_AGENT',
   ]);
 }
 

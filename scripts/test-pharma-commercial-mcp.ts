@@ -15,7 +15,7 @@ import { decodeToolResult, checkTrials } from "./pharma-mcp-checks.js";
 const HOME = process.env.HOME!;
 const MCP_SERVERS: Record<string, string> = {
   financials: process.env.FINANCIALS_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../../financials-mcp"),
-  sec: process.env.SEC_MCP_SERVER_PATH || path.join(HOME, "code", "sec-mcp-server"),
+  sec: process.env.SEC_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../../sec-mcp"),
   fda: process.env.FDA_MCP_SERVER_PATH || path.resolve(import.meta.dirname, "../container/fda-mcp"),
   medicare: process.env.MEDICARE_MCP_SERVER_PATH || path.resolve("..", "medicare-mcp"),
   medicaid: process.env.MEDICAID_MCP_SERVER_PATH || path.resolve("..", "medicaid-mcp-server"),
@@ -35,6 +35,7 @@ function createClient(name: string): Promise<McpClient> {
     const serverPath = MCP_SERVERS[name];
     const env = { ...process.env, NODE_ENV: "test" } as NodeJS.ProcessEnv;
     if (name !== "financials") delete env.FRED_API_KEY;
+    if (name !== "sec") delete env.SEC_USER_AGENT;
     const proc = spawn("node", [path.join(serverPath, "build", "index.js")], {
       cwd: serverPath, stdio: ["pipe", "pipe", "pipe"], env,
     });
@@ -123,9 +124,9 @@ async function testFinancialAnalyst(c: Record<string, McpClient>): Promise<void>
   }
 
   await test("pharma-financial", "SEC EDGAR: Pfizer XBRL financials", async () => {
-    const r = (await callTool(c.sec, "sec-edgar", { method: "get_company_facts", ticker: "PFE" })) as unknown;
-    if (!r) throw new Error("No SEC data");
-    return `PFE SEC XBRL — structured revenue, R&D, SG&A from 10-K filings`;
+    const r = (await callTool(c.sec, "sec-edgar", { method: "get_company_facts", cik_or_ticker: "PFE" })) as { facts?: Record<string, unknown> };
+    if (!r?.facts?.["us-gaap"]) throw new Error("No US GAAP facts");
+    return `Pfizer XBRL company facts returned`;
   });
 
   await test("pharma-financial", "Medicare: Eliquis drug spending", async () => {
@@ -140,16 +141,16 @@ async function testFinancialAnalyst(c: Record<string, McpClient>): Promise<void>
 async function testDealValuation(c: Record<string, McpClient>): Promise<void> {
   console.log("\n─── pharma-deal-valuation ───");
 
-  await test("pharma-deal", "SEC: Seagen 8-K filings (Pfizer acquisition)", async () => {
-    const r = (await callTool(c.sec, "sec-edgar", { method: "search_companies", query: "Seagen" })) as unknown;
-    if (!r) throw new Error("No SEC results");
-    return `Seagen found in SEC EDGAR — access 8-K deal announcement filings`;
+  await test("pharma-deal", "SEC: Find Pfizer", async () => {
+    const r = (await callTool(c.sec, "sec-edgar", { method: "search_companies", query: "Pfizer" })) as { companies?: { ticker: string }[] };
+    if (!r?.companies?.some(row => row.ticker === "PFE")) throw new Error("Missing PFE in SEC results");
+    return "Pfizer found in SEC company tickers";
   });
 
-  await test("pharma-deal", "SEC: Seagen filing history for deal terms", async () => {
-    const r = (await callTool(c.sec, "sec-edgar", { method: "get_company_submissions", ticker: "SGEN" })) as unknown;
-    if (!r) throw new Error("No submissions");
-    return `Seagen filings — filter for 8-K material agreements containing deal terms`;
+  await test("pharma-deal", "SEC: Pfizer 8-K filing history", async () => {
+    const r = (await callTool(c.sec, "sec-edgar", { method: "get_company_submissions", cik_or_ticker: "PFE" })) as { recentFilings?: { form: string }[] };
+    if (!r?.recentFilings?.some(row => row.form === "8-K")) throw new Error("No 8-K filings");
+    return "Pfizer 8-K filings returned";
   });
 
   await test("pharma-deal", "Target financials for due diligence (Moderna)", async () => {
@@ -279,10 +280,10 @@ async function testPatentAnalyst(c: Record<string, McpClient>): Promise<void> {
     return `Pembrolizumab DrugBank — formulation/delivery context for patent scope analysis`;
   });
 
-  await test("pharma-patent", "SEC: Merck filing for patent/IP disclosures", async () => {
-    const r = (await callTool(c.sec, "sec-edgar", { method: "search_companies", query: "Merck" })) as unknown;
-    if (!r) throw new Error("No SEC data");
-    return `Merck SEC EDGAR — 10-K IP section for patent risk disclosures`;
+  await test("pharma-patent", "SEC: Find Merck", async () => {
+    const r = (await callTool(c.sec, "sec-edgar", { method: "search_companies", query: "Merck" })) as { companies?: { ticker: string }[] };
+    if (!r?.companies?.some(row => row.ticker === "MRK")) throw new Error("Missing MRK in SEC results");
+    return "Merck found in SEC company tickers";
   });
 }
 

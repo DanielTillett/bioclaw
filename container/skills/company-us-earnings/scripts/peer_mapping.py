@@ -13,12 +13,16 @@ Fallback strategy (SEC SIC codes):
 No hardcoded peer lists - all peer data comes from external APIs at runtime.
 """
 
-import sys
+import http.client
+import logging
 import os
 import re
+import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+
+LOOKUP_ERRORS = (OSError, http.client.HTTPException, RuntimeError, ET.ParseError, ValueError, AttributeError, LookupError, TypeError)
 
 # Path setup for imports
 _this_file = os.path.abspath(__file__)
@@ -32,7 +36,7 @@ sys.path.insert(0, _claude_dir)
 # No direct imports from mcp.servers.* allowed
 
 
-def _local_search_companies_by_sic(sic_code: str, max_results: int = 40, mcp_funcs: dict = None) -> dict:
+def _local_search_companies_by_sic(sic_code: str, max_results: int = 40, mcp_funcs: dict | None = None) -> dict:
     """Local implementation of SEC SIC search as fallback."""
     SEC_RATE_LIMIT_DELAY = 0.17
 
@@ -49,7 +53,7 @@ def _local_search_companies_by_sic(sic_code: str, max_results: int = 40, mcp_fun
         req = urllib.request.Request(
             url,
             headers={
-                'User-Agent': 'CompanyEarningsBot/1.0 (support@example.com)',
+                'User-Agent': (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp'),
                 'Accept': 'application/atom+xml',
             }
         )
@@ -89,8 +93,8 @@ def _local_search_companies_by_sic(sic_code: str, max_results: int = 40, mcp_fun
                         tickers = submissions.get('tickers', [])
                         if tickers:
                             ticker = tickers[0]
-            except Exception:
-                pass
+            except LOOKUP_ERRORS as error:
+                logging.getLogger(__name__).debug("SEC ticker lookup failed: %s", error)
 
             companies.append({
                 'cik': cik,
@@ -101,12 +105,12 @@ def _local_search_companies_by_sic(sic_code: str, max_results: int = 40, mcp_fun
             })
 
         return {'companies': companies, 'sic_code': sic_code, 'total_found': len(companies)}
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         return {'companies': [], 'sic_code': sic_code, 'total_found': 0, 'error': str(e)}
 
 
 def get_peers_from_sec_sic(sic_code: str, exclude_ticker: str, max_peers: int = 7,
-                           use_broad_search: bool = True, mcp_funcs: dict = None) -> list:
+                           use_broad_search: bool = True, mcp_funcs: dict | None = None) -> list:
     """Get peer company tickers from SEC using SIC code search.
 
     This is the primary method for finding peer companies - uses SEC's official
@@ -147,10 +151,9 @@ def get_peers_from_sec_sic(sic_code: str, exclude_ticker: str, max_peers: int = 
     def add_companies(companies: list):
         for company in companies:
             ticker = company.get('ticker')
-            if ticker and ticker.upper() not in seen_tickers:
-                if not exclude_upper or ticker.upper() != exclude_upper:
-                    all_peer_tickers.append(ticker)
-                    seen_tickers.add(ticker.upper())
+            if ticker and ticker.upper() not in seen_tickers and ticker.upper() != exclude_upper:
+                all_peer_tickers.append(ticker)
+                seen_tickers.add(ticker.upper())
 
     # First: Search by exact 4-digit SIC code
     companies = search_sic(sic_code, max_results=max_peers * 5)
@@ -175,7 +178,7 @@ def get_peers_from_sec_sic(sic_code: str, exclude_ticker: str, max_peers: int = 
     return all_peer_tickers[:max_peers]
 
 
-def get_company_sic(ticker: str, mcp_funcs: dict = None) -> dict:
+def get_company_sic(ticker: str, mcp_funcs: dict | None = None) -> dict:
     """Get SIC code and industry description for a company from SEC EDGAR.
 
     Args:
@@ -203,11 +206,11 @@ def get_company_sic(ticker: str, mcp_funcs: dict = None) -> dict:
             'sic_description': submissions.get('sicDescription'),
             'company_name': submissions.get('name'),
         }
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         return {'sic': None, 'sic_description': None, 'company_name': None, 'error': str(e)}
 
 
-def validate_yahoo_peers(ticker: str, yahoo_peers: list, ticker_sic: str = None, mcp_funcs: dict = None) -> dict:
+def validate_yahoo_peers(ticker: str, yahoo_peers: list, ticker_sic: str | None = None, mcp_funcs: dict | None = None) -> dict:
     """Validate Yahoo Finance peers by checking their SIC codes.
 
     Filters out peers that are in completely different industries.
@@ -299,7 +302,7 @@ def validate_yahoo_peers(ticker: str, yahoo_peers: list, ticker_sic: str = None,
     }
 
 
-def get_peers_from_disfold(company_name: str, ticker: str, max_peers: int = 5, mcp_funcs: dict = None) -> dict:
+def get_peers_from_disfold(company_name: str, ticker: str, max_peers: int = 5, mcp_funcs: dict | None = None) -> dict:
     """Get peer companies from Disfold (market-cap ranked, same industry).
 
     This is the PRIMARY method for finding peer companies. Disfold provides:
@@ -359,7 +362,7 @@ def get_peers_from_disfold(company_name: str, ticker: str, max_peers: int = 5, m
                 'source': 'disfold',
             }
 
-    except Exception as e:
+    except LOOKUP_ERRORS as e:
         return {
             'peers': [],
             'peer_details': [],
@@ -376,9 +379,9 @@ def get_peers_from_disfold(company_name: str, ticker: str, max_peers: int = 5, m
     }
 
 
-def get_peers_for_ticker(ticker: str, company_name: str = None, sic_code: str = None,
-                         sic_description: str = None, yahoo_peers: list = None,
-                         max_peers: int = 5, mcp_funcs: dict = None) -> dict:
+def get_peers_for_ticker(ticker: str, company_name: str | None = None, sic_code: str | None = None,
+                         sic_description: str | None = None, yahoo_peers: list | None = None,
+                         max_peers: int = 5, mcp_funcs: dict | None = None) -> dict:
     """Get peer companies for a given ticker.
 
     Strategy (in order of preference):

@@ -10,6 +10,7 @@ import http.client
 import logging
 import os
 import sys
+import zlib
 
 # Add parent directories to path for imports
 _script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -522,8 +523,8 @@ def get_sec_company_tickers() -> dict[str, Any]:
         req = urllib.request.Request(
             url,
             headers={
-                'User-Agent': 'Drug Sales Forecasting Tool contact@example.com',
-                'Accept-Encoding': 'gzip, deflate',
+                'User-Agent': (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp'),
+                'Accept-Encoding': 'gzip',
                 'Accept': 'application/json'
             }
         )
@@ -535,10 +536,12 @@ def get_sec_company_tickers() -> dict[str, Any]:
             if raw_data[:2] == b'\x1f\x8b':  # gzip magic bytes
                 raw_data = gzip.decompress(raw_data)
             data = json.loads(raw_data.decode('utf-8'))
+            if not isinstance(data, dict):
+                return {}
             _SEC_TICKERS_CACHE = data
             _SEC_TICKERS_CACHE_TIME = _time.time()
             return data
-    except LOOKUP_ERRORS as e:
+    except LOOKUP_ERRORS + (EOFError, zlib.error) as e:
         print(f"    Warning: Failed to fetch SEC tickers: {e}")
         return {}
 
@@ -552,57 +555,42 @@ def lookup_company_in_sec_tickers(company_name: str) -> tuple | None:
     if not tickers_data:
         return None
 
-    # Normalize search term
-    search_name = company_name.upper().strip()
+    def normalize_company_name(name: str) -> str:
+        words = name.upper().replace(',', ' ').replace('.', '').replace('-', ' ').split()
+        while words and words[-1] in {'INC', 'CORP', 'LLC', 'LTD', 'CO', 'A/S', 'AS', 'SA', 'PLC'}:
+            words.pop()
+        return ' '.join(words)
 
-    # Remove common suffixes for matching
-    for suffix in [' PHARMACEUTICALS', ' THERAPEUTICS', ' BIOSCIENCES', ' BIOPHARMA',
-                   ' BIOTHERAPEUTICS', ' BIOTECHNOLOGY', ' BIOTECH', ' INC', ' CORP',
-                   ' LLC', ' LTD', ' CO', ' SCIENCES', ' MEDICAL', ' HEALTH',
-                   ' INC.', ' CORP.', ' LLC.', ' LTD.', ' A/S', ' AS', ' S.A.', ' PLC']:
-        search_name = search_name.replace(suffix, '')
-    search_name = search_name.strip()
-
-    best_match = None
-    best_score = 0
-
+    # Do not assign a different issuer just because it shares the first word.
+    query = company_name.strip().upper()
+    search_name = normalize_company_name(query)
+    if not search_name:
+        return None
+    matches = {}
     for company in tickers_data.values():
-        sec_title = company.get('title', '').upper()
-        sec_ticker = company.get('ticker', '')
-        sec_cik = str(company.get('cik_str', ''))
+        if not isinstance(company, dict) or not company.get('cik_str') or not company.get('ticker'):
+            continue
+        title = str(company.get('title') or '').strip().upper()
+        ticker = company['ticker']
+        cik = str(company['cik_str']).zfill(10)
+        if query == ticker.upper():
+            return cik, ticker
+        normal = normalize_company_name(title)
+        if query == title:
+            score = 3
+        elif search_name == normal:
+            score = 2
+        elif normal.startswith(search_name + ' '):
+            score = 1
+        else:
+            continue
+        matches.setdefault(score, {}).setdefault(cik, ticker)
 
-        # Normalize SEC title
-        normalized_title = sec_title
-        for suffix in [' PHARMACEUTICALS', ' THERAPEUTICS', ' BIOSCIENCES', ' BIOPHARMA',
-                       ' BIOTHERAPEUTICS', ' BIOTECHNOLOGY', ' BIOTECH', ' INC', ' CORP',
-                       ' LLC', ' LTD', ' CO', ' SCIENCES', ' MEDICAL', ' HEALTH',
-                       ' INC.', ' CORP.', ' LTD.', ' LLC.', ' A/S', ' AS', ' S.A.', ' PLC']:
-            normalized_title = normalized_title.replace(suffix, '')
-        normalized_title = normalized_title.strip()
-
-        # Exact match (highest priority)
-        if normalized_title == search_name:
-            return (sec_cik.zfill(10), sec_ticker)
-
-        # Match if first word matches and has good overlap
-        search_words = search_name.split()
-        title_words = normalized_title.split()
-
-        if search_words and title_words:
-            if search_words[0] == title_words[0]:
-                # Exact first word match
-                score = 100 + len(search_words[0])
-                if score > best_score:
-                    best_score = score
-                    best_match = (sec_cik.zfill(10), sec_ticker)
-            elif search_words[0] in normalized_title or normalized_title.startswith(search_words[0]):
-                # Partial match
-                score = 50
-                if score > best_score:
-                    best_score = score
-                    best_match = (sec_cik.zfill(10), sec_ticker)
-
-    return best_match
+    if matches:
+        best = matches[max(matches)]
+        if len(best) == 1:
+            return next(iter(best.items()))
+    return None
 
 
 def search_manufacturer_ticker(manufacturer_name: str, mcp_funcs: dict[str, Any] | None = None) -> str | None:
@@ -642,13 +630,22 @@ def search_manufacturer_ticker(manufacturer_name: str, mcp_funcs: dict[str, Any]
                 # Check for errors
                 if result and not result.get('error'):
                     data = result.get('data', result)
-                    companies = data.get('companies', data.get('results', []))
+                    companies = data.get('companies', data.get('results', [])) if isinstance(data, dict) else data
 
-                    if companies and isinstance(companies, list):
-                        company = companies[0]
-                        ticker = company.get('ticker', company.get('symbol'))
-                        if ticker:
-                            return ticker
+                    if isinstance(companies, list) and companies:
+                        exact = [row for row in companies if isinstance(row, dict) and
+                                 manufacturer_name.casefold() in {str(row.get(k, '')).casefold()
+                                                                  for k in ('title', 'ticker', 'name')}]
+                        issuers = {}
+                        for row in exact or companies:
+                            if not isinstance(row, dict):
+                                continue
+                            ticker = row.get('ticker') or row.get('symbol')
+                            if ticker:
+                                key = str(row['cik']).zfill(10) if row.get('cik') else ticker
+                                issuers.setdefault(key, ticker)
+                        if len(issuers) == 1:
+                            return next(iter(issuers.values()))
             except LOOKUP_ERRORS as error:
                 logger.debug("Optional lookup failed: %s", error)
 

@@ -376,7 +376,7 @@ async function runQuery(
   sessionId: string | undefined,
   mcpServerPath: string,
   containerInput: ContainerInput,
-  { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv }: ReturnType<typeof splitServerEnv>,
+  { sdkEnv, openalexEnv, cosmicEnv, ncbiEnv, financialsEnv, secEnv }: ReturnType<typeof splitServerEnv>,
   resumeAt?: string,
 ): Promise<{ newSessionId?: string; lastAssistantUuid?: string; closedDuringQuery: boolean }> {
   const stream = new MessageStream();
@@ -505,6 +505,7 @@ async function runQuery(
         'mcp__geo__*',
         'mcp__ncbi__*',
         'mcp__financials__*',
+        'mcp__sec__*',
         'mcp__clinpgx__*',
         'mcp__monarch__*',
         'mcp__jaspar__*',
@@ -744,6 +745,13 @@ async function runQuery(
             command: 'node',
             args: ['/tmp/financials-mcp-server/build/index.js'],
             env: financialsEnv,
+          },
+        } : {}),
+        ...(fs.existsSync('/tmp/sec-mcp-server/build/index.js') ? {
+          sec: {
+            command: 'node',
+            args: ['/tmp/sec-mcp-server/build/index.js'],
+            env: secEnv,
           },
         } : {}),
         ...(fs.existsSync('/tmp/clinpgx-mcp-server/build/index.js') ? {

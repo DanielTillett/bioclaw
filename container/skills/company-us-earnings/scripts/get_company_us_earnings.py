@@ -87,6 +87,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import ExitStack
 from typing import Any
 
 # Path setup for imports (works from any working directory)
@@ -205,6 +206,27 @@ def get_company_us_earnings(
         }
     """
 
+    if not mcp_funcs:
+        with ExitStack() as stack:
+            try:
+                _sec_client = stack.enter_context(McpClient("sec"))
+                _fin_client = stack.enter_context(McpClient("financials"))
+            except LOOKUP_ERRORS as error:
+                return {'error': f'MCP servers not available: {error}', 'ticker': ticker}
+
+            mcp_funcs = {
+                'sec_get_cik': lambda **kw: _sec_client.call("sec-edgar", method="get_company_cik", **kw),
+                'sec_get_filing': lambda **kw: _sec_client.call("sec-edgar", method="get_company_submissions", **kw),
+                'sec_get_facts': lambda **kw: _sec_client.call("sec-edgar", method="get_company_facts", **kw),
+                'sec_get_dimensional': lambda **kw: _sec_client.call("sec-edgar", method="get_dimensional_facts", **kw),
+                'sec_filter_filings': lambda **kw: _sec_client.call("sec-edgar", method="filter_filings", **kw),
+                'sec_build_fact_table': lambda **kw: _sec_client.call("sec-edgar", method="build_fact_table", **kw),
+                'financials_lookup': lambda **kw: _fin_client.call("financial-intelligence", **kw),
+            }
+            return get_company_us_earnings(
+                ticker, quarters, use_subsegments, deep_dive_concepts, progress_callback, mcp_funcs
+            )
+
     # Normalize deep_dive_concepts parameter (handle string input from UI)
     if deep_dive_concepts is not None:
         if isinstance(deep_dive_concepts, str):
@@ -224,26 +246,6 @@ def get_company_us_earnings(
 
     # Step 1: Get CIK
     print(f"\nStep 1: Looking up CIK for {ticker}...")
-
-    # BioClaw adaptation: if no mcp_funcs injected, create from McpClient
-    if not mcp_funcs:
-        try:
-            _sec_client = McpClient("sec")
-            _sec_client.connect()
-            _fin_client = McpClient("financials")
-            _fin_client.connect()
-        except LOOKUP_ERRORS as e:
-            return {'error': f'MCP servers not available: {e}', 'ticker': ticker}
-
-        mcp_funcs = {
-            'sec_get_cik': lambda **kw: _sec_client.call("sec-edgar", method="get_company_cik", **kw),
-            'sec_get_filing': lambda **kw: _sec_client.call("sec-edgar", method="get_company_submissions", **kw),
-            'sec_get_facts': lambda **kw: _sec_client.call("sec-edgar", method="get_company_facts", **kw),
-            'sec_get_dimensional': lambda **kw: _sec_client.call("sec-edgar", method="get_dimensional_facts", **kw),
-            'sec_filter_filings': lambda **kw: _sec_client.call("sec-edgar", method="filter_filings", **kw),
-            'sec_build_fact_table': lambda **kw: _sec_client.call("sec-edgar", method="build_fact_table", **kw),
-            'financials_lookup': lambda **kw: _fin_client.call("financial-intelligence", **kw),
-        }
 
     get_cik = mcp_funcs.get('sec_get_cik')
     if not get_cik:
@@ -269,8 +271,16 @@ def get_company_us_earnings(
             'ticker': ticker
         }
 
-    submissions_for_name = get_submissions(cik_or_ticker=cik)
-    company_name = submissions_for_name.get('name', ticker)
+    submissions = get_submissions(cik_or_ticker=cik)
+    if 'error' in submissions:
+        return {
+            'error': f'Could not get submissions for {ticker}',
+            'company': ticker,
+            'ticker': ticker,
+            'cik': cik
+        }
+
+    company_name = submissions.get('name', ticker)
     print(f"✓ Found: {company_name} (CIK: {cik})")
 
     financials_lookup = mcp_funcs.get('financials_lookup')
@@ -349,15 +359,6 @@ def get_company_us_earnings(
     # Step 2: Get recent 10-Q, 10-K, and 20-F filings
     tracker.start_step('filings', f"Fetching filings for {company_name}...")
     print(f"\nStep 2: Fetching recent filings for {company_name}...")
-    submissions = get_submissions(cik_or_ticker=cik)
-
-    if 'error' in submissions:
-        return {
-            'error': f'Could not get submissions for {ticker}',
-            'company': company_name,
-            'ticker': ticker,
-            'cik': cik
-        }
 
     # Extract fiscal year end (format: MMDD, e.g., '0424' for April 24)
     fiscal_year_end = submissions.get('fiscalYearEnd') or '1231'  # Handle explicit None
@@ -659,24 +660,24 @@ def get_company_us_earnings(
         tracker.report_filing_progress(filing_idx, len(target_filings))
 
         # Construct XBRL instance document URL
-        cik_padded = cik.zfill(10)
+        archive_cik = int(cik)
         accession = filing['accession']
         primary_doc = filing['primary_doc']
 
         # Find the XML instance document (usually ends with .xml or .htm)
-        if primary_doc.endswith('.htm'):
-            xml_filename = primary_doc.replace('.htm', '_htm.xml')
+        if primary_doc.lower().endswith(('.htm', '.html')):
+            xml_filename = primary_doc.replace('.', '_') + '.xml'
         else:
             xml_filename = primary_doc
 
-        url = f"https://www.sec.gov/Archives/edgar/data/{cik_padded}/{accession}/{xml_filename}"
+        url = f"https://www.sec.gov/Archives/edgar/data/{archive_cik}/{accession}/{xml_filename}"
 
         print(f"  Downloading {filing['form']} from {filing['filing_date']}...")
 
         try:
             # SEC requires User-Agent with email
             req = urllib.request.Request(url, headers={
-                'User-Agent': 'Research/Analysis pharma-research@example.com'
+                'User-Agent': (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp')
             })
 
             # Rate limiting: SEC allows max 10 req/sec
@@ -2646,49 +2647,6 @@ def get_company_us_earnings(
 
 
 
-
-
-def _build_cli_mcp_funcs():
-    """Build MCP functions dict for CLI execution."""
-    import importlib.util
-
-    def _load_mcp(name, path):
-        spec = importlib.util.spec_from_file_location(name, path,
-            submodule_search_locations=[os.path.dirname(path)])
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod  # Register before exec so relative imports work
-        try:
-            spec.loader.exec_module(mod)
-        except LOOKUP_ERRORS:
-            sys.modules.pop(name, None)
-            raise
-        return mod
-
-    sec_mod = _load_mcp('sec_edgar_mcp', os.path.join(_claude_dir, 'mcp', 'servers', 'sec_edgar_mcp', '__init__.py'))
-    fin_mod = _load_mcp('financials_mcp', os.path.join(_claude_dir, 'mcp', 'servers', 'financials_mcp', '__init__.py'))
-
-    def sec_get_cik_wrapper(**kw):
-        return sec_mod.get_company_cik(**kw)
-
-    def sec_get_filing_wrapper(**kw):
-        return sec_mod.get_company_submissions(**kw)
-
-    def sec_search_by_sic_wrapper(*args, **kw):
-        return sec_mod.search_companies_by_sic(*args, **kw)
-
-    def financials_lookup_wrapper(**kw):
-        return fin_mod.financial_intelligence(**kw)
-
-    def disfold_get_peers_wrapper(company_name, max_peers=10, us_only=True):
-        return fin_mod.get_peers_with_tickers(company_name=company_name, max_peers=max_peers, us_only=us_only)
-
-    return {
-        'sec_get_cik': sec_get_cik_wrapper,
-        'sec_get_filing': sec_get_filing_wrapper,
-        'sec_search_by_sic': sec_search_by_sic_wrapper,
-        'financials_lookup': financials_lookup_wrapper,
-        'disfold_get_peers': disfold_get_peers_wrapper,
-    }
 
 
 if __name__ == "__main__":

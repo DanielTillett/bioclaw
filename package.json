@@ -17,6 +17,7 @@
     "auth": "tsx src/whatsapp-auth.ts",
     "test": "vitest run",
     "test:financials": "node --import tsx --test scripts/financials-env.test.ts && python3 -B scripts/test-financials.py -v",
+    "test:sec": "node --import tsx --test scripts/sec-env.test.ts && python3 -B scripts/test-sec.py -v",
     "test:ncbi": "python3 -B scripts/test-ncbi.py -v",
     "test:healthcare": "python3 -B scripts/test-healthcare.py -v",
     "test:pharmacogenomics": "python3 -B scripts/test-pharmacogenomics.py -v",

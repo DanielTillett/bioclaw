@@ -59,7 +59,9 @@ Pass a `method` and a ticker in `symbol`. Check the reported currency, dates and
 
 Use comma-separated symbols for `stock_correlation`. It measures returns over matching adjusted price dates. For `stock_screener`, pass a JSON string in `symbol`, for example `{"symbols":["PFE","MRK"],"minDividendYield":2}`. Yield thresholds are percentage points. Omit `symbol` for `market_indices` and `economic_indicators`. FRED observations require `FRED_API_KEY`. Treat missing observations as unavailable.
 
-### `mcp__sec__sec_edgar` (SEC EDGAR — Company Filings)
+### `mcp__sec__sec-edgar` (SEC EDGAR — Company Filings)
+
+Use `query` for searches and `cik_or_ticker` for company requests. Pass `recentFilings` as `filings` to filter by `form_type`. For a specific filing, pass its `accessionNumber` as `accession_number` with `search_criteria` to `get_dimensional_facts`. Check the period, unit and dimensions before comparing figures.
 
 | Method | Financial analysis use |
 |--------|----------------------|

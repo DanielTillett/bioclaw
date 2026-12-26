@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 SEC company lookup utilities for SWOT analysis.
 
@@ -9,24 +8,26 @@ This module provides functions for:
 """
 
 import gzip
+import http.client
 import json
+import os
 import time
 import urllib.request
-from typing import Any, Dict, Optional, Tuple
+import zlib
+from typing import Any
 
 from swot_constants import COMPANY_SUFFIXES
-
 
 # ============================================================================
 # SEC Company Tickers Cache
 # ============================================================================
 
-_SEC_TICKERS_CACHE: Optional[Dict[str, Any]] = None
-_SEC_TICKERS_CACHE_TIME: Optional[float] = None
+_SEC_TICKERS_CACHE: dict[str, Any] | None = None
+_SEC_TICKERS_CACHE_TIME: float | None = None
 _SEC_TICKERS_CACHE_TTL = 3600  # Cache for 1 hour
 
 
-def get_sec_company_tickers() -> Dict[str, Any]:
+def get_sec_company_tickers() -> dict[str, Any]:
     """Fetch and cache SEC company_tickers.json for CIK/ticker lookup.
 
     Returns:
@@ -35,17 +36,16 @@ def get_sec_company_tickers() -> Dict[str, Any]:
     global _SEC_TICKERS_CACHE, _SEC_TICKERS_CACHE_TIME
 
     # Check cache validity
-    if _SEC_TICKERS_CACHE and _SEC_TICKERS_CACHE_TIME:
-        if time.time() - _SEC_TICKERS_CACHE_TIME < _SEC_TICKERS_CACHE_TTL:
-            return _SEC_TICKERS_CACHE
+    if _SEC_TICKERS_CACHE and time.time() - _SEC_TICKERS_CACHE_TIME < _SEC_TICKERS_CACHE_TTL:
+        return _SEC_TICKERS_CACHE
 
     try:
         url = "https://www.sec.gov/files/company_tickers.json"
         req = urllib.request.Request(
             url,
             headers={
-                'User-Agent': 'Company Research Tool contact@example.com',
-                'Accept-Encoding': 'gzip, deflate',
+                'User-Agent': (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp'),
+                'Accept-Encoding': 'gzip',
                 'Accept': 'application/json'
             }
         )
@@ -55,10 +55,12 @@ def get_sec_company_tickers() -> Dict[str, Any]:
             if raw_data[:2] == b'\x1f\x8b':  # gzip magic number
                 raw_data = gzip.decompress(raw_data)
             data = json.loads(raw_data.decode('utf-8'))
+            if not isinstance(data, dict):
+                return {}
             _SEC_TICKERS_CACHE = data
             _SEC_TICKERS_CACHE_TIME = time.time()
             return data
-    except Exception as e:
+    except (OSError, http.client.HTTPException, EOFError, ValueError, zlib.error) as e:
         print(f"   Warning: Failed to fetch SEC tickers: {e}")
         return {}
 
@@ -78,7 +80,7 @@ def normalize_company_name(name: str) -> str:
     # SEC entries like "BEIGENE, LTD." need comma/period removal to match "BeiGene"
     normalized = normalized.replace('-', ' ')
     normalized = normalized.replace(',', ' ')
-    normalized = normalized.replace('.', ' ')
+    normalized = ' '.join(normalized.replace('.', ' ').split())
 
     # Remove common suffixes for matching (word-boundary safe)
     # Sort by length descending so longer suffixes match first
@@ -95,7 +97,7 @@ def normalize_company_name(name: str) -> str:
     return normalized
 
 
-def lookup_company_in_sec_tickers(company_name: str) -> Optional[Tuple[str, str]]:
+def lookup_company_in_sec_tickers(company_name: str) -> tuple[str, str] | None:
     """
     Look up company in SEC tickers JSON by name.
 
@@ -103,7 +105,7 @@ def lookup_company_in_sec_tickers(company_name: str) -> Optional[Tuple[str, str]
     - Exact normalized name match (highest priority)
     - All words match (high priority)
     - First word exact match (medium priority)
-    - Partial/prefix match (low priority)
+    - Unique whole-word prefix match (low priority)
 
     Args:
         company_name: Company name to search for
@@ -115,51 +117,33 @@ def lookup_company_in_sec_tickers(company_name: str) -> Optional[Tuple[str, str]
     if not tickers_data:
         return None
 
-    # Normalize search term
-    search_name = normalize_company_name(company_name)
+    # Do not assign a different issuer just because it shares the first word.
+    query = company_name.strip().upper()
+    search_name = normalize_company_name(query)
+    if not search_name:
+        return None
+    matches = {}
+    for company in tickers_data.values():
+        if not isinstance(company, dict) or not company.get('cik_str') or not company.get('ticker'):
+            continue
+        title = str(company.get('title') or '').strip().upper()
+        ticker = company['ticker']
+        cik = str(company['cik_str']).zfill(10)
+        if query == ticker.upper():
+            return cik, ticker
+        normal = normalize_company_name(title)
+        if query == title:
+            score = 3
+        elif search_name == normal:
+            score = 2
+        elif normal.startswith(search_name + ' '):
+            score = 1
+        else:
+            continue
+        matches.setdefault(score, {}).setdefault(cik, ticker)
 
-    best_match = None
-    best_score = 0
-
-    for key, company in tickers_data.items():
-        sec_title = company.get('title', '').upper()
-        sec_ticker = company.get('ticker', '')
-        sec_cik = str(company.get('cik_str', ''))
-
-        # Normalize SEC title
-        normalized_title = normalize_company_name(sec_title)
-
-        # Exact match (highest priority)
-        if normalized_title == search_name:
-            return (sec_cik.zfill(10), sec_ticker)
-
-        # Match if first word matches and second word starts with same letter
-        search_words = search_name.split()
-        title_words = normalized_title.split()
-
-        if search_words and title_words:
-            # For multi-word names, check if all search words appear in title
-            if len(search_words) > 1:
-                all_words_match = all(sw in title_words for sw in search_words)
-                if all_words_match:
-                    # All words match - very high score
-                    score = 200 + len(search_words)
-                    if score > best_score:
-                        best_score = score
-                        best_match = (sec_cik.zfill(10), sec_ticker)
-                    continue
-
-            if search_words[0] == title_words[0]:
-                # Exact first word match
-                score = 100 + len(search_words[0])
-                if score > best_score:
-                    best_score = score
-                    best_match = (sec_cik.zfill(10), sec_ticker)
-            elif search_words[0] in normalized_title or normalized_title.startswith(search_words[0]):
-                # Partial match
-                score = 50
-                if score > best_score:
-                    best_score = score
-                    best_match = (sec_cik.zfill(10), sec_ticker)
-
-    return best_match
+    if matches:
+        best = matches[max(matches)]
+        if len(best) == 1:
+            return next(iter(best.items()))
+    return None

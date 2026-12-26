@@ -20,7 +20,7 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | **Proteomics & Structure** | [UniProt](https://github.com/DanielTillett/uniprot-mcp-server), [AlphaFold](https://github.com/DanielTillett/alphafold-mcp-server), [PDB](https://github.com/DanielTillett/pdb-mcp-server), [STRING-db](https://github.com/DanielTillett/stringdb-mcp-server), [BindingDB](https://github.com/DanielTillett/bindingdb-mcp-server) |
 | **NCBI** | [NCBI](https://github.com/DanielTillett/ncbi-mcp-server) (Gene, Protein, Nucleotide, OMIM) |
 | **Financials** | [Financials](https://github.com/DanielTillett/financials-mcp) (Yahoo Finance, FRED economic data) |
-| **SEC Filings** | [SEC EDGAR](https://github.com/openpharma-org/sec-mcp) (10-K, 10-Q, 8-K, XBRL) |
+| **SEC Filings** | [SEC EDGAR](https://github.com/DanielTillett/sec-mcp) (10-K, 10-Q, 8-K, XBRL) |
 | **Patents** | [Patents](https://github.com/openpharma-org/patents-mcp) (USPTO patent search, applications) |
 | **Pathways & Ontology** | [Reactome](https://github.com/DanielTillett/reactome-mcp-server), [KEGG](https://github.com/DanielTillett/kegg-mcp-server), [Gene Ontology](https://github.com/DanielTillett/geneontology-mcp-server), [HPO](https://github.com/DanielTillett/hpo-mcp-server), [Monarch](https://github.com/DanielTillett/monarch-mcp-server) |
 | **Cancer & Dependencies** | [DepMap](https://github.com/DanielTillett/depmap-mcp-server), [cBioPortal](https://github.com/DanielTillett/cbioportal-mcp-server) |
@@ -29,6 +29,8 @@ BioClaw bundles 41 [OpenPharma](https://github.com/openpharma-org) MCP servers d
 | **Healthcare** | [Medicare](https://github.com/DanielTillett/medicare-mcp), [Medicaid](https://github.com/DanielTillett/medicaid-mcp-server), [CDC](https://github.com/DanielTillett/cdc-mcp), [EU Filings](https://github.com/DanielTillett/eu-filings-mcp-server) |
 
 For Financials, clone the linked `financials-mcp` repository alongside BioClaw. With Node.js 26, run `npm ci && npm test` there. Set `FINANCIALS_MCP_SERVER_PATH` to the absolute checkout path in BioClaw’s `.env`. Set `FRED_API_KEY` for economic data. The market methods work without it. Rebuild the agent image for the new registration and sentiment library. Run `npm run test:financials` in BioClaw to test offline. Export the server path if you use a different checkout location.
+
+For SEC Filings, clone `sec-mcp` alongside BioClaw and run `npm ci && npm test` there with Node.js 26. In BioClaw’s `.env`, set `SEC_MCP_SERVER_PATH` to the absolute checkout path and `SEC_USER_AGENT` to your organisation and contact email for EDGAR requests. Run `npm run test:sec` in BioClaw to check the connection with offline fixtures. See the [SEC access guidance](https://www.sec.gov/about/developer-resources) before making live requests.
 
 For NCBI, clone the linked server alongside BioClaw. Run `npm ci && npm test` there with Node.js 26. Set `NCBI_MCP_SERVER_PATH` in BioClaw’s `.env` to the absolute checkout path. Optionally set `NCBI_EMAIL` for E-utilities requests. Run `npm run test:ncbi` in BioClaw to check the integration offline. The test uses the sibling checkout unless you export a different path. Rebuild the agent image to pick up the new tool registration.
 

@@ -31,7 +31,9 @@ M&A and licensing deal valuation specialist for pharma/biotech. Extracts deal te
 
 ## Available MCP Tools
 
-### `mcp__sec__sec_edgar` (SEC EDGAR — Deal Filings)
+### `mcp__sec__sec-edgar` (SEC EDGAR — Deal Filings)
+
+Use `query` for searches and `cik_or_ticker` for company requests. Pass `recentFilings` as `filings` to filter by `form_type`. For a specific filing, pass its `accessionNumber` as `accession_number` with `search_criteria` to `get_dimensional_facts`. Check the period, unit and dimensions before comparing figures.
 
 | Method | Deal valuation use |
 |--------|-------------------|

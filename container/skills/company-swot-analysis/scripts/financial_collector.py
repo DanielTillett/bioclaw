@@ -10,11 +10,13 @@ This module provides functions for:
 
 import http.client
 import logging
+import os
 import re
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from datetime import date, timedelta
 from typing import Any
 
 from financial_parser import (
@@ -307,20 +309,20 @@ def get_segment_revenue_from_xbrl(cik: str, company_name: str, mcp_funcs: dict[s
             return {'segment_revenue': {}, 'geographic_revenue': {}, 'success': False}
 
         # Construct XBRL URL
-        cik_padded = cik.zfill(10)
+        archive_cik = int(cik)
         accession = target_filing.get('accessionNumber', '').replace('-', '')
         primary_doc = target_filing.get('primaryDocument', '')
 
-        if primary_doc.endswith('.htm'):
-            xml_filename = primary_doc.replace('.htm', '_htm.xml')
+        if primary_doc.lower().endswith(('.htm', '.html')):
+            xml_filename = primary_doc.replace('.', '_') + '.xml'
         else:
             xml_filename = primary_doc
 
-        url = f"https://www.sec.gov/Archives/edgar/data/{cik_padded}/{accession}/{xml_filename}"
+        url = f"https://www.sec.gov/Archives/edgar/data/{archive_cik}/{accession}/{xml_filename}"
 
         # Download XBRL
         req = urllib.request.Request(url, headers={
-            'User-Agent': 'Research/Analysis pharma-research@example.com'
+            'User-Agent': (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp')
         })
 
         time.sleep(0.2)  # Rate limiting
@@ -612,20 +614,28 @@ def extract_annual_values(concept_data: dict, max_years: int = 3) -> dict[str, f
 
     usd_entries = concept_data.get('units', {}).get('USD', [])
     # Filter for annual filings (form 10-K) and valid fiscal year ends
-    annual_entries = [e for e in usd_entries if e.get('form') == '10-K' and e.get('end')]
+    annual_entries = []
+    for entry in usd_entries:
+        if entry.get('form') not in ('10-K', '10-K/A') or entry.get('val') is None:
+            continue
+        try:
+            duration = date.fromisoformat(entry['end']) - date.fromisoformat(entry['start'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 350 <= duration.days <= 380:
+            annual_entries.append(entry)
 
-    # Group by fiscal year (extract year from end date)
-    by_year = {}
+    # A 52/53-week year can close in the first week of January. Resolve
+    # amended filings by exact end date before assigning a display year.
+    by_end = {}
     for entry in annual_entries:
-        year = entry['end'][:4]
-        # Keep the most recent entry per year (in case of amendments)
-        if year not in by_year or entry.get('filed', '') > by_year[year].get('filed', ''):
-            by_year[year] = entry
+        end = entry['end']
+        if end not in by_end or entry.get('filed', '') > by_end[end].get('filed', ''):
+            by_end[end] = entry
 
-    # Get last N years, sorted descending
-    years_sorted = sorted(by_year.keys(), reverse=True)[:max_years]
-    for year in years_sorted:
-        values[year] = by_year[year].get('val')
+    for end in sorted(by_end, reverse=True)[:max_years]:
+        year = (date.fromisoformat(end) - timedelta(days=7)).year
+        values[str(year)] = by_end[end]['val']
 
     return values
 
@@ -659,14 +669,18 @@ def _find_company_cik(company_name: str, mcp_funcs: dict[str, Any] | None = None
     if search_result:
         cik = None
         if isinstance(search_result, dict):
-            companies = search_result.get('data', [])
-            if companies and isinstance(companies, list):
-                for company in companies:
-                    if company.get('name', '').lower() == company_name.lower():
-                        cik = company.get('cik')
-                        break
-                if not cik and companies:
-                    cik = companies[0].get('cik')
+            data = search_result.get('data', search_result)
+            companies = data.get('companies', []) if isinstance(data, dict) else data
+            if isinstance(companies, list):
+                exact = [row for row in companies if isinstance(row, dict) and
+                         company_name.casefold() in {str(row.get(k, '')).casefold()
+                                                    for k in ('title', 'ticker', 'name')}]
+                issuers = {}
+                for row in exact or companies:
+                    if isinstance(row, dict) and row.get('cik'):
+                        issuers.setdefault(str(row['cik']).zfill(10), row.get('ticker'))
+                if len(issuers) == 1:
+                    return next(iter(issuers.items()))
         elif isinstance(search_result, str):
             cik_match = re.search(r'CIK[:\s]+(\d{10})', search_result)
             if cik_match:

@@ -6,11 +6,11 @@ SEC 10-K and 10-Q HTML filings for specific concepts/keywords and links
 findings to business segment financial data.
 """
 
+import http.client
+import os
+import re
 import time
 import urllib.request
-import re
-from typing import Dict, List
-from bs4 import BeautifulSoup
 from collections import defaultdict
 
 # SEC EDGAR rate limit: ~6 requests/sec to stay within fair-use policy
@@ -51,11 +51,11 @@ def download_filing_html(cik: str, accession_number: str, primary_document: str)
 
     try:
         req = urllib.request.Request(url)
-        req.add_header('User-Agent', 'Company Analysis Tool contact@example.com')
+        req.add_header('User-Agent', (os.getenv('SEC_USER_AGENT') or 'BioClaw SEC Filings https://github.com/DanielTillett/sec-mcp'))
 
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.urlopen(req, timeout=30) as response:
             if response.status != 200:
-                raise Exception(f"HTTP {response.status} when downloading {url}")
+                raise OSError(f"HTTP {response.status} when downloading {url}")
 
             # Read and decode HTML content
             content = response.read()
@@ -66,8 +66,8 @@ def download_filing_html(cik: str, accession_number: str, primary_document: str)
             except UnicodeDecodeError:
                 return content.decode('latin-1')
 
-    except Exception as e:
-        raise Exception(f"Failed to download filing HTML for {accession_number}: {str(e)}")
+    except (OSError, http.client.HTTPException, ValueError, TypeError, LookupError, AttributeError) as e:
+        raise OSError(f"Failed to download filing HTML for {accession_number}: {e!s}") from e
 
 
 def extract_filing_sections(html_content: str) -> dict:
@@ -86,6 +86,8 @@ def extract_filing_sections(html_content: str) -> dict:
         dict: {'business': str, 'risks': str, 'mda': str}
               Empty strings if section not found
     """
+    from bs4 import BeautifulSoup
+
     soup = BeautifulSoup(html_content, 'html.parser')
 
     # Get all text content
@@ -334,11 +336,11 @@ def perform_deep_dive(cik: str, quarters: list, concepts: list, segment_names: l
 
         try:
             # Step 1: Download HTML ONCE
-            print(f"  - Downloading filing HTML...")
+            print("  - Downloading filing HTML...")
             html_content = download_filing_html(cik, accession, primary_doc)
 
             # Step 2: Extract sections ONCE
-            print(f"  - Extracting narrative sections...")
+            print("  - Extracting narrative sections...")
             sections = extract_filing_sections(html_content)
 
             # Step 3: Search ALL concepts in the extracted text
@@ -388,8 +390,8 @@ def perform_deep_dive(cik: str, quarters: list, concepts: list, segment_names: l
                 if quarter_total > 0:
                     print(f"    • '{concept}': {quarter_total} mentions")
 
-        except Exception as e:
-            print(f"  ✗ Error processing {period_end}: {str(e)}")
+        except (OSError, http.client.HTTPException, ValueError, TypeError, LookupError, AttributeError) as e:
+            print(f"  ✗ Error processing {period_end}: {e!s}")
             # Continue with other quarters
             # Add empty data for this quarter for all concepts
             for concept in concepts:
