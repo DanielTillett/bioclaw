@@ -34,7 +34,6 @@ const DEFAULT_DATA_DIR = path.join(__dirname, '../../../data');
 const MAX_AGE_DAYS = 30;
 const PURPLE_BOOK_RETRY_MS = 30 * 60 * 1000;
 const REFRESH_FAILURE_BACKOFF_MS = 15 * 60 * 1000;
-const LOCK_STALE_MS = 10 * 60 * 1000;
 
 /**
  * Sanitize arbitrary user drug names for safe SQLite FTS5 MATCH queries.
@@ -173,7 +172,7 @@ export class OrangePurpleBookService {
   constructor(dataDir: string = DEFAULT_DATA_DIR) {
     this.dataDir = dataDir;
     this.dbPath = path.join(dataDir, 'orange-purple-book.db');
-    this.lockPath = path.join(dataDir, '.build.lock');
+    this.lockPath = path.join(dataDir, '.build-lock.sqlite');
   }
 
   /**
@@ -290,72 +289,28 @@ export class OrangePurpleBookService {
     this.cachedMeta = null;
   }
 
-  private isProcessAlive(pid: number): boolean {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return !(error instanceof Error && 'code' in error && error.code === 'ESRCH');
-    }
-  }
-
+  // A separate SQLite file keeps the lock stable while the data file is
+  // replaced. The OS releases it even if the builder exits unexpectedly.
   private async withBuildLock<T>(fn: () => Promise<T>): Promise<T> {
-    if (!fs.existsSync(this.dataDir)) {
-      fs.mkdirSync(this.dataDir, { recursive: true });
-    }
-
-    const token = crypto.randomBytes(12).toString('hex');
-    const deadline = Date.now() + 120_000;
-    let lockFd: number | null = null;
-
-    while (lockFd === null) {
-      try {
-        lockFd = fs.openSync(this.lockPath, 'wx');
-        fs.writeFileSync(lockFd, `${process.pid}\n${token}\n${Date.now()}\n`);
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
-        let reclaimed = false;
-        try {
-          const stat = fs.statSync(this.lockPath);
-          const contents = fs.readFileSync(this.lockPath, 'utf8');
-          const ownerPid = parseInt(contents.split('\n')[0] || '', 10);
-          const staleByAge = Date.now() - stat.mtimeMs > LOCK_STALE_MS;
-          const staleByPid = Number.isInteger(ownerPid) && !this.isProcessAlive(ownerPid);
-          if (staleByAge || staleByPid) {
-            fs.unlinkSync(this.lockPath);
-            reclaimed = true;
-          }
-        } catch {
-          reclaimed = true;
-        }
-        if (reclaimed) {
-          continue;
-        }
-        if (Date.now() >= deadline) {
-          throw new Error('Timed out waiting for Orange/Purple Book database build lock');
-        }
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
-
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const lock = new DatabaseSync(this.lockPath);
     try {
+      const deadline = performance.now() + 120_000;
+      while (true) {
+        try {
+          lock.exec('BEGIN IMMEDIATE');
+          break;
+        } catch (error) {
+          if ((error as { errcode?: number }).errcode !== 5) throw error; // SQLITE_BUSY
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) throw new Error('Timed out waiting for Orange/Purple Book database build lock');
+          await new Promise(resolve => setTimeout(resolve, Math.min(250, remaining)));
+        }
+      }
       return await fn();
     } finally {
-      try {
-        fs.closeSync(lockFd);
-      } catch {
-        // Ignore
-      }
-      try {
-        // Only remove the lock file if we still own it
-        const current = fs.readFileSync(this.lockPath, 'utf8');
-        if (current.includes(token)) {
-          fs.unlinkSync(this.lockPath);
-        }
-      } catch {
-        // Ignore
-      }
+      // Closing rolls back the empty transaction and releases the write lock.
+      lock.close();
     }
   }
 

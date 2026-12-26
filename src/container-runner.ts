@@ -220,6 +220,8 @@ function buildVolumeMounts(
   fs.mkdirSync(path.join(groupIpcDir, 'messages'), { recursive: true });
   fs.mkdirSync(path.join(groupIpcDir, 'tasks'), { recursive: true });
   fs.mkdirSync(path.join(groupIpcDir, 'input'), { recursive: true });
+  // Clear only the previous run's sentinel, before the new runner can accept input.
+  fs.rmSync(path.join(groupIpcDir, 'input', '_close'), { force: true });
   mounts.push({
     hostPath: groupIpcDir,
     containerPath: '/workspace/ipc',

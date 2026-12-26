@@ -696,6 +696,21 @@ describe('schedule edits', () => {
     );
   });
 
+  it('ignores a late pause after a once-only task completed', async () => {
+    updateTask('edit-me', {
+      status: 'completed',
+      next_run: null,
+      schedule_type: 'once',
+    });
+    await processTaskIpc(
+      { type: 'pause_task', taskId: 'edit-me' },
+      'other-group',
+      false,
+      deps,
+    );
+    expect(getTaskById('edit-me')?.status).toBe('completed');
+  });
+
   it.each(['completed', 'paused'] as const)(
     'reschedules a %s task without losing a pause',
     async (status) => {

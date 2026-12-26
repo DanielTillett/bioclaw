@@ -8,6 +8,7 @@ import {
   TIMEZONE,
   TRIGGER_PATTERN,
 } from './config.js';
+import { hasChatInput, recoverChatInput } from './chat-recovery.js';
 import './channels/index.js';
 import {
   getChannelFactory,
@@ -41,7 +42,7 @@ import {
   storeMessage,
 } from './db.js';
 import { GroupQueue } from './group-queue.js';
-import { resolveGroupFolderPath } from './group-folder.js';
+import { resolveGroupFolderPath, resolveGroupIpcPath } from './group-folder.js';
 import { startIpcWatcher } from './ipc.js';
 import { findChannel, formatMessages, formatOutbound } from './router.js';
 import {
@@ -197,15 +198,22 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
 
   const pending = pendingForGroup(chatJid, group);
   const missedMessages = pending.messages;
-  if (!missedMessages.length) return true;
+  const inbox = path.join(resolveGroupIpcPath(group.folder), 'input');
+  const recovery = recoverChatInput(inbox);
+  if (!missedMessages.length && !recovery.messages.length) return true;
 
-  const prompt = formatMessages(missedMessages, TIMEZONE);
+  const prompt = [
+    ...recovery.messages,
+    ...(missedMessages.length
+      ? [formatMessages(missedMessages, TIMEZONE)]
+      : []),
+  ].join('\n');
   const imageAttachments = parseImageReferences(missedMessages);
 
   // Advance cursor so the piping path in startMessageLoop won't re-fetch
   // these messages. Save the old cursor so we can roll back on error.
   const previousCursor = delivered[chatJid] ?? initialMessageCursor();
-  delivered[chatJid] = pending.cursor;
+  if (missedMessages.length) delivered[chatJid] = pending.cursor;
   saveState();
 
   logger.info(
@@ -282,6 +290,10 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
   await setTyping(false);
   if (idleTimer) clearTimeout(idleTimer);
 
+  if ((output !== 'error' && !hadError) || outputAcceptedByChannel) {
+    recovery.accept();
+    if (hasChatInput(inbox)) queue.enqueueMessageCheck(chatJid);
+  }
   if (output === 'error' || hadError) {
     // A channel may still be retrying a queued message. Reprocessing would duplicate it.
     if (outputAcceptedByChannel) {
@@ -292,6 +304,7 @@ async function processGroupMessages(chatJid: string): Promise<boolean> {
       return true;
     }
     // Roll back cursor so retries can re-process these messages
+    recovery.rollback();
     delivered[chatJid] = previousCursor;
     saveState();
     logger.warn(
@@ -484,7 +497,10 @@ async function startMessageLoop(): Promise<void> {
 function recoverPendingMessages(): void {
   for (const [chatJid, group] of Object.entries(registeredGroups)) {
     const pending = pendingForGroup(chatJid, group).messages;
-    if (pending.length > 0) {
+    if (
+      pending.length > 0 ||
+      hasChatInput(path.join(resolveGroupIpcPath(group.folder), 'input'))
+    ) {
       logger.info(
         { group: group.name, pendingCount: pending.length },
         'Recovery: found unprocessed messages',

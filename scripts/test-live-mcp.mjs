@@ -349,18 +349,34 @@ function cases(server) {
   });
 }
 
+function toolTimeout(server, method) {
+  if (server === 'patents' && method?.startsWith('ppubs_')) {
+    // PDF downloads use a separate endpoint without a Public Search session.
+    return method === 'ppubs_download_patent_pdf' ? 120000 : 300000;
+  }
+  if (
+    server === 'eu_filings' &&
+    [
+      'get_country_companies',
+      'get_company_filings',
+      'get_entity_details',
+      'get_filing_validation',
+    ].includes(method)
+  )
+    return 120000;
+  if (['pubchem', 'ema', 'cdc'].includes(server)) return 120000;
+  if (server === 'eu_filings') return 75000;
+  return 45000;
+}
+
 async function invoke(client, server, schema, [name, args, accept]) {
   if (
     !schema?.validate(args).valid ||
     Object.keys(args).some((k) => !Object.hasOwn(schema.properties, k))
   )
     throw Error('missing tool or invalid input');
-  // Allow for PubChem backoff or a slow Public Search session and document.
-  const publicSearch =
-    server === 'patents' && args.method?.startsWith('ppubs_');
-  const timeout = server === 'cdc' || server === 'eu_filings' ? 75000 : 45000;
   const result = await client.callTool({ name, arguments: args }, undefined, {
-    timeout: publicSearch || server === 'pubchem' ? 120000 : timeout,
+    timeout: toolTimeout(server, args.method),
   });
   const text = result.content.map((part) => part.text).join('\n');
   if (result.isError) {

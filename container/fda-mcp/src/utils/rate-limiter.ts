@@ -64,7 +64,7 @@ export class RateLimiter {
     let cleaned = 0;
 
     for (const [key, entry] of this.store.entries()) {
-      if (now > entry.resetTime) {
+      if (now >= entry.resetTime) {
         this.store.delete(key);
         cleaned++;
       }
@@ -84,8 +84,7 @@ export class RateLimiter {
     return this.keyGenerator(identifier);
   }
 
-  private getCurrentWindow(): { start: number; end: number } {
-    const now = Date.now();
+  private getCurrentWindow(now: number): { start: number; end: number } {
     const start = Math.floor(now / this.windowMs) * this.windowMs;
     const end = start + this.windowMs;
     return { start, end };
@@ -94,12 +93,12 @@ export class RateLimiter {
   public check(identifier: string, requestId?: string): RateLimitInfo {
     const key = this.getKey(identifier);
     const now = Date.now();
-    const window = this.getCurrentWindow();
+    const window = this.getCurrentWindow(now);
 
     let entry = this.store.get(key);
 
     // Create new entry if doesn't exist or window has expired
-    if (!entry || now > entry.resetTime) {
+    if (!entry || now >= entry.resetTime) {
       entry = {
         count: 0,
         resetTime: window.end,

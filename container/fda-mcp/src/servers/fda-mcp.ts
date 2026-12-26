@@ -110,6 +110,7 @@ export class FdaMcpServer {
 
   public async initialize(): Promise<void> {
     try {
+      this.lifecycleManager.updateConnectionState('initializing');
       logger.serverStart({ ...config.getConfig() });
 
       // Setup MCP logger with notification callback
@@ -142,9 +143,11 @@ export class FdaMcpServer {
       // Setup lifecycle handlers
       this.setupLifecycleHandlers();
 
+      this.lifecycleManager.updateConnectionState('initialized');
       logger.serverReady();
 
     } catch (error) {
+      this.lifecycleManager.updateConnectionState('disconnected');
       const fdaError = errorHandler.handleUnexpectedError(error, 'FdaMcpServer.initialize');
       logger.error('Server initialization failed', fdaError, {
         component: 'FDA_MCP_SERVER',
@@ -194,26 +197,17 @@ export class FdaMcpServer {
   }
 
   private setupLifecycleHandlers(): void {
-    // The new MCP SDK handles lifecycle events automatically through the transport layer
-    // No manual lifecycle handlers are needed in the current API
-    try {
-      // Initialize the lifecycle manager for tracking connection state
-      this.lifecycleManager.getConnectionState();
-
-      logger.info('Lifecycle management initialized', {
-        connectionState: this.lifecycleManager.getConnectionState(),
-        usingSDKDefaults: true
-      }, {
-        component: 'FDA_MCP_SERVER'
-      });
-
-    } catch (error) {
-      logger.warn('Lifecycle initialization failed', {
-        error: (error as Error).message
-      }, {
-        component: 'FDA_MCP_SERVER'
-      });
-    }
+    const sdk = this.server.server;
+    const initialized = sdk.oninitialized;
+    const closed = sdk.onclose;
+    sdk.oninitialized = () => {
+      this.lifecycleManager.updateConnectionState('ready');
+      initialized?.call(sdk);
+    };
+    sdk.onclose = () => {
+      this.lifecycleManager.updateConnectionState('disconnected');
+      closed?.call(sdk);
+    };
   }
 
   private setupMcpLogging(): void {
@@ -287,6 +281,7 @@ export class FdaMcpServer {
 
   public async shutdown(): Promise<void> {
     try {
+      this.lifecycleManager.updateConnectionState('disconnected');
       logger.serverShutdown();
 
       // Dispose of registries

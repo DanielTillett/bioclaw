@@ -345,19 +345,17 @@ function drainIpcInput(): string[] {
 
 /**
  * Wait for a new IPC message or _close sentinel.
- * Returns the messages as a single string, or null if _close.
+ * Leave the sentinel for the next query if it has a final batch to process.
  */
-function waitForIpcMessage(): Promise<string | null> {
+function waitForIpcMessage(scheduled: boolean): Promise<string | null> {
   return new Promise((resolve) => {
     const poll = () => {
-      if (shouldClose()) {
-        resolve(null);
-        return;
-      }
-      const messages = drainIpcInput();
-      if (messages.length > 0) {
-        resolve(messages.join('\n'));
-        return;
+      const closing = fs.existsSync(IPC_INPUT_CLOSE_SENTINEL);
+      const messages = scheduled ? [] : drainIpcInput();
+      if (messages.length) return resolve(messages.join('\n'));
+      if (closing) {
+        shouldClose();
+        return resolve(null);
       }
       setTimeout(poll, IPC_POLL_MS);
     };
@@ -411,17 +409,18 @@ async function runQuery(
   let closedDuringQuery = false;
   const pollIpcDuringQuery = () => {
     if (!ipcPolling) return;
-    if (shouldClose()) {
-      log('Close sentinel detected during query, ending stream');
-      closedDuringQuery = true;
-      stream.end();
-      ipcPolling = false;
-      return;
-    }
-    const messages = drainIpcInput();
+    // The host stops admitting messages when it writes the sentinel.
+    const closing = shouldClose();
+    const messages = containerInput.isScheduledTask ? [] : drainIpcInput();
     for (const text of messages) {
       log(`Piping IPC message into active query (${text.length} chars)`);
       stream.push(text);
+    }
+    if (closing) {
+      closedDuringQuery = true;
+      ipcPolling = false;
+      stream.end();
+      return;
     }
     setTimeout(pollIpcDuringQuery, IPC_POLL_MS);
   };
@@ -431,7 +430,7 @@ async function runQuery(
   let lastAssistantUuid: string | undefined;
   let messageCount = 0;
   let resultCount = 0;
-  let activeTasks = 0; // Track running subagent tasks
+  const activeTasks = new Set<string>(); // Track running subagent tasks
   let pushbackCount = 0; // How many times we've pushed back on early results
 
   // Load global CLAUDE.md as additional system context (shared across all groups)
@@ -841,16 +840,16 @@ async function runQuery(
     }
 
     if (message.type === 'system' && (message as { subtype?: string }).subtype === 'task_started') {
-      activeTasks++;
-      log(`Task started (active: ${activeTasks})`);
+      activeTasks.add((message as { task_id: string }).task_id);
+      log(`Task started (active: ${activeTasks.size})`);
     }
 
     if (message.type === 'system' && (message as { subtype?: string }).subtype === 'task_notification') {
       const tn = message as { task_id: string; status: string; summary: string };
       log(`Task notification: task=${tn.task_id} status=${tn.status} summary=${tn.summary}`);
-      if (tn.status === 'completed' || tn.status === 'failed' || tn.status === 'cancelled') {
-        activeTasks = Math.max(0, activeTasks - 1);
-        log(`Task ended (active: ${activeTasks})`);
+      if (tn.status === 'completed' || tn.status === 'failed' || tn.status === 'cancelled' || tn.status === 'stopped') {
+        activeTasks.delete(tn.task_id);
+        log(`Task ended (active: ${activeTasks.size})`);
       }
     }
 
@@ -862,15 +861,15 @@ async function runQuery(
         throw new Error(`Agent query failed: ${message.subtype === 'success' ? 'is_error' : message.subtype}`);
       }
       const textResult = message.result;
-      log(`Result #${resultCount}: subtype=${message.subtype}${textResult ? ` text=${textResult.slice(0, 200)}` : ''} (activeTasks: ${activeTasks})`);
+      log(`Result #${resultCount}: subtype=${message.subtype}${textResult ? ` text=${textResult.slice(0, 200)}` : ''} (activeTasks: ${activeTasks.size})`);
 
       // If subagent tasks were started and this is the first result, push back
       // once to give the agent a chance to wait for task completion.
-      if (activeTasks > 0 && pushbackCount === 0) {
+      if (!closedDuringQuery && activeTasks.size > 0 && pushbackCount === 0) {
         pushbackCount++;
-        log(`Pushing follow-up: ${activeTasks} tasks started, forcing agent to wait (pushback #${pushbackCount})`);
+        log(`Pushing follow-up: ${activeTasks.size} tasks started, forcing agent to wait (pushback #${pushbackCount})`);
         stream.push(
-          `[SYSTEM] You returned a result but you created ${activeTasks} subagent task(s). ` +
+          `[SYSTEM] You returned a result but you created ${activeTasks.size} subagent task(s). ` +
           `Use TaskOutput to wait for each task to complete, then synthesize and return the final answer. ` +
           `Do NOT return until all tasks are done.`
         );
@@ -916,15 +915,12 @@ async function main(): Promise<void> {
   let sessionId = containerInput.sessionId;
   fs.mkdirSync(IPC_INPUT_DIR, { recursive: true });
 
-  // Clean up stale _close sentinel from previous container runs
-  try { fs.unlinkSync(IPC_INPUT_CLOSE_SENTINEL); } catch { /* ignore */ }
-
   // Build initial prompt (drain any pending IPC messages too)
   let prompt = containerInput.prompt;
   if (containerInput.isScheduledTask) {
     prompt = `[SCHEDULED TASK - The following message was sent automatically and is not coming directly from the user or group.]\n\n${prompt}`;
   }
-  const pending = drainIpcInput();
+  const pending = containerInput.isScheduledTask ? [] : drainIpcInput();
   if (pending.length > 0) {
     log(`Draining ${pending.length} pending IPC messages into initial prompt`);
     prompt += '\n' + pending.join('\n');
@@ -958,7 +954,7 @@ async function main(): Promise<void> {
       log('Query ended, waiting for next IPC message...');
 
       // Wait for the next message or _close sentinel
-      const nextMessage = await waitForIpcMessage();
+      const nextMessage = await waitForIpcMessage(!!containerInput.isScheduledTask);
       if (nextMessage === null) {
         log('Close sentinel received, exiting');
         break;
