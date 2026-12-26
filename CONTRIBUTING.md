@@ -1,23 +1,19 @@
-# Contributing
+# Contribute to BioClaw
 
-## Source Code Changes
+Use a source change for a bug fix, security fix or simplification. Propose new capabilities as optional skills so that each installation can select the features that it needs.
 
-**Accepted:** Bug fixes, security fixes, simplifications, reducing code.
+## Submit a fix
 
-**Not accepted:** Features, capabilities, compatibility, enhancements. These should be skills.
+1. Describe the behaviour that you observed and the result that you expected. Use public or synthetic inputs.
+2. Add a regression test. If the change affects an MCP server, check the standalone server and its [BioClaw suite](docs/servers.md#choose-a-suite).
+3. Run the relevant [development checks](docs/testing.md). In the pull request, list the checks that you ran and any provider restrictions that prevented live verification.
 
-## Skills
+## Submit a skill
 
-A [skill](https://code.claude.com/docs/en/skills) is a markdown file in `.claude/skills/` that teaches Claude Code how to transform a NanoClaw installation.
+Write the instructions in `.claude/skills/`. Use the [Telegram skill](.claude/skills/add-telegram/SKILL.md) as an example. A skill contribution should contain the instructions that Claude Code follows to add the feature. Keep changes to the host source out of the skill pull request.
 
-A PR that contributes a skill should not modify any source files.
+Test the skill on a fresh checkout. Describe the setup steps and how to verify the result.
 
-Your skill should contain the **instructions** Claude follows to add the feature—not pre-built code. See `/add-telegram` for a good example.
+## Update a guide
 
-### Why?
-
-Every user should have clean and minimal code that does exactly what they need. Skills let users selectively add features to their fork without inheriting code for features they don't want.
-
-### Testing
-
-Test your skill by running it on a fresh clone before submitting.
+Check commands against the package scripts and tool names against `tools/list`. Keep public examples free of credentials, message histories and unpublished material. Update the English and Chinese setup guides together when installation changes.

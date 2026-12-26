@@ -1,5 +1,8 @@
 # Reverse-Engineered: 116-Marker Peptide Pharmacogenomics Panel
 
+<!-- document-status -->
+> **Research and design notes.** Background research on a proposed panel. This document does not establish clinical validity. See the [documentation index](README.md) for current guidance.
+
 *Reconstructed from first principles based on the cohort description: "enzyme pathways, hormone receptors, and recovery mechanisms that actually govern how your body responds to specific peptide compounds."*
 
 The article mentions three categories explicitly. Here's what a purpose-built 116-marker panel for peptide therapy would almost certainly include, mapped to the specific peptides people actually take.

@@ -1,5 +1,8 @@
 # Wearable Integrations for Biomarker Dashboard Agent
 
+<!-- document-status -->
+> **Research and design notes.** Options for connecting wearable devices to the proposed dashboard. See the [documentation index](README.md) for current guidance.
+
 **Chosen stack: Ultrahuman Ring Air + Dexcom G7 CGM**
 
 - Ring = HRV, sleep stages, recovery, autonomic state (tracks GH-axis peptides, recovery peptides like BPC-157, ipamorelin, CJC-1295, Selank)

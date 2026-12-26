@@ -1,5 +1,8 @@
 # Pharma BD Intelligence Skill Design
 
+<!-- document-status -->
+> **Research and design notes.** Proposed business development reports and the information that they require. See the [documentation index](README.md) for current guidance.
+
 Source: Business Development persona overview (pharma/biotech).
 
 ## Problem

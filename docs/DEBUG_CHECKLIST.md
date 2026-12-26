@@ -1,143 +1,51 @@
-# NanoClaw Debug Checklist
+# Troubleshoot BioClaw
 
-## Known Issues (2026-02-08)
+Start in the BioClaw checkout. Identify the first step that failed before changing credentials or rebuilding an image.
 
-### 1. [FIXED] Resume branches from stale tree position
-When agent teams spawns subagent CLI processes, they write to the same session JSONL. On subsequent `query()` resumes, the CLI reads the JSONL but may pick a stale branch tip (from before the subagent activity), causing the agent's response to land on a branch the host never receives a `result` for. **Fix**: pass `resumeSessionAt` with the last assistant message UUID to explicitly anchor each resume.
-
-### 2. IDLE_TIMEOUT == CONTAINER_TIMEOUT (both 30 min)
-Both timers fire at the same time, so containers always exit via hard SIGKILL (code 137) instead of graceful `_close` sentinel shutdown. The idle timeout should be shorter (e.g., 5 min) so containers wind down between messages, while container timeout stays at 30 min as a safety net for stuck agents.
-
-### 3. Cursor advanced before agent succeeds
-`processGroupMessages` advances `lastAgentTimestamp` before the agent runs. If the container times out, retries find no messages (cursor already past them). Messages are permanently lost on timeout.
-
-## Quick Status Check
-
-```bash
-# 1. Is the service running?
-launchctl list | grep nanoclaw
-# Expected: PID  0  com.nanoclaw (PID = running, "-" = not running, non-zero exit = crashed)
-
-# 2. Any running containers?
-container ls --format '{{.Names}} {{.Status}}' 2>/dev/null | grep nanoclaw
-
-# 3. Any stopped/orphaned containers?
-container ls -a --format '{{.Names}} {{.Status}}' 2>/dev/null | grep nanoclaw
-
-# 4. Recent errors in service log?
-grep -E 'ERROR|WARN' logs/nanoclaw.log | tail -20
-
-# 5. Is WhatsApp connected? (look for last connection event)
-grep -E 'Connected to WhatsApp|Connection closed|connection.*close' logs/nanoclaw.log | tail -5
-
-# 6. Are groups loaded?
-grep 'groupCount' logs/nanoclaw.log | tail -3
+```sh
+npm run setup -- --step verify
+tail -n 40 logs/setup.log
 ```
 
-## Session Transcript Branching
+The setup check reports the service, authentication and group configuration. It does not prove that every provider is reachable. Keep log contents private.
 
-```bash
-# Check for concurrent CLI processes in session debug logs
-ls -la data/sessions/<group>/.claude/debug/
+## The service does not start
 
-# Count unique SDK processes that handled messages
-# Each .txt file = one CLI subprocess. Multiple = concurrent queries.
+Check `logs/nanoclaw.log` and `logs/nanoclaw.error.log`. If a build is missing, run `npm ci` and `npm run build`. Check the service that your setup installed.
 
-# Check parentUuid branching in transcript
-python3 -c "
-import json, sys
-lines = open('data/sessions/<group>/.claude/projects/-workspace-group/<session>.jsonl').read().strip().split('\n')
-for i, line in enumerate(lines):
-  try:
-    d = json.loads(line)
-    if d.get('type') == 'user' and d.get('message'):
-      parent = d.get('parentUuid', 'ROOT')[:8]
-      content = str(d['message'].get('content', ''))[:60]
-      print(f'L{i+1} parent={parent} {content}')
-  except: pass
-"
-```
+| Installation | Check status | Restart after a change |
+| --- | --- | --- |
+| macOS launchd | `launchctl print gui/$(id -u)/com.nanoclaw` | `launchctl kickstart -k gui/$(id -u)/com.nanoclaw` |
+| Linux user service | `systemctl --user status nanoclaw` | `systemctl --user restart nanoclaw` |
+| Linux system service | `systemctl status nanoclaw` | `sudo systemctl restart nanoclaw` |
 
-## Container Timeout Investigation
+Run only the command that matches your installation. A restart can interrupt active requests. Avoid running a second copy of the service while you diagnose a problem.
 
-```bash
-# Check for recent timeouts
-grep -E 'Container timeout|timed out' logs/nanoclaw.log | tail -10
+## A message receives no reply
 
-# Check container log files for the timed-out container
-ls -lt groups/*/logs/container-*.log | head -10
+1. Confirm that the channel is connected and that the chat is registered. For WhatsApp, check linked devices on the phone. WhatsApp Desktop and BioClaw have separate sessions.
+2. Check `ASSISTANT_NAME` and the group’s trigger rule. If a mention is required, start the message with `@Andy` or your configured name. Check the sender allowlist.
+3. Check that the configured image exists in the active Docker context. Run `docker image ls` and `docker ps`. A container may exit before you inspect it.
+4. If the agent starts but cannot authenticate, check the model settings selected during `/setup`. A signed-in desktop application alone does not configure a container.
+5. If WhatsApp reports that the session is no longer linked, use `/setup` to link the account again. Keep the QR code and pairing code private.
 
-# Read the most recent container log (replace path)
-cat groups/<group>/logs/container-<timestamp>.log
+## A tool is missing
 
-# Check if retries were scheduled and what happened
-grep -E 'Scheduling retry|retry|Max retries' logs/nanoclaw.log | tail -10
-```
+Check the exact path in `.env` against the [server directory](servers.md#checkout-paths). For a Node.js server, check that `build/index.js` exists. For Patents, check the Python source directory. For DrugBank, check the [database requirements](drug-regulatory.md#drugbank-data).
 
-## Agent Not Responding
+After a change, rebuild the selected image or compile the host override. A mounted build takes priority over its bundled copy. Restart the service to reload settings and start a fresh session to check the new configuration.
 
-```bash
-# Check if messages are being received from WhatsApp
-grep 'New messages' logs/nanoclaw.log | tail -10
+## A tool returns an error
 
-# Check if messages are being processed (container spawned)
-grep -E 'Processing messages|Spawning container' logs/nanoclaw.log | tail -10
+| Symptom | Next check |
+| --- | --- |
+| Missing or invalid argument | Read the tool’s `inputSchema` through `tools/list`. For a shared tool, check the exact `method` value. |
+| No matching records | Check the identifier, dataset, dates, pagination and applied filters. |
+| HTTP 403 or verification page | Check the provider’s access requirements. Treat access as unverified. |
+| HTTP 429 | Pause requests and follow the provider’s retry advice. |
+| DNS error, TLS reset or timeout | Compare network access from the host and the container. Record the failing hostname and time. Keep certificate verification enabled. |
+| Partial response | Inspect warnings, per-item failures, missing periods and result limits before using the data. |
 
-# Check if messages are being piped to active container
-grep -E 'Piped messages|sendMessage' logs/nanoclaw.log | tail -10
+The EU Filings server retries temporary failures for `get_company_filings` and `get_country_companies`. Each list request has a shared 55-second deadline. Allow time for the retries before repeating the request.
 
-# Check the queue state — any active containers?
-grep -E 'Starting container|Container active|concurrency limit' logs/nanoclaw.log | tail -10
-
-# Check lastAgentTimestamp vs latest message timestamp
-sqlite3 store/messages.db "SELECT chat_jid, MAX(timestamp) as latest FROM messages GROUP BY chat_jid ORDER BY latest DESC LIMIT 5;"
-```
-
-## Container Mount Issues
-
-```bash
-# Check mount validation logs (shows on container spawn)
-grep -E 'Mount validated|Mount.*REJECTED|mount' logs/nanoclaw.log | tail -10
-
-# Verify the mount allowlist is readable
-cat ~/.config/nanoclaw/mount-allowlist.json
-
-# Check group's container_config in DB
-sqlite3 store/messages.db "SELECT name, container_config FROM registered_groups;"
-
-# Test-run a container to check mounts (dry run)
-# Replace <group-folder> with the group's folder name
-container run -i --rm --entrypoint ls nanoclaw-agent:latest /workspace/extra/
-```
-
-## WhatsApp Auth Issues
-
-```bash
-# Check if QR code was requested (means auth expired)
-grep 'QR\|authentication required\|qr' logs/nanoclaw.log | tail -5
-
-# Check auth files exist
-ls -la store/auth/
-
-# Re-authenticate if needed
-npm run auth
-```
-
-## Service Management
-
-```bash
-# Restart the service
-launchctl kickstart -k gui/$(id -u)/com.nanoclaw
-
-# View live logs
-tail -f logs/nanoclaw.log
-
-# Stop the service (careful — running containers are detached, not killed)
-launchctl bootout gui/$(id -u)/com.nanoclaw
-
-# Start the service
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nanoclaw.plist
-
-# Rebuild after code changes
-npm run build && launchctl kickstart -k gui/$(id -u)/com.nanoclaw
-```
+For a reproducible report, record the image tag, server, tool, method, redacted inputs and [test outcome](testing.md#interpret-the-results). Exclude credentials, private messages and confidential queries.

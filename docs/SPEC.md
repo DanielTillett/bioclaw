@@ -1,8 +1,31 @@
-# NanoClaw Specification
+# BioClaw architecture
 
-A personal Claude assistant with multi-channel support, persistent memory per conversation, scheduled tasks, and container-isolated agent execution.
+The host service receives messages, decides which group should handle them and starts a container for the agent. The agent requests data through MCP servers. The host sends the reply through the channel that received the request.
 
----
+## Follow a message
+
+| Step | What happens | Implementation |
+| --- | --- | --- |
+| 1. Receive | Each installed channel registers a factory. WhatsApp is included. | [Channel registry](../src/channels/registry.ts) and [installed channels](../src/channels/index.ts) |
+| 2. Store | The service records chat and message data in `store/messages.db`. | [SQLite access](../src/db.ts) |
+| 3. Select | The host checks the group, trigger and sender rules before selecting pending messages. | [Message loop](../src/index.ts) and [sender rules](../src/sender-allowlist.ts) |
+| 4. Schedule | The group queue coordinates work. Scheduled tasks can also start an agent run. | [Queue](../src/group-queue.ts) and [scheduler](../src/task-scheduler.ts) |
+| 5. Run | The host prepares mounts and passes input to the container. The agent runner configures the model and MCP tools. | [Container launcher](../src/container-runner.ts) and [runner](../container/agent-runner/src/index.ts) |
+| 6. Deliver | The host handles requests from the container and routes responses to the channel. | [Interprocess communication](../src/ipc.ts) and [routing](../src/router.ts) |
+
+## Select a server build
+
+Both image builds compile the FDA server. For the other servers, the bundled build stages selected checkouts. A configured host mount can override bundled code. The runner registers available servers and grants access to their tools. A listed tool may still need provider credentials.
+
+Read [server setup](servers.md) for build paths, [permissions](SECURITY.md) for the files that groups can access and [testing](testing.md) for the distinction between a registered tool and a working request.
+
+## Upstream design reference
+
+The following specification records the earlier NanoClaw design. It includes historical examples of deployment, commands and channel registration. Use the [BioClaw setup guide](../README.md) for current instructions.
+
+<details>
+<summary>Read the historical NanoClaw specification</summary>
+
 
 ## Table of Contents
 
@@ -783,3 +806,5 @@ npm run dev
 # or
 node dist/index.js
 ```
+
+</details>

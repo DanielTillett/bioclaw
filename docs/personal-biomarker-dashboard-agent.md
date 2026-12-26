@@ -1,5 +1,8 @@
 # Personal Biomarker Dashboard Agent
 
+<!-- document-status -->
+> **Research and design notes.** A design for a personal dashboard. Use the server directory to check which data sources you can connect today. See the [documentation index](README.md) for current guidance.
+
 A BioClaw skill that turns Oura Ring data into a **living biological model of you** — not just showing numbers, but interpreting them through the lens of your peptide protocol and suggesting what to change.
 
 ## The Core Loop

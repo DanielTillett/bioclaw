@@ -1,5 +1,8 @@
 # Pharma Market Sizing & Epidemiology Skill Design
 
+<!-- document-status -->
+> **Research and design notes.** Proposed sources, assumptions and calculations for market estimates. See the [documentation index](README.md) for current guidance.
+
 Source: Market Research, Customer Insights, BI and Analytics persona overview (pharma/biotech).
 
 ## Problem

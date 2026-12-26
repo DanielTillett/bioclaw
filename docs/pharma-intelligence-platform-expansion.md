@@ -1,5 +1,8 @@
 # Pharma Intelligence Platform Expansion
 
+<!-- document-status -->
+> **Research and design notes.** Options for expanding the research tools and their data sources. See the [documentation index](README.md) for current guidance.
+
 Extending BioClaw from R&D focus to full **discovery → development → commercialization → financial performance** coverage.
 
 ## New MCP Servers (3)

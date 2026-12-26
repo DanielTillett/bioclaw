@@ -1,5 +1,8 @@
 # Pharma CI Monitor Skill Design
 
+<!-- document-status -->
+> **Research and design notes.** Proposed monitoring and reporting tasks for competitive intelligence. See the [documentation index](README.md) for current guidance.
+
 Source: Competitive Intelligence persona overview (pharma/biotech).
 
 ## Problem

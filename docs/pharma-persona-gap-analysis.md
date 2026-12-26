@@ -1,5 +1,8 @@
 # Pharma Persona Gap Analysis
 
+<!-- document-status -->
+> **Research and design notes.** Research on the tasks that different readers need to complete. See the [documentation index](README.md) for current guidance.
+
 Cross-reference of pharma/biotech personas against existing NanoClaw skills. Only build new skills where real gaps exist.
 
 ## Persona Coverage Summary

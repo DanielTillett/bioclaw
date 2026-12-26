@@ -1,5 +1,8 @@
 # NanoClaw Skills Architecture
 
+<!-- document-status -->
+> **Historical reference.** This is the upstream design for applying skills to a checkout. See [the skills engine](../skills-engine) for the current implementation. See the [documentation index](README.md) for current guidance.
+
 ## Core Principle
 
 Skills are self-contained, auditable packages that apply programmatically via standard git merge mechanics. Claude Code orchestrates the process — running git commands, reading skill manifests, and stepping in only when git can't resolve a conflict on its own. The system uses existing git features (`merge-file`, `rerere`, `apply`) rather than custom merge infrastructure.

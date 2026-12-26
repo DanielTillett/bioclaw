@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MCP server directory · BioClaw</title>
+  <style>
+    :root {
+      --white: #ffffff;
+      --slate-50: #f4f7f7;
+      --slate-200: #d2dede;
+      --slate-400: #839a9e;
+      --slate-600: #4b6269;
+      --slate-800: #24393f;
+      --slate-900: #172a30;
+      --slate-950: #0e1d21;
+      --teal-100: #def4ed;
+      --teal-300: #76e2c6;
+      --teal-800: #006555;
+      --teal-900: #163f39;
+      --background: var(--slate-50);
+      --surface: var(--white);
+      --text: var(--slate-900);
+      --secondary: var(--slate-600);
+      --line: var(--slate-200);
+      --control: var(--slate-600);
+      --link: var(--teal-800);
+      --tint: var(--teal-100);
+      font: 100%/1.55 system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: var(--slate-950);
+        --surface: var(--slate-900);
+        --text: var(--slate-50);
+        --secondary: var(--slate-200);
+        --line: var(--slate-600);
+        --control: var(--slate-400);
+        --link: var(--teal-300);
+        --tint: var(--teal-900);
+      }
+    }
+    * { box-sizing: border-box }
+    body { margin: 0; background: var(--background); color: var(--text); overflow-wrap: anywhere }
+    header { border-bottom: 1px solid var(--line); background: var(--surface) }
+    nav, main { width: min(65rem, 91%); margin: auto }
+    nav, .brand, .row { display: flex; align-items: center; gap: .6rem }
+    nav, .row { justify-content: space-between; flex-wrap: wrap }
+    nav { padding: 1rem 0 }
+    .brand { font-size: 1.25rem; font-weight: 740; letter-spacing: -.035em }
+    svg, a, button { color: var(--link) }
+    a { text-underline-offset: .2em }
+    a:hover { text-decoration-thickness: .15em }
+    main { padding: clamp(1.5rem, 5vw, 3.5rem) 0 4rem }
+    h1, h2, p { margin: 0 }
+    h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.1; letter-spacing: -.045em }
+    h2 { font-size: 1.4rem; letter-spacing: -.025em; line-height: 1.25; margin: 2rem 0 .75rem }
+    p { max-width: 68ch; margin-top: .55rem; color: var(--secondary) }
+    search { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; margin: 1.75rem 0 .45rem }
+    label { font-weight: 600; min-width: 0 }
+    input, select, button { font: inherit; font-weight: 400; min-height: 2.9rem; border-radius: .5rem }
+    input, select { color: var(--text); background: var(--surface); width: 100%; padding: .6rem .8rem; margin-top: .35rem; border: 1px solid var(--control) }
+    input::placeholder { color: var(--secondary); opacity: 1 }
+    button { background: transparent; border: 0; cursor: pointer; padding: .45rem; text-decoration: underline; text-underline-offset: .2em }
+    :focus-visible { outline: 3px solid var(--link); outline-offset: 3px }
+    #count, small { font-size: .9375rem; color: var(--secondary); font-variant-numeric: tabular-nums }
+    details { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; margin-bottom: .6rem }
+    summary { position: relative; cursor: pointer; padding: 1.12rem 3rem 1.12rem 1.4rem; border-radius: inherit; list-style: none }
+    summary::-webkit-details-marker { display: none }
+    summary:hover, details[open] summary { background: var(--tint) }
+    summary::after { content: "+"; position: absolute; top: 1.12rem; right: 1.4rem; font-size: 1.5rem; line-height: 1; color: var(--link) }
+    details[open] summary::after { content: "−" }
+    strong { font-size: 1.12rem; margin-right: .75rem; letter-spacing: -.015em }
+    summary span { display: block; max-width: 68ch; color: var(--secondary); margin-top: .3rem }
+    article { padding: .6rem 1.4rem 1.4rem }
+    article .row { margin: .7rem 0 1rem }
+    code { font: .9375rem/1.55 ui-monospace, monospace }
+    h3 { margin: .45rem 0 0; border-top: 1px solid var(--line); padding-top: .5rem; font-size: 1rem }
+    h3 code { font-size: 1rem; font-weight: 600 }
+    ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .4rem 1rem; padding-left: 1.25rem; margin: .5rem 0 }
+    li::marker { color: var(--link) }
+    footer { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1rem }
+    @media (max-width: 43rem) {
+      search { grid-template-columns: 1fr }
+      summary, article { padding: 1rem }
+      small { display: block }
+      summary::after { top: 1rem; right: 1rem }
+      summary { padding-right: 2.5rem }
+    }
+    @media print {
+      search, button, summary::after { display: none }
+      details { break-inside: avoid }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Documentation">
+      <span class="brand"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 3v3c0 9 18 7 18 16v3M23 3v3c0 9-18 7-18 16v3M11 5h6m-6 18h6"/></svg>BioClaw</span>
+      <a href="https://github.com/DanielTillett/bioclaw/blob/main/docs/servers.md">Server setup ↗</a>
+    </nav>
+  </header>
+  <main>
+    <h1>MCP server directory</h1>
+    <p>Find a server, then open its entry to see the tools, methods and setup guide. Each method counts as one operation. A tool without methods counts as one.</p>
+    <search>
+      <label>Search servers, tools and methods
+        <input type="search" id="query" placeholder="Try PubMed or get_approval_history" autocomplete="off">
+      </label>
+      <label>Suite
+        <select id="suite"><option value="">All suites</option></select>
+      </label>
+    </search>
+    <div class="row">
+      <span role="status" id="count"></span>
+      <button id="reset" type="button">Clear filters</button>
+    </div>
+    <noscript>Enable JavaScript to search offline, or use the server setup link above.</noscript>
+    <div id="results"></div>
+    <footer><p>This catalogue lists supported operations. Your installation may have fewer servers. Search runs on your device. Links open GitHub.</p></footer>
+  </main>
+  <script>
+    const servers = [
+      {"suite": "Drug and regulatory", "name": "FDA", "summary": "Look up approvals, prescribing information, recalls and product records in openFDA and the Orange and Purple Books.", "note": "Both BioClaw images compile the included source. The first book query may need a network connection to populate the cache.", "repo": "fda-mcp", "setting": "Included in both images", "tools": {"fda_info": ["lookup_drug", "lookup_device", "search_orange_book", "get_therapeutic_equivalents", "get_patent_exclusivity", "analyze_patent_cliff", "search_purple_book", "get_biosimilar_interchangeability"], "resolve_drug": [], "get_label_sections": [], "compare_labels": [], "summarise_adverse_events": [], "get_approval_history": []}},
+      {"suite": "Drug and regulatory", "name": "EMA", "summary": "Search European Medicines Agency records for medicines, shortages, referrals and regulatory decisions.", "note": "The herbal and Article 58 methods read EMA workbooks. An unreadable report raises an error. A valid search with no matches returns an empty list.", "repo": "ema-mcp", "setting": "EMA_MCP_SERVER_PATH", "tools": {"ema_info": ["search_medicines", "get_medicine_by_name", "get_orphan_designations", "get_supply_shortages", "get_referrals", "get_post_auth_procedures", "get_dhpcs", "get_psusas", "get_pips", "get_herbal_medicines", "get_article58_medicines", "search_epar_documents", "search_all_documents", "search_non_epar_documents"]}},
+      {"suite": "Drug and regulatory", "name": "DrugBank", "summary": "Search a local DrugBank database for drugs, categories, products and recorded interactions.", "note": "The code build does not supply data. Standalone use requires data/drugbank.db. BioClaw needs a closed, checkpointed database. Its integration tests use synthetic records.", "repo": "drugbank-mcp-server", "setting": "DRUGBANK_MCP_SERVER_PATH", "tools": {"drugbank_info": ["search_by_name", "get_drug_details", "search_by_indication", "search_by_target", "get_drug_interactions", "search_by_atc_code", "get_pathways", "search_by_structure", "get_products", "search_by_category", "get_external_identifiers", "search_by_halflife", "get_similar_drugs", "search_by_carrier", "search_by_transporter", "get_salts"]}},
+      {"suite": "Drug and regulatory", "name": "ChEMBL", "summary": "Find compound records and retrieve reported activities, mechanisms and properties.", "note": "Keep the ChEMBL identifier from the search result. Use that identifier for follow-up requests and retain the units from each record.", "repo": "chembl-mcp", "setting": "CHEMBL_MCP_SERVER_PATH", "tools": {"chembl_info": ["compound_search", "target_search", "get_bioactivity", "get_mechanism", "drug_search", "get_admet"]}},
+      {"suite": "Drug and regulatory", "name": "PubChem", "summary": "Find compounds by name or structure and look up properties, identifiers and assay descriptions.", "note": "A CID identifies a compound and an AID identifies an assay. Similarity searches return compound IDs. Request each compound record separately if you need its properties.", "repo": "pubchem-mcp", "setting": "PUBCHEM_MCP_SERVER_PATH", "tools": {"pubchem": ["search_compounds", "get_compound_info", "search_by_smiles", "get_compound_synonyms", "search_similar_compounds", "get_3d_conformers", "analyze_stereochemistry", "get_compound_properties", "get_assay_info", "get_safety_data", "batch_compound_lookup", "get_patent_ids"]}},
+      {"suite": "Drug and regulatory", "name": "Open Targets", "summary": "Search for targets and diseases, then inspect the associations that Open Targets reports.", "note": "Use the returned target or disease ID for a detail request. A search term and a record ID are different inputs.", "repo": "opentargets-mcp", "setting": "OPENTARGETS_MCP_SERVER_PATH", "tools": {"opentargets_info": ["search_targets", "search_diseases", "get_target_disease_associations", "get_disease_targets_summary", "get_target_details", "get_disease_details"]}},
+      {"suite": "Drug and regulatory", "name": "ClinicalTrials.gov", "summary": "Find registered studies, retrieve a record by NCT number or request suggestions for a search term.", "note": "Use search to get an NCT number and get to read the record. For suggest, supply an input string and a supported dictionary.", "repo": "ct-gov-mcp", "setting": "CTGOV_MCP_SERVER_PATH", "tools": {"ct_gov_studies": ["search", "suggest", "get"]}},
+      {"suite": "Literature", "name": "PubMed", "summary": "Search indexed publications and retrieve article metadata by PubMed ID.", "note": "A PMID identifies a citation. Access to the citation does not guarantee access to a PDF.", "repo": "pubmed-mcp", "setting": "PUBMED_MCP_SERVER_PATH", "tools": {"pubmed_articles": ["search_keywords", "search_advanced", "get_article_metadata", "get_article_pdf"]}},
+      {"suite": "Literature", "name": "bioRxiv", "summary": "Find preprints, retrieve version histories and check publication links.", "note": "Keep the DOI and version with each result. A preprint and its journal article can differ.", "repo": "biorxiv-mcp", "setting": "BIORXIV_MCP_SERVER_PATH", "tools": {"biorxiv_info": ["search_preprints", "get_preprint_details", "get_categories", "search_published_preprints", "search_by_funder", "get_content_statistics", "get_usage_statistics"]}},
+      {"suite": "Literature", "name": "OpenAlex", "summary": "Search works, authors, institutions and topics, or follow citation links.", "note": "Set OPENALEX_API_KEY or OPENALEX_MAILTO when needed. If the provider returns HTTP 429, pause requests before trying again.", "repo": "openalex-mcp-server", "setting": "OPENALEX_MCP_SERVER_PATH", "tools": {"openalex_data": ["search_works", "get_work", "search_authors", "get_author", "search_institutions", "get_institution", "search_topics", "get_works_by_author", "get_works_by_institution", "get_cited_by"]}},
+      {"suite": "Literature", "name": "NLM Clinical Tables", "summary": "Look up clinical codes and names in National Library of Medicine tables.", "note": "Choose the method for the coding system that you need. Keep the code and display name together.", "repo": "nlm-codes-mcp", "setting": "NLM_MCP_SERVER_PATH", "tools": {"nlm_ct_codes": ["icd-10-cm", "icd-11", "hcpcs-LII", "npi-organizations", "npi-individuals", "hpo-vocabulary", "conditions", "rx-terms", "loinc-questions", "ncbi-genes", "major-surgeries-implants"]}},
+      {"suite": "Genomics and variants", "name": "ClinVar", "summary": "Find variant records and review the classifications that submitters report.", "note": "Check the review status, condition and submission date. Set NCBI_EMAIL if you want to identify your E-utilities requests.", "repo": "clinvar-mcp-server", "setting": "CLINVAR_MCP_SERVER_PATH", "tools": {"clinvar_data": ["search_variants", "get_variant_summary", "search_by_gene", "search_by_condition", "search_by_significance", "get_variant_details", "combined_search", "get_gene_variants_summary"]}},
+      {"suite": "Genomics and variants", "name": "COSMIC", "summary": "Search the indexed COSMIC data and retrieve download links for authorised accounts.", "note": "Public searches use an indexed dataset. File links require COSMIC_EMAIL and COSMIC_PASSWORD. Keep these settings out of shared configuration.", "repo": "cosmic-mcp-server", "setting": "COSMIC_MCP_SERVER_PATH", "tools": {"cosmic_data": ["search_by_gene", "get_mutation", "search_by_site", "search_by_mutation_aa", "search_by_mutation_cds", "search_by_position", "search_free_text", "get_gene_mutation_profile", "get_file_download_url", "list_fields"]}},
+      {"suite": "Genomics and variants", "name": "GWAS Catalog", "summary": "Find studies and reported associations by trait, study, gene or variant.", "note": "Use the trait ID that the search returns. The catalogue can return identifiers from different ontologies.", "repo": "gwas-mcp-server", "setting": "GWAS_MCP_SERVER_PATH", "tools": {"gwas_data": ["search_associations", "get_variant", "get_variant_associations", "search_by_trait", "get_study", "search_studies", "get_gene_associations", "get_region_associations", "get_trait_associations", "search_genes"]}},
+      {"suite": "Genomics and variants", "name": "gnomAD", "summary": "Retrieve population frequencies, variant summaries and gene constraint records.", "note": "Check the reference genome and dataset. Population frequency is the allele count divided by the allele number. A missing count or zero denominator gives null.", "repo": "gnomad-mcp-server", "setting": "GNOMAD_MCP_SERVER_PATH", "tools": {"gnomad_data": ["get_variant", "get_gene_variants", "get_gene_constraint", "get_population_frequencies", "search_variants_by_region", "get_structural_variants", "get_gene_info", "batch_gene_constraint", "filter_rare_variants"]}},
+      {"suite": "Genomics and variants", "name": "Ensembl", "summary": "Look up genes, transcripts and genomic regions and map coordinates between assemblies.", "note": "Record the species and assembly with each interval. A coordinate alone does not identify a unique region.", "repo": "ensembl-mcp-server", "setting": "ENSEMBL_MCP_SERVER_PATH", "tools": {"lookup_gene": [], "get_transcripts": [], "search_genes": [], "get_sequence": [], "get_cds_sequence": [], "translate_sequence": [], "get_homologs": [], "get_gene_tree": [], "get_variants": [], "get_variant_consequences": [], "get_regulatory_features": [], "get_motif_features": [], "get_xrefs": [], "map_coordinates": [], "list_species": [], "get_assembly_info": [], "get_karyotype": [], "batch_gene_lookup": [], "batch_sequence_fetch": []}},
+      {"suite": "Genomics and variants", "name": "GTEx", "summary": "Read tissue metadata and compare reported gene expression across tissues.", "note": "Use the tissue IDs that the server returns. Keep the dataset version and expression units with the result.", "repo": "gtex-mcp-server", "setting": "GTEX_MCP_SERVER_PATH", "tools": {"get_gene_expression": [], "get_median_gene_expression": [], "get_top_expressed_genes": [], "get_tissue_specific_genes": [], "get_clustered_expression": [], "calculate_expression_correlation": [], "get_differential_expression": [], "get_eqtl_genes": [], "get_single_tissue_eqtls": [], "calculate_dynamic_eqtl": [], "get_multi_tissue_eqtls": [], "get_sqtl_results": [], "analyze_ld_structure": [], "search_genes": [], "get_gene_info": [], "get_variants": [], "get_tissue_info": [], "get_sample_info": [], "get_subject_phenotypes": [], "validate_gene_id": [], "validate_variant_id": [], "get_dataset_info": [], "search_transcripts": []}},
+      {"suite": "Genomics and variants", "name": "GEO", "summary": "Search the Gene Expression Omnibus for studies, samples and dataset metadata.", "note": "Keep the accession with the result. Set NCBI_EMAIL if you want to identify your E-utilities requests.", "repo": "geo-mcp-server", "setting": "GEO_MCP_SERVER_PATH", "tools": {"geo_data": ["search_datasets", "get_dataset_summary", "search_profiles", "get_series_info", "get_sample_info", "get_platform_info", "search_by_gene", "get_download_links"]}},
+      {"suite": "Genomics and variants", "name": "JASPAR", "summary": "Search transcription factor records and inspect matrix metadata and collections.", "note": "Keep the version suffix on each matrix ID so that another reader can retrieve the same record.", "repo": "jaspar-mcp-server", "setting": "JASPAR_MCP_SERVER_PATH", "tools": {"jaspar_data": ["search_matrices", "get_matrix", "get_pwm", "scan_sequence", "variant_impact", "list_collections", "list_species"]}},
+      {"suite": "Proteins and structures", "name": "UniProt", "summary": "Search protein records and read annotations, references and evidence.", "note": "Check the organism and accession before comparing entries. A search by name can match several proteins.", "repo": "uniprot-mcp-server", "setting": "UNIPROT_MCP_SERVER_PATH", "tools": {"search_proteins": [], "get_protein_info": [], "search_by_gene": [], "get_protein_sequence": [], "get_protein_features": [], "compare_proteins": [], "get_protein_homologs": [], "get_protein_orthologs": [], "get_phylogenetic_info": [], "get_protein_structure": [], "get_protein_domains_detailed": [], "get_protein_variants": [], "analyze_sequence_composition": [], "get_protein_pathways": [], "get_protein_interactions": [], "search_by_function": [], "search_by_localization": [], "batch_protein_lookup": [], "advanced_search": [], "search_by_taxonomy": [], "get_external_references": [], "get_literature_references": [], "get_annotation_confidence": [], "export_protein_data": [], "validate_accession": [], "get_taxonomy_info": []}},
+      {"suite": "Proteins and structures", "name": "AlphaFold", "summary": "Find predicted structure records and check their source metadata.", "note": "Use a UniProt accession. Check which confidence fields the source supplies before you interpret a missing value.", "repo": "alphafold-mcp-server", "setting": "ALPHAFOLD_MCP_SERVER_PATH", "tools": {"get_structure": [], "download_structure": [], "check_availability": [], "get_prediction_metadata": [], "batch_structure_info": [], "batch_download": [], "compare_structures": [], "get_coverage_info": [], "export_for_pymol": [], "export_for_chimerax": []}},
+      {"suite": "Proteins and structures", "name": "Protein Data Bank", "summary": "Search experimental structure records and retrieve entries and quality information.", "note": "A missing quality field can be null. Check the experimental method before comparing measurements.", "repo": "pdb-mcp-server", "setting": "PDB_MCP_SERVER_PATH", "tools": {"search_structures": [], "get_structure_info": [], "download_structure": [], "search_by_uniprot": [], "get_structure_quality": []}},
+      {"suite": "Proteins and structures", "name": "STRING", "summary": "Look up protein associations, networks and enrichment summaries.", "note": "Keep the species and score threshold with each result. A functional association does not establish direct physical interaction.", "repo": "stringdb-mcp-server", "setting": "STRINGDB_MCP_SERVER_PATH", "tools": {"get_protein_interactions": [], "get_interaction_network": [], "get_functional_enrichment": [], "get_protein_annotations": [], "find_homologs": [], "search_proteins": []}},
+      {"suite": "Proteins and structures", "name": "BindingDB", "summary": "Find reported binding measurements by target or search by structure.", "note": "Target queries require a UniProt accession. Keep the reported qualifier, measurement type and units with each value.", "repo": "bindingdb-mcp-server", "setting": "BINDINGDB_MCP_SERVER_PATH", "tools": {"bindingdb_data": ["get_ligands_by_target", "get_ki_by_target", "search_by_smiles"]}},
+      {"suite": "Pathways and networks", "name": "Reactome", "summary": "Find pathways and explore their hierarchy, participants and references.", "note": "Use the stable pathway identifier for follow-up requests and confirm the species.", "repo": "reactome-mcp-server", "setting": "REACTOME_MCP_SERVER_PATH", "tools": {"search_pathways": [], "get_pathway_details": [], "find_pathways_by_gene": [], "find_pathways_by_disease": [], "get_pathway_hierarchy": [], "get_pathway_participants": [], "get_pathway_reactions": [], "get_protein_interactions": []}},
+      {"suite": "Pathways and networks", "name": "KEGG", "summary": "List databases and organisms, search entries and retrieve linked records.", "note": "Check the KEGG access conditions before sending live queries. Keep the database prefix on each identifier.", "repo": "kegg-mcp-server", "setting": "KEGG_MCP_SERVER_PATH", "tools": {"get_database_info": [], "list_organisms": [], "search_pathways": [], "get_pathway_info": [], "get_pathway_genes": [], "search_genes": [], "get_gene_info": [], "search_compounds": [], "get_compound_info": [], "search_reactions": [], "get_reaction_info": [], "search_enzymes": [], "get_enzyme_info": [], "search_diseases": [], "get_disease_info": [], "search_drugs": [], "get_drug_info": [], "get_drug_interactions": [], "search_modules": [], "get_module_info": [], "search_ko_entries": [], "get_ko_info": [], "search_glycans": [], "get_glycan_info": [], "search_brite": [], "get_brite_info": [], "get_pathway_compounds": [], "get_pathway_reactions": [], "get_compound_reactions": [], "get_gene_orthologs": [], "batch_entry_lookup": [], "convert_identifiers": [], "find_related_entries": []}},
+      {"suite": "Pathways and networks", "name": "Gene Ontology", "summary": "Search ontology terms and retrieve definitions, relationships and annotations.", "note": "Keep the GO identifier with the term name. Check the relationship type before interpreting a parent or child term.", "repo": "geneontology-mcp-server", "setting": "GENEONTOLOGY_MCP_SERVER_PATH", "tools": {"search_go_terms": [], "get_go_term": [], "validate_go_id": [], "get_ontology_stats": []}},
+      {"suite": "Pathways and networks", "name": "Human Phenotype Ontology", "summary": "Look up phenotype terms, definitions and relationships.", "note": "Keep the HP: prefix and leading zeros in each identifier. Use the returned term to check the meaning of a match.", "repo": "hpo-mcp-server", "setting": "HPO_MCP_SERVER_PATH", "tools": {"search_hpo_terms": [], "get_hpo_term": [], "get_all_hpo_terms": [], "get_hpo_ancestors": [], "get_hpo_parents": [], "get_hpo_children": [], "get_hpo_descendants": [], "validate_hpo_id": [], "get_hpo_term_path": [], "compare_hpo_terms": [], "get_hpo_term_stats": [], "batch_get_hpo_terms": []}},
+      {"suite": "Pathways and networks", "name": "Monarch Initiative", "summary": "Find entities and examine associations between genes, phenotypes and diseases.", "note": "Retain the namespace prefix in each identifier. Check the total and any truncation flag before treating the returned page as a complete list.", "repo": "monarch-mcp-server", "setting": "MONARCH_MCP_SERVER_PATH", "tools": {"monarch_data": ["search", "get_entity", "get_associations", "get_disease_genes", "get_gene_diseases", "get_gene_phenotypes", "get_disease_phenotypes", "get_phenotype_genes", "phenotype_gene_search"]}},
+      {"suite": "Cancer and dependencies", "name": "DepMap", "summary": "Inspect dataset metadata and compare reported dependency and expression measurements.", "note": "A portal verification page means that the server could not obtain data. Do not interpret it as an empty result.", "repo": "depmap-mcp-server", "setting": "DEPMAP_MCP_SERVER_PATH", "tools": {"depmap_data": ["list_datasets", "get_gene_dependency", "get_gene_dependency_summary", "get_gene_expression", "get_mutations", "get_copy_number", "get_drug_sensitivity", "get_multi_gene_profile", "get_context_info", "get_biomarker_analysis"]}},
+      {"suite": "Cancer and dependencies", "name": "cBioPortal", "summary": "Find cancer studies and retrieve study, profile and sample summaries.", "note": "Choose a study before selecting a molecular profile or sample list. Check that each identifier belongs to that study.", "repo": "cbioportal-mcp-server", "setting": "CBIOPORTAL_MCP_SERVER_PATH", "tools": {"cbioportal_data": ["list_studies", "get_study", "get_molecular_profiles", "get_gene", "get_mutations", "get_copy_number", "get_clinical_attributes", "get_sample_lists", "get_mutation_frequency", "search_studies"]}},
+      {"suite": "Metabolomics", "name": "HMDB", "summary": "Search Human Metabolome Database records and inspect identifiers, properties and references.", "note": "HTTP 403 or a verification page means the provider denied the request. The offline tests use local records.", "repo": "hmdb-mcp-server", "setting": "HMDB_MCP_SERVER_PATH", "tools": {"hmdb_data": ["get_metabolite", "search_metabolites", "get_metabolite_properties", "get_metabolite_spectra", "get_metabolite_pathways", "get_metabolite_diseases", "get_metabolite_concentrations", "search_by_mass"]}},
+      {"suite": "Pharmacogenomics", "name": "ClinPGx", "summary": "Find gene, chemical, guideline and annotation records from ClinPGx.", "note": "Allele lookups also send the public gene symbol to CPIC. Check the source and evidence level of each annotation.", "repo": "clinpgx-mcp-server", "setting": "CLINPGX_MCP_SERVER_PATH", "tools": {"clinpgx_data": ["get_gene", "search_genes", "get_chemical", "get_gene_drug_pairs", "get_guidelines", "get_alleles", "get_clinical_annotations", "get_drug_labels", "search_variants"]}},
+      {"suite": "Healthcare", "name": "Medicare", "summary": "Compare Medicare provider, hospital, payment and formulary records.", "note": "Keep data/asp and data/formulary beside build. Check missing_quarters and missing_months before comparing periods.", "repo": "medicare-mcp", "setting": "MEDICARE_MCP_SERVER_PATH", "tools": {"medicare_info": ["search_providers", "search_prescribers", "search_hospitals", "search_spending", "search_formulary", "get_hospital_star_rating", "get_readmission_rates", "get_hospital_infections", "get_mortality_rates", "search_hospitals_by_quality", "compare_hospitals", "get_vbp_scores", "get_hcahps_scores", "get_asp_pricing", "get_asp_trend", "compare_asp_pricing", "get_formulary_trend"]}},
+      {"suite": "Healthcare", "name": "Medicaid", "summary": "Compare state enrolment and look up published drug pricing and rebate records.", "note": "Compare the same reporting period and units across states. Check which states returned data.", "repo": "medicaid-mcp-server", "setting": "MEDICAID_MCP_SERVER_PATH", "tools": {"medicaid_info": ["get_nadac_pricing", "compare_drug_pricing", "get_enrollment_trends", "compare_state_enrollment", "get_drug_rebate_info", "search_state_formulary", "get_drug_utilization", "get_federal_upper_limits", "list_available_datasets", "search_datasets"]}},
+      {"suite": "Healthcare", "name": "CDC", "summary": "Query public health datasets for population estimates, survey results and trends.", "note": "Use a measure ID from the selected dataset. Retain the reporting year, geography and denominator with each estimate.", "repo": "cdc-mcp", "setting": "CDC_MCP_SERVER_PATH", "tools": {"cdc_health_data": ["get_places_data", "get_brfss_data", "search_dataset", "get_available_measures", "list_datasets", "get_yrbss_data", "get_respiratory_surveillance", "get_vaccination_coverage", "get_birth_statistics", "get_environmental_health", "get_tobacco_impact", "get_oral_vision_health", "get_injury_surveillance", "get_tobacco_policy", "get_infectious_disease", "get_nndss_surveillance", "get_covid_vaccination", "get_overdose_surveillance"]}},
+      {"suite": "Healthcare", "name": "EU Filings", "summary": "Find companies by name or legal entity identifier and retrieve filing histories and XBRL facts.", "note": "The two ESEF list calls retry temporary failures up to twice within 55 seconds. A timeout means that the provider did not return a usable result. UK Companies House queries require a separate key.", "repo": "eu-filings-mcp-server", "setting": "EU_FILINGS_MCP_SERVER_PATH", "tools": {"eu-filings": ["search_companies", "get_company_by_lei", "get_company_filings", "get_country_companies", "get_entity_details", "get_filing_facts", "get_filing_validation", "filter_filings", "get_dax40_companies", "search_swiss_companies", "get_swiss_company_info", "get_six_listed_companies", "search_uk_companies", "get_uk_company_profile", "get_uk_company_filings", "get_uk_company_accounts", "get_ftse100_companies", "get_dimensional_facts", "build_fact_table", "search_facts_by_value", "time_series_analysis"]}},
+      {"suite": "NCBI", "name": "NCBI", "summary": "Search NCBI records and follow links between Gene, Protein, Nucleotide and OMIM.", "note": "Set NCBI_EMAIL to supply a contact address for E-utilities. Record the source database with each numeric ID.", "repo": "ncbi-mcp-server", "setting": "NCBI_MCP_SERVER_PATH", "tools": {"ncbi_data": ["search_gene", "get_gene", "search_protein", "get_protein", "search_nucleotide", "get_gene_links", "search_omim"]}},
+      {"suite": "Financials", "name": "Financials", "summary": "Compare market data and retrieve economic series and release information.", "note": "Market lookups and FRED queries have different access requirements. Set FRED_API_KEY for authenticated FRED requests. Check the date and currency before comparing figures.", "repo": "financials-mcp", "setting": "FINANCIALS_MCP_SERVER_PATH", "tools": {"financial-intelligence": ["stock_summary", "stock_pricing", "stock_profile", "stock_financials", "stock_estimates", "stock_earnings_history", "stock_recommendations", "stock_esg", "stock_dividends", "stock_technicals", "stock_news", "stock_peers", "stock_screener", "stock_correlation", "stock_revenue_breakdown", "market_indices", "economic_indicators", "fred_series_search", "fred_series_data", "fred_categories", "fred_releases", "fred_vintage_data", "fred_tags", "fred_regional_data", "fred_sources", "fred_series_updates", "fred_series_relationships", "fred_maps_data"]}},
+      {"suite": "SEC filings", "name": "SEC EDGAR", "summary": "Find issuers, filings and company facts in EDGAR.", "note": "Set SEC_USER_AGENT to your organisation and a monitored email address. A denied request does not establish that the issuer has no filings.", "repo": "sec-mcp", "setting": "SEC_MCP_SERVER_PATH", "tools": {"sec-edgar": ["search_companies", "get_company_cik", "get_company_submissions", "get_company_facts", "get_company_concept", "get_frames_data", "filter_filings", "get_dimensional_facts", "search_facts_by_value", "build_fact_table", "time_series_dimensional_analysis"]}},
+      {"suite": "Patents", "name": "Patents", "summary": "Search published patents and applications through USPTO services and optional Google BigQuery tools.", "note": "Public Search works without a key. The Open Data Portal requires USPTO_API_KEY. Google queries can incur charges. Estimate the scan with dry_run: true before executing a query. Do not submit confidential material.", "repo": "patents-mcp", "setting": "PATENTS_MCP_SERVER_PATH", "tools": {"uspto_patents": ["ppubs_search_patents", "ppubs_search_applications", "ppubs_get_full_document", "ppubs_get_patent_by_number", "ppubs_download_patent_pdf", "get_app", "get_app_metadata", "get_app_adjustment", "get_app_assignment", "get_app_attorney", "get_app_continuity", "get_app_foreign_priority", "get_app_transactions", "get_app_documents", "get_app_associated_documents", "search_applications", "search_applications_post", "download_applications", "download_applications_post", "get_status_codes", "get_status_codes_post", "search_datasets", "get_dataset_product"], "google_search_patents": [], "google_search_by_inventor": [], "google_search_by_assignee": [], "google_search_by_cpc": [], "google_get_patent": [], "google_get_patent_claims": [], "google_get_patent_description": []}}
+    ];
+    const query = document.querySelector('#query');
+    const suite = document.querySelector('#suite');
+    const results = document.querySelector('#results');
+    const suites = new Set(servers.map(server => server.suite));
+    for (const title of suites) suite.add(new Option(title, title));
+
+    function add(parent, tag, text = '') {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      parent.append(element);
+      return element;
+    }
+
+    function totals(n, label) {
+      return n + ' ' + label + (n === 1 ? '' : 's');
+    }
+
+    function render() {
+      const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
+      results.replaceChildren();
+      let serverCount = 0, toolCount = 0, operationCount = 0;
+      for (const title of suites) {
+        if (suite.value && title !== suite.value) continue;
+        let section;
+        for (const server of servers) {
+          if (server.suite !== title) continue;
+          const tools = Object.entries(server.tools);
+          const searchText = [title, server.name, server.summary, server.repo, server.setting,
+            ...tools.flatMap(([tool, methods]) => [tool, ...methods])].join(' ').toLowerCase();
+          if (!words.every(word => searchText.includes(word))) continue;
+          if (!section) {
+            section = add(results, 'section');
+            add(section, 'h2', title);
+          }
+          const operations = tools.reduce((total, [, methods]) => total + (methods.length || 1), 0);
+          serverCount++;
+          toolCount += tools.length;
+          operationCount += operations;
+          const panel = add(section, 'details');
+          const heading = add(panel, 'summary');
+          add(heading, 'strong', server.name);
+          add(heading, 'small', totals(tools.length, 'tool') + ' · ' + totals(operations, 'operation'));
+          add(heading, 'span', server.summary);
+          const body = add(panel, 'article');
+          add(body, 'p', server.note);
+          const links = add(body, 'div');
+          links.className = 'row';
+          add(links, 'code', server.setting);
+          add(links, 'a', server.name + ' guide ↗').href = 'https://github.com/DanielTillett/' + server.repo + '#readme';
+          for (const [tool, methods] of tools) {
+            add(add(body, 'h3'), 'code', tool);
+            if (!methods.length) continue;
+            const list = add(body, 'ul');
+            for (const method of methods) add(add(list, 'li'), 'code', method);
+          }
+        }
+      }
+      document.querySelector('#count').textContent = serverCount
+        ? [totals(serverCount, 'server'), totals(toolCount, 'tool'), totals(operationCount, 'operation')].join(' · ')
+        : 'No servers found. Try another name or clear the filters.';
+      if (words.length && serverCount === 1) results.querySelector('details').open = true;
+    }
+    query.addEventListener('input', render);
+    suite.addEventListener('change', render);
+    document.querySelector('#reset').addEventListener('click', () => {
+      query.value = suite.value = '';
+      render();
+      query.focus();
+    });
+    render();
+  </script>
+</body>
+</html>

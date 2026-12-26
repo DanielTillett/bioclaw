@@ -1,5 +1,8 @@
 # Claude Agent SDK Deep Dive
 
+<!-- document-status -->
+> **Historical reference.** These observations concern SDK versions 0.2.29–0.2.34. Check [the current runner](../container/agent-runner/src/index.ts) before relying on an implementation detail. See the [documentation index](README.md) for current guidance.
+
 Findings from reverse-engineering `@anthropic-ai/claude-agent-sdk` v0.2.29–0.2.34 to understand how `query()` works, why agent teams subagents were being killed, and how to fix it. Supplemented with official SDK reference docs.
 
 ## Architecture

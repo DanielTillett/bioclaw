@@ -1,6 +1,6 @@
 # Repo Tokens
 
-A GitHub Action that calculates the size of your codebase in terms of tokens and updates a badge in your README.
+Use this GitHub Action to count tokens in selected files and update a README badge. The badge shows the count and the percentage of the context window that you configured.
 
 <p>
   <img src="examples/green.svg" alt="tokens 12.4k">&nbsp;
@@ -108,6 +108,6 @@ The action replaces everything between the markers with the token count.
 
 ## How it works
 
-Composite GitHub Action. Installs tiktoken, runs ~60 lines of inline Python. Takes about 10 seconds.
+The action installs tiktoken and runs Python to calculate the count. The result depends on the files, encoding and context size that you select.
 
 The action counts tokens and updates the README but does not commit. Your workflow decides the git strategy.

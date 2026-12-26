@@ -1,5 +1,8 @@
 # Proteomics + AI Thesis — What We Can Build
 
+<!-- document-status -->
+> **Research and design notes.** Early research ideas. These notes do not establish product capabilities or experimental results. See the [documentation index](README.md) for current guidance.
+
 *Based on Antonio Linares' "Peptides are the tip of the iceberg" article (2026-03-20)*
 
 ## Core Thesis

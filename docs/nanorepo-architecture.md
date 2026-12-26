@@ -1,5 +1,8 @@
 # NanoClaw Skills Architecture
 
+<!-- document-status -->
+> **Historical reference.** This early proposal describes the upstream project. Its examples may differ from BioClaw. See the [documentation index](README.md) for current guidance.
+
 ## What Skills Are For
 
 NanoClaw's core is intentionally minimal. Skills are how users extend it: adding channels, integrations, cross-platform support, or replacing internals entirely. Examples: add Telegram alongside WhatsApp, switch from Apple Container to Docker, add Gmail integration, add voice message transcription. Each skill modifies the actual codebase, adding channel handlers, updating the message router, changing container configuration, and adding dependencies, rather than working through a plugin API or runtime hooks.
