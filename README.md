@@ -109,6 +109,14 @@ CONTAINER_IMAGE=nanoclaw-agent-mcp:latest
 
 Both images build the [included FDA server](container/fda-mcp) from source. The bundled image also includes servers configured when you build it. See [Drug and Regulatory setup](docs/drug-regulatory.md) for the six external builds, the DrugBank data mount and local tests.
 
+### Live MCP integration test
+
+After building the bundled image with all 40 external servers, run `npm run test:live-mcp`. To test a particular local image, run `npm run test:live-mcp -- nanoclaw-agent-mcp:TAG`.
+
+The test uses Docker and the real agent entrypoint. It checks registration, tool permissions and input schemas, then makes one read-only call per server and checks the returned data. It sends fixed public queries to external providers, which may count towards their rate limits. DrugBank uses a temporary synthetic database. The test uses no host credentials, Claude calls or messaging channels.
+
+Exit code 0 means all probes passed. Code 2 means provider access blocked at least one probe and the others passed. Code 1 indicates a test failure. An image missing a configured server fails the test.
+
 ### Dev Override
 
 To iterate on a specific MCP server locally, set its path in `.env`:

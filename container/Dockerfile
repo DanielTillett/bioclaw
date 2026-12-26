@@ -109,6 +109,7 @@ RUN mkdir -p /opt/mcp-deps && cd /opt/mcp-deps && \
       xml2js@0.6 \
       fast-xml-parser@5 \
       csv-parse@7 \
+      csv-stringify@6 \
       dotenv@18 \
       zod@4 \
       axios-retry@4 \

@@ -141,6 +141,12 @@ class CancerTests(unittest.TestCase):
                 ' '.join(host.split()),
             )
 
+    def test_depmap_image_dependencies(self):
+        for name in ('Dockerfile', 'Dockerfile.mcp-bundled'):
+            image = (ROOT / 'container' / name).read_text()
+            for package in ('csv-parse@7', 'csv-stringify@6'):
+                self.assertIn(package, image, name)
+
     def test_depmap(self):
         data = self.clients['depmap'].call(
             'depmap_data', method='get_gene_dependency', gene='BIG'
