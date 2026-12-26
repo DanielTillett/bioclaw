@@ -1,4 +1,6 @@
 // Run via test-live-mcp.sh in an isolated bundled image.
+import { extra } from './live-tool-cases.mjs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { registerHooks } from 'node:module';
 import { writeFileSync } from 'node:fs';
 
@@ -223,7 +225,55 @@ const probes = {
   ],
 };
 
-async function check(server, config, allowedTools) {
+const all = process.env.CHECK_ALL_TOOLS === '1';
+
+function cases(server) {
+  return [probes[server], ...(all ? (extra[server] ?? []) : [])];
+}
+
+async function invoke(client, server, schema, [name, args, accept]) {
+  if (
+    !schema?.validate(args).valid ||
+    Object.keys(args).some((k) => !Object.hasOwn(schema.properties, k))
+  )
+    throw Error('missing tool or invalid input');
+  const result = await client.callTool({ name, arguments: args }, undefined, {
+    timeout: 45000,
+  });
+  const text = result.content.map((part) => part.text).join('\n');
+  if (result.isError) {
+    if (
+      server === 'depmap' &&
+      text.includes(
+        'DepMap returned an HTML page instead of data. Portal verification',
+      )
+    )
+      return 'verification page';
+    if (server === 'hmdb' && text.includes('HMDB returned HTTP 403'))
+      return 'HTTP 403';
+    if (
+      server === 'sec' &&
+      text.includes(
+        'SEC request failed (403) at https://www.sec.gov/files/company_tickers.json',
+      )
+    )
+      return 'HTTP 403';
+    if (
+      server === 'patents' &&
+      name.startsWith('google_') &&
+      text.includes(
+        'Configure GOOGLE_CLOUD_PROJECT and Google application credentials',
+      )
+    )
+      return 'Google Cloud not configured';
+    throw Error(text.slice(0, 180));
+  }
+  const data = /^\s*["[{]/.test(text) ? JSON.parse(text) : text;
+  if (data?.error || data?.success === false || !accept(data, args))
+    throw Error('unexpected response');
+}
+
+async function check(server, config, allowedTools, record) {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } =
     await import('@modelcontextprotocol/sdk/client/stdio.js');
@@ -250,27 +300,45 @@ async function check(server, config, allowedTools) {
         const key = `mcp__${server}__${tool.name}`;
         if (schemas.has(tool.name) || !/^[\w-]{1,64}$/.test(key))
           throw Error(`duplicate or invalid tool ${key}`);
-        schemas.set(tool.name, validator.getValidator(tool.inputSchema));
+        schemas.set(tool.name, {
+          validate: validator.getValidator(tool.inputSchema),
+          properties: tool.inputSchema.properties ?? {},
+        });
       }
       cursor = page.nextCursor;
     } while (cursor);
-    const [name, args, accept] = probes[server];
-    if (!schemas.get(name)?.(args).valid)
-      throw Error(`missing tool or invalid input for ${name}`);
-    const result = await client.callTool({ name, arguments: args }, undefined, {
-      timeout: 45000,
-    });
-    const text = result.content.map((part) => part.text).join('\n');
-    if (result.isError) {
-      if (server === 'depmap' && text.includes('Portal verification'))
-        return [schemas.size, 'verification page'];
-      if (['hmdb', 'sec'].includes(server) && /\b403\b/.test(text))
-        return [schemas.size, 'HTTP 403'];
-      throw Error(text.slice(0, 180));
+    const tests = cases(server);
+    if (all) {
+      const names = new Set(tests.map((test) => test[0]));
+      if (names.size !== tests.length) throw Error('duplicate probes');
+      for (const name of schemas.keys())
+        if (!names.has(name)) record('FAIL', server, name, 'no probe');
     }
-    const data = /^\s*["[{]/.test(text) ? JSON.parse(text) : text;
-    if (!accept(data)) throw Error(`unexpected result from ${name}`);
-    return [schemas.size];
+    for (const test of tests) {
+      const [name] = test;
+      try {
+        const reason = await invoke(client, server, schemas.get(name), test);
+        if (reason) {
+          record(
+            server === 'patents' ? 'UNCONFIGURED' : 'BLOCKED',
+            server,
+            name,
+            reason,
+          );
+        } else {
+          record(
+            server === 'drugbank' ? 'SYNTHETIC' : 'PASS',
+            server,
+            name,
+            '',
+          );
+        }
+      } catch (error) {
+        record('FAIL', server, name, error.message);
+      }
+      if (tests.length > 1) await pause(420);
+    }
+    return schemas.size;
   } finally {
     await client.close();
   }
@@ -287,38 +355,45 @@ export async function* query({ options }) {
     if (!Object.hasOwn(probes, server))
       throw Error(`missing probe for ${server}`);
   }
-  let passed = 0,
-    blocked = 0,
-    failed = 0,
-    tools = 0;
+  const counts = {
+    PASS: 0,
+    SYNTHETIC: 0,
+    BLOCKED: 0,
+    UNCONFIGURED: 0,
+    FAIL: 0,
+  };
+  let tools = 0;
+  function record(status, server, name, detail) {
+    counts[status]++;
+    console.log(status, server, name, detail);
+  }
   async function worker() {
     while (pending.length) {
       const server = pending.shift();
       try {
-        const [count, reason] = await check(
+        const advertised = await check(
           server,
           options.mcpServers[server],
           options.allowedTools,
+          record,
         );
-        tools += count;
-        if (reason) blocked++;
-        else passed++;
-        console.log(
-          reason ? 'BLOCKED' : 'PASS',
-          server,
-          count,
-          reason ?? (server === 'drugbank' ? 'synthetic' : ''),
-        );
+        tools += advertised;
       } catch (error) {
-        failed++;
-        console.error('FAIL', server, error.message);
+        for (const [name] of cases(server))
+          record('FAIL', server, name, error.message);
       }
     }
   }
   await Promise.all(Array.from({ length: 5 }, worker));
+  const checked = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  const mismatch = all && (tools !== 189 || checked !== 189);
+  if (mismatch)
+    console.error('Expected 189 advertised tools and 189 individual results');
   console.log(
-    `${passed} passed, ${blocked} blocked, ${failed} failed, ${tools} tools`,
+    `${counts.PASS} passed, ${counts.SYNTHETIC} synthetic, ${counts.BLOCKED} blocked, ${counts.UNCONFIGURED} unconfigured, ${counts.FAIL} failed, ${tools} tools`,
   );
   writeFileSync('/tmp/check/complete', '');
-  process.exit(failed ? 1 : blocked ? 2 : 0);
+  process.exit(
+    counts.FAIL || mismatch ? 1 : counts.BLOCKED || counts.UNCONFIGURED ? 2 : 0,
+  );
 }

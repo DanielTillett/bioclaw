@@ -115,7 +115,9 @@ After building the bundled image with all 40 external servers, run `npm run test
 
 The test uses Docker and the real agent entrypoint. It checks registration, tool permissions and input schemas, then makes one read-only call per server and checks the returned data. It sends fixed public queries to external providers, which may count towards their rate limits. DrugBank uses a temporary synthetic database. The test uses no host credentials, Claude calls or messaging channels.
 
-Exit code 0 means all probes passed. Code 2 means provider access blocked at least one probe and the others passed. Code 1 indicates a test failure. An image missing a configured server fails the test.
+Run `npm run test:live-tools` for individual checks of all 189 advertised tools. The same optional image argument works for both commands. This longer test compares the tool list against its cases and checks each response separately. It samples one method per tool that offers several methods. Google Patents calls request dry runs and report missing Google Cloud configuration separately.
+
+Exit code 0 means all probes passed. Code 2 means at least one probe was blocked by access or configuration and the others passed. Code 1 indicates a test failure. Code 124 indicates the 45-minute timeout expired before the run finished. An image missing a configured server fails the test.
 
 ### Dev Override
 

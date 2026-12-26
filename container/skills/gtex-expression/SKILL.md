@@ -36,7 +36,7 @@ Use the tool prefix `mcp__gtex__` followed by the operation name. Pass the argum
 - `get_single_tissue_eqtls` -- Get eQTL associations for a gene in a tissue
 - `get_multi_tissue_eqtls` -- Get multi-tissue eQTL (Metasoft) results
 - `get_tissue_info` -- List all GTEx tissues with metadata
-- `get_variants` -- Look up variants in a genomic region
+- `get_variants` -- Look up variants in a genomic region. For intervals over 250 positions, continue at the next start coordinate shown in the response.
 - `get_gene_info` -- Get detailed gene information
 
 ### Key Parameters
@@ -77,7 +77,7 @@ mcp__gtex__get_top_expressed_genes(tissueSiteDetailId: "Brain_Cortex")
 mcp__gtex__get_single_tissue_eqtls(gencodeId: "ENSG00000141510.16", tissueSiteDetailId: "Whole_Blood")
 
 # Look up variants in a region
-mcp__gtex__get_variants(chr: "chr17", start: 7668402, end: 7687550)
+mcp__gtex__get_variants(chr: "chr17", start: 7668402, end: 7668651)
 ```
 
 ---

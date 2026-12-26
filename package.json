@@ -16,6 +16,7 @@
     "setup": "tsx setup/index.ts",
     "auth": "tsx src/whatsapp-auth.ts",
     "test": "vitest run",
+    "test:live-tools": "CHECK_ALL_TOOLS=1 bash scripts/test-live-mcp.sh",
     "test:live-mcp": "bash scripts/test-live-mcp.sh",
     "test:financials": "node --import tsx --test scripts/financials-env.test.ts && python3 -B scripts/test-financials.py -v",
     "test:sec": "node --import tsx --test scripts/sec-env.test.ts && python3 -B scripts/test-sec.py -v",
