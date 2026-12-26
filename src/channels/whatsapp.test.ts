@@ -121,7 +121,10 @@ vi.mock('@whiskeysockets/baileys', () => {
 });
 
 import { WhatsAppChannel, WhatsAppChannelOpts } from './whatsapp.js';
-import { downloadMediaMessage } from '@whiskeysockets/baileys';
+import makeWASocket, {
+  downloadMediaMessage,
+  fetchLatestWaWebVersion,
+} from '@whiskeysockets/baileys';
 import { getLastGroupSync, updateChatName, setLastGroupSync } from '../db.js';
 import { isImageMessage, processImage } from '../image.js';
 import { transcribeAudioMessage } from '../transcription.js';
@@ -313,17 +316,80 @@ describe('WhatsAppChannel', () => {
       mockExit.mockRestore();
     });
 
-    it('retries reconnection after 5s on failure', async () => {
-      const opts = createTestOpts();
-      const channel = new WhatsAppChannel(opts);
+    describe('retry lifecycle', () => {
+      beforeEach(() => {
+        vi.useFakeTimers();
+        vi.mocked(makeWASocket).mockClear();
+      });
 
-      await connectChannel(channel);
+      afterEach(() => {
+        vi.useRealTimers();
+      });
 
-      // Disconnect with stream error 515
-      triggerDisconnect(515);
+      it('resolves the original connect after the first socket is replaced', async () => {
+        const channel = new WhatsAppChannel(createTestOpts());
+        const opened = vi.fn();
+        const first = channel.connect().then(opened);
+        await vi.advanceTimersByTimeAsync(0);
+        triggerDisconnect(515);
+        const second = channel.connect();
+        fakeSocket = createFakeSocket();
+        await vi.advanceTimersByTimeAsync(4999);
+        expect(makeWASocket).toHaveBeenCalledTimes(1);
+        expect(opened).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(makeWASocket).toHaveBeenCalledTimes(2);
+        triggerConnection('open');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(opened).toHaveBeenCalledOnce();
+        await Promise.all([first, second]);
+        expect(channel.isConnected()).toBe(true);
+        await channel.disconnect();
+      });
 
-      // The channel sets a 5s retry — just verify it doesn't crash
-      await new Promise((r) => setTimeout(r, 100));
+      it.each([true, false])(
+        'stays offline when the close event precedes disconnect: %s',
+        async (closeFirst) => {
+          const channel = new WhatsAppChannel(createTestOpts());
+          const connected = channel.connect();
+          await vi.advanceTimersByTimeAsync(0);
+          triggerConnection('open');
+          await connected;
+          if (closeFirst) triggerDisconnect(428);
+          await channel.disconnect();
+          if (!closeFirst) triggerDisconnect(428);
+          await vi.advanceTimersByTimeAsync(6000);
+          expect(makeWASocket).toHaveBeenCalledTimes(1);
+          expect(channel.isConnected()).toBe(false);
+          expect(vi.getTimerCount()).toBe(0);
+        },
+      );
+
+      it('ignores an unfinished handshake after stopping and restarting', async () => {
+        const channel = new WhatsAppChannel(createTestOpts());
+        let finish!: () => void;
+        vi.mocked(fetchLatestWaWebVersion).mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve({ version: [2, 3000, 0], isLatest: true });
+            }),
+        );
+        const cancelled = expect(channel.connect()).rejects.toThrow(
+          'cancelled',
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        await channel.disconnect();
+        await cancelled;
+        const next = channel.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        triggerConnection('open');
+        await next;
+        finish();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(makeWASocket).toHaveBeenCalledOnce();
+        expect(channel.isConnected()).toBe(true);
+        await channel.disconnect();
+      });
     });
   });
 

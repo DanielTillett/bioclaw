@@ -39,6 +39,12 @@ export interface WhatsAppChannelOpts {
   registeredGroups: () => Record<string, RegisteredGroup>;
 }
 
+interface ConnectionSession {
+  waiters: Array<{ resolve: () => void; reject: (err: Error) => void }>;
+  retry?: ReturnType<typeof setTimeout>;
+  groupSync?: ReturnType<typeof setInterval>;
+}
+
 export class WhatsAppChannel implements Channel {
   name = 'whatsapp';
 
@@ -47,7 +53,7 @@ export class WhatsAppChannel implements Channel {
   private lidToPhoneMap: Record<string, string> = {};
   private outgoingQueue: Array<{ jid: string; text: string }> = [];
   private flushing = false;
-  private groupSyncTimerStarted = false;
+  private session?: ConnectionSession;
 
   private opts: WhatsAppChannelOpts;
 
@@ -56,12 +62,24 @@ export class WhatsAppChannel implements Channel {
   }
 
   async connect(): Promise<void> {
+    if (this.connected) return;
     return new Promise<void>((resolve, reject) => {
-      this.connectInternal(resolve).catch(reject);
+      // The session outlives individual sockets, including a failed first handshake.
+      if (this.session) {
+        this.session.waiters.push({ resolve, reject });
+        return;
+      }
+      const session: ConnectionSession = { waiters: [{ resolve, reject }] };
+      this.session = session;
+      this.connectInternal(session).catch((err) => {
+        if (this.session !== session) return;
+        this.session = undefined;
+        for (const waiter of session.waiters.splice(0)) waiter.reject(err);
+      });
     });
   }
 
-  private async connectInternal(onFirstOpen?: () => void): Promise<void> {
+  private async connectInternal(session: ConnectionSession): Promise<void> {
     const authDir = path.join(STORE_DIR, 'auth');
     fs.mkdirSync(authDir, { recursive: true });
 
@@ -74,7 +92,8 @@ export class WhatsAppChannel implements Channel {
       );
       return { version: undefined };
     });
-    this.sock = makeWASocket({
+    if (this.session !== session) return;
+    const sock = makeWASocket({
       version,
       auth: {
         creds: state.creds,
@@ -85,7 +104,10 @@ export class WhatsAppChannel implements Channel {
       browser: Browsers.macOS('Chrome'),
     });
 
-    this.sock.ev.on('connection.update', (update) => {
+    this.sock = sock;
+    let closed = false;
+    sock.ev.on('connection.update', (update) => {
+      if (closed || this.session !== session || this.sock !== sock) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
@@ -99,6 +121,7 @@ export class WhatsAppChannel implements Channel {
       }
 
       if (connection === 'close') {
+        closed = true;
         this.connected = false;
         const reason = (
           lastDisconnect?.error as { output?: { statusCode?: number } }
@@ -114,7 +137,7 @@ export class WhatsAppChannel implements Channel {
         );
 
         if (shouldReconnect) {
-          this.scheduleReconnect(1);
+          this.scheduleReconnect(session, 1);
         } else {
           logger.info('Logged out. Run /setup to re-authenticate.');
           process.exit(0);
@@ -148,26 +171,22 @@ export class WhatsAppChannel implements Channel {
           logger.error({ err }, 'Initial group sync failed'),
         );
         // Set up daily sync timer (only once)
-        if (!this.groupSyncTimerStarted) {
-          this.groupSyncTimerStarted = true;
-          setInterval(() => {
+        if (!session.groupSync) {
+          session.groupSync = setInterval(() => {
             this.syncGroupMetadata().catch((err) =>
               logger.error({ err }, 'Periodic group sync failed'),
             );
           }, GROUP_SYNC_INTERVAL_MS);
         }
 
-        // Signal first connection to caller
-        if (onFirstOpen) {
-          onFirstOpen();
-          onFirstOpen = undefined;
-        }
+        for (const waiter of session.waiters.splice(0)) waiter.resolve();
       }
     });
 
-    this.sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', saveCreds);
 
-    this.sock.ev.on('messages.upsert', async ({ messages }) => {
+    sock.ev.on('messages.upsert', async ({ messages }) => {
+      if (closed || this.session !== session || this.sock !== sock) return;
       for (const msg of messages) {
         try {
           if (!msg.message) continue;
@@ -347,7 +366,16 @@ export class WhatsAppChannel implements Channel {
   }
 
   async disconnect(): Promise<void> {
+    const session = this.session;
+    if (!session) return;
+    // Invalidate callbacks before end() emits its own close event.
+    this.session = undefined;
     this.connected = false;
+    clearTimeout(session.retry);
+    clearInterval(session.groupSync);
+    for (const waiter of session.waiters.splice(0)) {
+      waiter.reject(new Error('WhatsApp connection cancelled'));
+    }
     this.sock?.end(undefined);
   }
 
@@ -397,13 +425,15 @@ export class WhatsAppChannel implements Channel {
     }
   }
 
-  private scheduleReconnect(attempt: number): void {
+  private scheduleReconnect(session: ConnectionSession, attempt: number): void {
     const delayMs = Math.min(5000 * Math.pow(2, attempt - 1), 300000);
     logger.info({ attempt, delayMs }, 'Reconnecting...');
-    setTimeout(() => {
-      this.connectInternal().catch((err) => {
+    session.retry = setTimeout(() => {
+      if (this.session !== session) return;
+      this.connectInternal(session).catch((err) => {
+        if (this.session !== session) return;
         logger.error({ err, attempt }, 'Reconnection attempt failed');
-        this.scheduleReconnect(attempt + 1);
+        this.scheduleReconnect(session, attempt + 1);
       });
     }, delayMs);
   }
