@@ -1,39 +1,33 @@
 #!/usr/bin/env npx tsx
 import { uninstallSkill } from '../skills-engine/uninstall.js';
 
-async function main() {
-  const skillName = process.argv[2];
-  if (!skillName) {
-    console.error('Usage: npx tsx scripts/uninstall-skill.ts <skill-name>');
-    process.exit(1);
-  }
-
-  console.log(`Uninstalling skill: ${skillName}`);
-  const result = await uninstallSkill(skillName);
-
-  if (result.customPatchWarning) {
-    console.warn(`\nWarning: ${result.customPatchWarning}`);
-    console.warn(
-      'To proceed, remove the custom_patch from state.yaml and re-run.',
-    );
-    process.exit(1);
-  }
-
-  if (!result.success) {
-    console.error(`\nFailed: ${result.error}`);
-    process.exit(1);
-  }
-
-  console.log(`\nSuccessfully uninstalled: ${skillName}`);
-  if (result.replayResults) {
-    console.log('Replay test results:');
-    for (const [name, passed] of Object.entries(result.replayResults)) {
-      console.log(`  ${name}: ${passed ? 'PASS' : 'FAIL'}`);
+const name = process.argv[2];
+if (!name) {
+  console.error('Usage: npx tsx scripts/uninstall-skill.ts <skill-name>');
+  process.exitCode = 1;
+} else {
+  console.log(`Uninstalling skill: ${name}`);
+  try {
+    const result = await uninstallSkill(name);
+    if (result.customPatchWarning) {
+      console.warn(`\nWarning: ${result.customPatchWarning}`);
+      console.warn(
+        'To proceed, remove the custom_patch from state.yaml and re-run.',
+      );
+    } else if (!result.success) {
+      console.error(`\nFailed: ${result.error}`);
+    } else {
+      console.log(`\nSuccessfully uninstalled: ${name}`);
+      if (result.replayResults) {
+        console.log('Replay test results:');
+        for (const [skill, passed] of Object.entries(result.replayResults)) {
+          console.log(`  ${skill}: ${passed ? 'PASS' : 'FAIL'}`);
+        }
+      }
     }
+    if (!result.success) process.exitCode = 1;
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
   }
 }
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});

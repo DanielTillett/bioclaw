@@ -3,9 +3,9 @@ import { getRegisteredChannelNames } from '../src/channels/registry.js';
 import { emitStatus } from './status.js';
 
 export async function run(): Promise<void> {
-  const channels = getRegisteredChannelNames().sort();
+  const names = getRegisteredChannelNames();
   emitStatus('CHANNELS', {
-    CHANNELS: channels.join(', '),
-    COUNT: channels.length,
+    CHANNELS: names.toSorted().join(', '),
+    COUNT: names.length,
   });
 }

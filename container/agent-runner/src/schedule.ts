@@ -1,73 +1,64 @@
 import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod';
 
+const localTime = z.iso.datetime({ local: true });
+const tasks = z.array(
+  z.object({
+    id: z.string(),
+    schedule_type: z.enum(['cron', 'interval', 'once']),
+    schedule_value: z.string(),
+  }),
+);
+
+function invalid(text: string) {
+  return { content: [{ type: 'text' as const, text }], isError: true };
+}
+
 export function validateSchedule(
   schedule_type: string,
   schedule_value: string,
 ) {
-  if (schedule_type === 'cron') {
-    try {
-      if (!schedule_value.trim()) throw new Error('Empty cron');
-      CronExpressionParser.parse(schedule_value).next();
-    } catch {
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: `Invalid cron: "${schedule_value}". Use format like "0 9 * * *" (daily 9am) or "*/5 * * * *" (every 5 min).`,
-          },
-        ],
-        isError: true,
-      };
+  const value = schedule_value;
+  switch (schedule_type) {
+    case 'cron':
+      try {
+        if (value.trim()) {
+          CronExpressionParser.parse(value).next();
+          return;
+        }
+      } catch {
+        // Unparseable expressions and schedules without a next run are invalid.
+      }
+      return invalid(
+        `Invalid cron: "${value}". Use format like "0 9 * * *" (daily 9am) or "*/5 * * * *" (every 5 min).`,
+      );
+    case 'interval': {
+      const delay = Number(value);
+      if (
+        /^\d+$/.test(value) &&
+        Number.isSafeInteger(delay) &&
+        delay > 0 &&
+        Number.isFinite(new Date(Date.now() + delay).getTime())
+      )
+        return;
+      return invalid(
+        `Invalid interval: "${value}". Must be positive milliseconds (e.g., "300000" for 5 min).`,
+      );
     }
-  } else if (schedule_type === 'interval') {
-    const ms = Number(schedule_value);
-    if (
-      !/^\d+$/.test(schedule_value) ||
-      !Number.isSafeInteger(ms) ||
-      ms <= 0 ||
-      !Number.isFinite(new Date(Date.now() + ms).getTime())
-    ) {
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: `Invalid interval: "${schedule_value}". Must be positive milliseconds (e.g., "300000" for 5 min).`,
-          },
-        ],
-        isError: true,
-      };
-    }
-  } else if (schedule_type === 'once') {
-    if (
-      /[Zz]$/.test(schedule_value) ||
-      /[+-]\d{2}:\d{2}$/.test(schedule_value)
-    ) {
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: `Timestamp must be local time without timezone suffix. Got "${schedule_value}" — use format like "2026-02-01T15:30:00".`,
-          },
-        ],
-        isError: true,
-      };
-    }
-    const date = new Date(schedule_value);
-    if (
-      !z.iso.datetime({ local: true }).safeParse(schedule_value).success ||
-      isNaN(date.getTime())
-    ) {
-      return {
-        content: [
-          {
-            type: 'text' as const,
-            text: `Invalid timestamp: "${schedule_value}". Use local time format like "2026-02-01T15:30:00".`,
-          },
-        ],
-        isError: true,
-      };
-    }
+    case 'once':
+      if (/(?:[Zz]|[+-]\d{2}:\d{2})$/.test(value)) {
+        return invalid(
+          `Timestamp must be local time without timezone suffix. Got "${value}" — use format like "2026-02-01T15:30:00".`,
+        );
+      }
+      if (
+        !localTime.safeParse(value).success ||
+        !Number.isFinite(Date.parse(value))
+      ) {
+        return invalid(
+          `Invalid timestamp: "${value}". Use local time format like "2026-02-01T15:30:00".`,
+        );
+      }
   }
 }
 
@@ -77,49 +68,31 @@ interface ScheduleUpdate {
   schedule_value?: string;
 }
 
-const snapshot = z.array(
-  z.object({
-    id: z.string(),
-    schedule_type: z.enum(['cron', 'interval', 'once']),
-    schedule_value: z.string(),
-  }),
-);
+function currentSchedule(read: () => string, id: string) {
+  try {
+    return tasks.parse(JSON.parse(read())).find((task) => task.id === id);
+  } catch {
+    return undefined;
+  }
+}
 
 export function validateUpdate(
   args: ScheduleUpdate,
   readSnapshot: () => string,
 ) {
-  if (args.schedule_type === undefined && args.schedule_value === undefined)
-    return;
-  if (args.schedule_type && args.schedule_value !== undefined)
-    return validateSchedule(args.schedule_type, args.schedule_value);
+  const { task_id, schedule_type: type, schedule_value: value } = args;
+  if (type === undefined && value === undefined) return;
+  if (type && value !== undefined) return validateSchedule(type, value);
 
-  // The host writes a group-filtered snapshot when it starts the container.
-  // A newly created task might not be present until the next session.
-  let task;
-  try {
-    task = snapshot
-      .parse(JSON.parse(readSnapshot()))
-      .find((t) => t.id === args.task_id);
-  } catch {
-    // A complete edit can still be validated without a snapshot.
-  }
-  if (
-    !task ||
-    (args.schedule_type && args.schedule_type !== task.schedule_type)
-  ) {
-    return {
-      content: [
-        {
-          type: 'text' as const,
-          text: 'Provide both schedule_type and schedule_value when changing the type or editing a task missing from the snapshot.',
-        },
-      ],
-      isError: true,
-    };
+  // Only a partial edit depends on the host's start-of-session snapshot.
+  const current = currentSchedule(readSnapshot, task_id);
+  if (!current || (type && type !== current.schedule_type)) {
+    return invalid(
+      'Provide both schedule_type and schedule_value when changing the type or editing a task missing from the snapshot.',
+    );
   }
   return validateSchedule(
-    args.schedule_type ?? task.schedule_type,
-    args.schedule_value ?? task.schedule_value,
+    type ?? current.schedule_type,
+    value ?? current.schedule_value,
   );
 }

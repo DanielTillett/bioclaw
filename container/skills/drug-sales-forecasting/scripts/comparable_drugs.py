@@ -1,34 +1,20 @@
-"""Comparable drug analysis module.
-
-Finds and analyzes comparable drugs based on:
-- Same therapeutic target
-- Same indication
-- Same drug class/mechanism
-"""
+"""Find comparable products, manufacturers and reported sales."""
 
 import http.client
 import logging
 import os
+import re
 import sys
+import time as _time
+import urllib.request
 import zlib
-
-# Add parent directories to path for imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-_claude_dir = os.path.dirname(os.path.dirname(os.path.dirname(_script_dir)))
-sys.path.insert(0, _claude_dir)
-
-# Import dynamic brand lookup functions from pipeline skill
-_pipeline_skill_dir = os.path.join(
-    os.path.dirname(_script_dir),
-    '..',
-    'indication-drug-pipeline-breakdown',
-    'scripts'
-)
-sys.path.insert(0, _pipeline_skill_dir)
-
+from pathlib import Path
 from typing import Any
 
-# Import dynamic brand lookup from pipeline skill (no hardcoding!)
+_pipeline_skill_dir = str(Path(__file__).resolve().parents[2] / 'indication-drug-pipeline-breakdown/scripts')
+if _pipeline_skill_dir not in sys.path:
+    sys.path.insert(0, _pipeline_skill_dir)
+
 try:
     from brand_lookup import (
         get_brand_name_from_drugbank,
@@ -49,458 +35,197 @@ logger = logging.getLogger(__name__)
 LOOKUP_ERRORS = (http.client.HTTPException, OSError, RuntimeError, LookupError, ValueError, TypeError, AttributeError)
 
 
-def _get_all_brand_names_from_fda(generic_name: str, mcp_funcs: dict[str, Any]) -> list[str]:
-    """
-    Get ALL brand names for a drug from FDA API.
+KNOWN_PHARMA_COMPANIES = [
+    'Novo Nordisk', 'AbbVie', 'Eli Lilly', 'Pfizer', 'Merck', 'Johnson & Johnson',
+    'Bristol-Myers Squibb', 'Roche', 'Novartis', 'Sanofi', 'AstraZeneca',
+    'GlaxoSmithKline', 'Amgen', 'Gilead', 'Biogen', 'Regeneron', 'Takeda',
+    'Boehringer Ingelheim', 'Bayer', 'Teva', 'Mylan', 'Viatris', 'Moderna',
+    'BioNTech', 'Vertex', 'Alexion', 'Incyte', 'Jazz Pharmaceuticals',
+    'Horizon Therapeutics', 'Bausch Health', 'Organon', 'Valeant'
+]
+_GENERIC_NAME_CACHE: dict[str, str | None] = {}
+_BRAND_SUFFIXES = (
+    'SUBLINGUAL', 'INJECTION', 'ORAL', 'TABLET', 'CAPSULE', 'SOLUTION', 'SUSPENSION',
+    'PEN', 'FLEXPEN', 'SOLOSTAR', 'KWIKPEN', 'AUTOINJECTOR', 'SYRINGE',
+)
 
-    Returns list of brand names sorted by FDA label count (most common first).
-    Uses a two-stage approach:
-    1. Get drug labels to verify the exact generic name
-    2. Extract brand names from labels where generic_name matches
 
-    Args:
-        generic_name: Generic drug name
-        mcp_funcs: MCP functions dictionary from skill_executor
-    """
-    fda_lookup = mcp_funcs.get('fda_lookup')
-    if not fda_lookup:
-        return []
-
-    brands = []
-    seen = set()
-    generic_lower = generic_name.lower().strip()
-
-    # CRITICAL FIX (2026-01-21): Use label search and verify generic_name field
-    # The count API with field search doesn't work with MCP (special char restrictions)
-    # Instead, fetch labels and extract brands where generic_name matches exactly
-
+def _optional(fn, *args, **kwargs):
     try:
-        # Strategy 1: Search labels by drug name, then validate generic_name field
-        fda_result = fda_lookup(
-            search_term=generic_name,
-            search_type='label',
-            limit=50  # Get enough labels to find all brand variants
-        )
+        return fn(*args, **kwargs)
+    except LOOKUP_ERRORS as error:
+        logger.debug('Optional lookup failed: %s', error)
+        return None
 
-        if fda_result and fda_result.get('success'):
-            data = fda_result.get('data', {})
-            results = data.get('results', [])
-            if not results and 'data' in data:
-                results = data.get('data', {}).get('results', [])
 
-            for label in results:
-                if not isinstance(label, dict):
+def _records(response, key='results'):
+    data = response.get('data', response) if isinstance(response, dict) else response
+    if isinstance(data, dict):
+        nested = data.get('data') or {}
+        data = data.get(key) or (nested.get(key, []) if isinstance(nested, dict) else [])
+    if isinstance(data, dict):
+        data = [data]
+    return [row for row in data or [] if isinstance(row, dict)]
+
+
+def _search(funcs, **query):
+    search = (funcs or {}).get('drugbank_search')
+    return _records(search(**query)) if search else []
+
+
+def _by_name(funcs, name, limit=5):
+    return _search(funcs, method='search_by_name', query=name, limit=limit)
+
+
+def _identifier(drug):
+    return drug.get('drugbank_id', drug.get('primary_id'))
+
+
+def _details(funcs, identifier):
+    reply = funcs['drugbank_search'](method='get_drug_details', drugbank_id=identifier)
+    return reply.get('drug', reply.get('data', reply))
+
+
+def _get_all_brand_names_from_fda(generic_name: str, mcp_funcs: dict[str, Any]) -> list[str]:
+    lookup = mcp_funcs.get('fda_lookup')
+    if not lookup:
+        return []
+    brands = {}
+    name = generic_name.lower().strip()
+    try:
+        reply = lookup(search_term=generic_name, search_type='label', limit=50)
+        if not reply or not reply.get('success'):
+            return []
+        for label in _records(reply):
+            fields = label.get('openfda', {})
+            if not any(name in item.lower() for item in fields.get('generic_name', [])):
+                continue
+            for brand in fields.get('brand_name', []):
+                if not brand or brand.lower() == name:
                     continue
+                for suffix in _BRAND_SUFFIXES:
+                    if brand.upper().endswith(' ' + suffix):
+                        brand = brand[:-len(suffix) - 1].strip()
+                if len(brand) > 1:
+                    brands.setdefault(brand.upper(), brand)
+    except LOOKUP_ERRORS as error:
+        print(f'    FDA label search error: {error}')
+    return list(brands.values())
 
-                openfda = label.get('openfda', {})
 
-                # CRITICAL: Verify generic_name matches our search
-                # This prevents cross-contamination (e.g., Glucagon -> OZEMPIC)
-                generic_names = [g.lower() for g in openfda.get('generic_name', [])]
-                if not any(generic_lower in g for g in generic_names):
-                    continue  # Skip - this label is for a different drug
-
-                # Extract brand names from this label
-                brand_names = openfda.get('brand_name', [])
-                for brand in brand_names:
-                    if not brand:
-                        continue
-
-                    # Skip if brand IS the generic name
-                    if brand.lower() == generic_lower:
-                        continue
-
-                    # Clean up dosage form suffixes
-                    clean_brand = brand
-                    for suffix in ['SUBLINGUAL', 'INJECTION', 'ORAL', 'TABLET', 'CAPSULE',
-                                   'SOLUTION', 'SUSPENSION', 'PEN', 'FLEXPEN', 'SOLOSTAR',
-                                   'KWIKPEN', 'AUTOINJECTOR', 'SYRINGE']:
-                        if clean_brand.upper().endswith(' ' + suffix):
-                            clean_brand = clean_brand[:-len(suffix)-1].strip()
-
-                    if clean_brand and len(clean_brand) > 1 and clean_brand.upper() not in seen:
-                        seen.add(clean_brand.upper())
-                        brands.append(clean_brand)
-
-    except LOOKUP_ERRORS as e:
-        print(f"    FDA label search error: {e}")
-
-    return brands
+def _latest_spending(data):
+    for drug in data.get('drugs', []):
+        years = drug.get('spending_by_year') if isinstance(drug, dict) else None
+        if years:
+            amount = float(years[max(years)].get('total_spending', 0))
+            if amount:
+                return amount
+            break
+    return sum(float(row.get('Tot_Spndng', row.get('total_spending')) or 0)
+               for row in data.get('results', []) if isinstance(row, dict))
 
 
 def _get_best_brand_for_medicare(generic_name: str, brand_candidates: list[str], mcp_funcs: dict[str, Any]) -> str | None:
-    """
-    Select the brand with highest Medicare spending from candidates.
-
-    This ensures we pick the most commercially relevant brand name.
-    Checks up to 5 top candidates (ordered by FDA label count).
-
-    OPTIMIZATION (2026-01-21): Limit to top 5 candidates since FDA
-    returns brands sorted by label count (most common first).
-    """
     if not brand_candidates:
         return None
-
-    if len(brand_candidates) == 1:
-        return brand_candidates[0]
-
-    medicare_spending = mcp_funcs.get('medicare_spending')
-    if not medicare_spending:
-        return brand_candidates[0]  # Fallback to first candidate
-
-    best_brand = None
-    best_spending = 0
-
-    # Check top 5 candidates (FDA returns sorted by label count, most common first)
-    for brand in brand_candidates[:5]:
-        try:
-            result = medicare_spending(
-                spending_drug_name=brand,
-                spending_type='part_d',
-                size=1
-            )
-            drugs = result.get('drugs', [])
-            if drugs:
-                spending_by_year = drugs[0].get('spending_by_year', {})
-                if spending_by_year:
-                    years = sorted(spending_by_year.keys(), reverse=True)
-                    if years:
-                        latest = spending_by_year[years[0]]
-                        spending = float(latest.get('total_spending', 0))
-                        if spending > best_spending:
-                            best_spending = spending
-                            best_brand = brand
-        except LOOKUP_ERRORS as error:
-            logger.debug("Optional lookup failed: %s", error)
-
-    return best_brand or brand_candidates[0]
+    lookup = mcp_funcs.get('medicare_spending')
+    best, highest = brand_candidates[0], 0
+    if lookup and len(brand_candidates) > 1:
+        for brand in brand_candidates[:5]:
+            data = _optional(lookup, spending_drug_name=brand, spending_type='part_d', size=1)
+            amount = _optional(_latest_spending, data) if data else None
+            if amount and amount > highest:
+                best, highest = brand, amount
+    return best
 
 
 def get_brand_name(generic_name: str, mcp_funcs: dict[str, Any] | None = None) -> str | None:
-    """
-    Get the BEST brand name for a generic drug DYNAMICALLY via API lookups.
-
-    Strategy: Get all brand names from FDA, then select the one with highest
-    Medicare Part D spending (ensures most commercially relevant brand).
-
-    Fallback chain (no hardcoding!):
-    1. FDA drug labels API - get ALL brands, pick highest Medicare spending
-    2. PubChem synonyms (comprehensive international coverage)
-    3. DrugBank products API (good for major brands)
-    4. EMA medicines database (European fallback)
-
-    Results are cached in-memory to avoid repeated API calls.
-
-    Args:
-        generic_name: Generic drug name
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        str: Brand name or None if not found
-    """
     if not generic_name:
         return None
-
-    generic_lower = generic_name.lower().strip()
-
-    # Check cache first
-    if generic_lower in _BRAND_NAME_CACHE:
-        return _BRAND_NAME_CACHE[generic_lower]
-
+    key = generic_name.lower().strip()
+    if key in _BRAND_NAME_CACHE:
+        return _BRAND_NAME_CACHE[key]
     if not _BRAND_LOOKUP_AVAILABLE or not mcp_funcs:
         return None
 
-    brand_name = None
-
-    # Step 1: Try FDA - get ALL brands, pick best for Medicare
-    try:
-        all_brands = _get_all_brand_names_from_fda(generic_name, mcp_funcs)
-        if all_brands:
-            brand_name = _get_best_brand_for_medicare(generic_name, all_brands, mcp_funcs)
-            if brand_name:
-                _BRAND_NAME_CACHE[generic_lower] = brand_name
-                return brand_name
-    except LOOKUP_ERRORS as error:
-        logger.debug("Optional lookup failed: %s", error)
-
-    # Step 2: Try PubChem (comprehensive international coverage)
-    try:
-        brand_name = get_brand_name_from_pubchem(generic_name)
-        if brand_name:
-            _BRAND_NAME_CACHE[generic_lower] = brand_name
-            return brand_name
-    except LOOKUP_ERRORS as error:
-        logger.debug("Optional lookup failed: %s", error)
-
-    # Step 3: Try DrugBank products
-    try:
-        drugbank_search = mcp_funcs.get('drugbank_search')
-        if drugbank_search:
-            # First need to get DrugBank ID
-            result = drugbank_search(method='search_by_name', query=generic_name, limit=1)
-            data = result.get('data', result)
-            results = data.get('results', []) if isinstance(data, dict) else []
-            if results:
-                drugbank_id = results[0].get('drugbank_id', results[0].get('primary_id'))
-                if drugbank_id:
-                    brand_name = get_brand_name_from_drugbank(drugbank_id)
-                    if brand_name:
-                        _BRAND_NAME_CACHE[generic_lower] = brand_name
-                        return brand_name
-    except LOOKUP_ERRORS as error:
-        logger.debug("Optional lookup failed: %s", error)
-
-    # Step 4: Try EMA (European fallback)
-    try:
-        brand_name = get_brand_name_from_ema(generic_name)
-        if brand_name:
-            _BRAND_NAME_CACHE[generic_lower] = brand_name
-            return brand_name
-    except LOOKUP_ERRORS as error:
-        logger.debug("Optional lookup failed: %s", error)
-
-    # No brand found - cache None to avoid repeated lookups
-    _BRAND_NAME_CACHE[generic_lower] = None
-    return None
+    candidates = _get_all_brand_names_from_fda(generic_name, mcp_funcs)
+    brand = _get_best_brand_for_medicare(generic_name, candidates, mcp_funcs)
+    if not brand:
+        brand = _optional(get_brand_name_from_pubchem, generic_name)
+    if not brand:
+        rows = _optional(_by_name, mcp_funcs, generic_name, 1)
+        identifier = _identifier(rows[0]) if rows else None
+        if identifier:
+            brand = _optional(get_brand_name_from_drugbank, identifier)
+    if not brand:
+        brand = _optional(get_brand_name_from_ema, generic_name)
+    _BRAND_NAME_CACHE[key] = brand or None
+    return _BRAND_NAME_CACHE[key]
 
 
-# Cache for generic name lookups (brand -> generic)
-_GENERIC_NAME_CACHE: dict[str, str | None] = {}
+def _label_generic(lookup, name, key):
+    labels = _records(lookup(search_term=name, search_type='label', limit=5))
+    for label in labels:
+        fields = label.get('openfda', {})
+        names = fields.get('generic_name', [])
+        if names and any(brand.lower() == key for brand in fields.get('brand_name', [])):
+            return names[0]
+        for generic in names:
+            if generic.lower() == key:
+                return generic
+    if labels:
+        return next(iter(labels[0].get('openfda', {}).get('generic_name', [])), None)
+
 
 def get_generic_name(drug_name: str, mcp_funcs: dict[str, Any] | None = None) -> str | None:
-    """
-    Get the generic name for a drug (works for both brand and generic names).
-
-    Uses FDA labels API first (best for brand name lookup), then falls back to DrugBank.
-
-    Args:
-        drug_name: Drug name (can be brand like "Ozempic" or generic like "semaglutide")
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        str: The generic name, or None if not found
-    """
     if not drug_name or not mcp_funcs:
         return None
-
-    drug_lower = drug_name.lower().strip()
-
-    # Check cache first
-    if drug_lower in _GENERIC_NAME_CACHE:
-        return _GENERIC_NAME_CACHE[drug_lower]
-
-    fda_lookup = mcp_funcs.get('fda_lookup')
-
-    # Step 1: Try FDA labels API - works well with brand names
-    if fda_lookup:
-        try:
-            result = fda_lookup(
-                search_term=drug_name,
-                search_type='label',
-                limit=5
-            )
-
-            data = result.get('data', result)
-            results = data.get('results', []) if isinstance(data, dict) else data if isinstance(data, list) else []
-
-            if results and isinstance(results, list):
-                for r in results:
-                    openfda = r.get('openfda', {})
-                    # Check if brand name matches our search
-                    brand_names = [b.lower() for b in openfda.get('brand_name', [])]
-                    generic_names = openfda.get('generic_name', [])
-
-                    if drug_lower in brand_names and generic_names:
-                        generic = generic_names[0]
-                        _GENERIC_NAME_CACHE[drug_lower] = generic
-                        return generic
-
-                    # Also check if search term is in generic names (just normalize case)
-                    for gn in generic_names:
-                        if gn.lower() == drug_lower:
-                            _GENERIC_NAME_CACHE[drug_lower] = gn
-                            return gn
-
-                # If we got results but no exact brand match, use first result's generic name
-                if results:
-                    first_generic = results[0].get('openfda', {}).get('generic_name', [])
-                    if first_generic:
-                        generic = first_generic[0]
-                        _GENERIC_NAME_CACHE[drug_lower] = generic
-                        return generic
-        except LOOKUP_ERRORS as error:
-            logger.debug("Optional lookup failed: %s", error)
-
-    # Step 2: Try DrugBank - works well with generic names
-    drugbank_search = mcp_funcs.get('drugbank_search')
-    if drugbank_search:
-        try:
-            result = drugbank_search(
-                method='search_by_name',
-                query=drug_name,
-                limit=5
-            )
-
-            data = result.get('data', result)
-            results = data.get('results', []) if isinstance(data, dict) else []
-
-            if results and isinstance(results, list):
-                # Find best match - prefer exact match on name
-                for r in results:
-                    name = r.get('name', '').lower()
-                    if name == drug_lower:
-                        generic = r.get('name')
-                        _GENERIC_NAME_CACHE[drug_lower] = generic
-                        return generic
-
-                # No exact match, use first result
-                generic = results[0].get('name')
-                _GENERIC_NAME_CACHE[drug_lower] = generic
-                return generic
-
-        except LOOKUP_ERRORS as error:
-            logger.debug("Optional lookup failed: %s", error)
-
-    # Not found
-    _GENERIC_NAME_CACHE[drug_lower] = None
-    return None
+    key = drug_name.lower().strip()
+    if key not in _GENERIC_NAME_CACHE:
+        lookup = mcp_funcs.get('fda_lookup')
+        generic = _optional(_label_generic, lookup, drug_name, key) if lookup else None
+        if not generic:
+            drugs = _optional(_by_name, mcp_funcs, drug_name)
+            if drugs:
+                names = [row.get('name') for row in drugs]
+                generic = next((name for name in names if name and name.lower() == key), names[0])
+        _GENERIC_NAME_CACHE[key] = generic
+    return _GENERIC_NAME_CACHE[key]
 
 
 def get_drug_manufacturer(drug_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """
-    Dynamically get manufacturer info for a drug from DrugBank.
-
-    Tries multiple approaches:
-    1. DrugBank products API (labeller field)
-    2. Parse manufacturer from drug description text
-    3. Known pharma company patterns in description
-
-    Args:
-        drug_name: Drug name (generic or brand)
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        dict with manufacturer_name, or None if not found
-    """
-    import re
-
-    if not mcp_funcs:
-        return None
-
-    drugbank_search = mcp_funcs.get('drugbank_search')
-    if not drugbank_search:
-        return None
-
-    # Known pharma companies for pattern matching in descriptions
-    KNOWN_PHARMA_COMPANIES = [
-        'Novo Nordisk', 'AbbVie', 'Eli Lilly', 'Pfizer', 'Merck', 'Johnson & Johnson',
-        'Bristol-Myers Squibb', 'Roche', 'Novartis', 'Sanofi', 'AstraZeneca',
-        'GlaxoSmithKline', 'Amgen', 'Gilead', 'Biogen', 'Regeneron', 'Takeda',
-        'Boehringer Ingelheim', 'Bayer', 'Teva', 'Mylan', 'Viatris', 'Moderna',
-        'BioNTech', 'Vertex', 'Alexion', 'Incyte', 'Jazz Pharmaceuticals',
-        'Horizon Therapeutics', 'Bausch Health', 'Organon', 'Valeant'
-    ]
-
     try:
-        # Step 1: Search for drug
-        result = drugbank_search(
-            method='search_by_name',
-            query=drug_name,
-            limit=5
-        )
+        drugs = _by_name(mcp_funcs, drug_name)
+        identifier = _identifier(drugs[0]) if drugs else None
+    except LOOKUP_ERRORS as error:
+        print(f'  Note: Could not get manufacturer from DrugBank: {error}')
+        return None
+    if not identifier:
+        return None
 
-        data = result.get('data', result)
-        results = data.get('results', []) if isinstance(data, dict) else []
+    def manufacturer(name, source):
+        return {'manufacturer_name': name, 'drugbank_id': identifier, 'source': 'DrugBank ' + source}
 
-        if not results:
-            return None
+    products = _optional(mcp_funcs['drugbank_search'], method='get_products', drugbank_id=identifier)
+    for product in _records(products or {}, 'products'):
+        name = product.get('labeller', product.get('manufacturer'))
+        if name:
+            return manufacturer(name, 'products')
 
-        drug = results[0] if isinstance(results, list) else results
-        drugbank_id = drug.get('drugbank_id', drug.get('primary_id'))
-
-        if not drugbank_id:
-            return None
-
-        # Step 2: Try products API first
-        try:
-            products = drugbank_search(
-                method='get_products',
-                drugbank_id=drugbank_id
-            )
-
-            prod_data = products.get('data', products)
-            prod_results = prod_data.get('products', []) if isinstance(prod_data, dict) else []
-
-            if prod_results and isinstance(prod_results, list):
-                for prod in prod_results:
-                    if isinstance(prod, dict):
-                        mfr = prod.get('labeller', prod.get('manufacturer'))
-                        if mfr:
-                            return {
-                                'manufacturer_name': mfr,
-                                'drugbank_id': drugbank_id,
-                                'source': 'DrugBank products'
-                            }
-        except LOOKUP_ERRORS as error:
-            logger.debug("Optional lookup failed: %s", error)
-
-        # Step 3: Get drug details and parse description
-        try:
-            details = drugbank_search(
-                method='get_drug_details',
-                drugbank_id=drugbank_id
-            )
-
-            drug_data = details.get('drug', details.get('data', details))
-            description = drug_data.get('description', '') if isinstance(drug_data, dict) else ''
-
-            if description:
-                # Look for patterns like "developed by X", "manufactured by X", "marketed by X"
-                patterns = [
-                    r'developed by ([A-Z][a-zA-Z\s&\-]+?)(?:\s+and|\s*[,.]|\s+in\s)',
-                    r'manufactured by ([A-Z][a-zA-Z\s&\-]+?)(?:\s+and|\s*[,.]|\s+in\s)',
-                    r'marketed by ([A-Z][a-zA-Z\s&\-]+?)(?:\s+and|\s*[,.]|\s+in\s)',
-                    r'produced by ([A-Z][a-zA-Z\s&\-]+?)(?:\s+and|\s*[,.]|\s+in\s)',
-                ]
-
-                for pattern in patterns:
-                    match = re.search(pattern, description, re.IGNORECASE)
-                    if match:
-                        mfr = match.group(1).strip()
-                        # Validate it's a known pharma company
-                        for known in KNOWN_PHARMA_COMPANIES:
-                            if known.lower() in mfr.lower() or mfr.lower() in known.lower():
-                                return {
-                                    'manufacturer_name': known,  # Use standardized name
-                                    'drugbank_id': drugbank_id,
-                                    'source': 'DrugBank description'
-                                }
-
-                # Fallback: Check if any known company is mentioned in description
-                for company in KNOWN_PHARMA_COMPANIES:
-                    if company.lower() in description.lower():
-                        return {
-                            'manufacturer_name': company,
-                            'drugbank_id': drugbank_id,
-                            'source': 'DrugBank description (mention)'
-                        }
-
-        except LOOKUP_ERRORS as error:
-            logger.debug("Optional lookup failed: %s", error)
-
-    except LOOKUP_ERRORS as e:
-        print(f"  Note: Could not get manufacturer from DrugBank: {e}")
-
+    details = _optional(_details, mcp_funcs, identifier)
+    text = (details.get('description') or '') if isinstance(details, dict) else ''
+    for verb in ('developed', 'manufactured', 'marketed', 'produced'):
+        match = re.search(verb + r' by ([a-z\s&-]+?)(?:\s+and|\s*[,.]|\s+in\s)', text, re.I)
+        if match:
+            name = match[1].lower().strip()
+            for company in KNOWN_PHARMA_COMPANIES:
+                if company.lower() in name or name in company.lower():
+                    return manufacturer(company, 'description')
+    for company in KNOWN_PHARMA_COMPANIES:
+        if company.lower() in text.lower():
+            return manufacturer(company, 'description (mention)')
     return None
 
-
-# ============================================================================
-# SEC Company Tickers Cache (for CIK/Ticker lookup)
-# Fetches from https://www.sec.gov/files/company_tickers.json
-# ============================================================================
-
-import time as _time
-import urllib.request
 
 _SEC_TICKERS_CACHE: dict[str, Any] | None = None
 _SEC_TICKERS_CACHE_TIME: float | None = None
@@ -593,64 +318,39 @@ def lookup_company_in_sec_tickers(company_name: str) -> tuple | None:
     return None
 
 
+def _issuer_ticker(name, search):
+    query = re.sub(r'Inc\.?|Corp\.?|LLC|Ltd', '', name).strip()
+    result = search(query=query)
+    if not result or result.get('error'):
+        return None
+    data = result.get('data', result)
+    rows = data.get('companies', data.get('results', [])) if isinstance(data, dict) else data
+    companies = [row for row in rows if isinstance(row, dict)]
+    exact = [row for row in companies if any(
+        str(row.get(field, '')).casefold() == name.casefold() for field in ('title', 'ticker', 'name')
+    )]
+
+    # Multiple share classes are unambiguous only when they refer to one issuer.
+    issuers = {}
+    for row in exact or companies:
+        ticker = row.get('ticker') or row.get('symbol')
+        if ticker:
+            key = str(row['cik']).zfill(10) if row.get('cik') else ticker
+            issuers.setdefault(key, ticker)
+    return next(iter(issuers.values())) if len(issuers) == 1 else None
+
+
 def search_manufacturer_ticker(manufacturer_name: str, mcp_funcs: dict[str, Any] | None = None) -> str | None:
-    """
-    Search for a pharma company's stock ticker.
-
-    Uses SEC company_tickers.json (most reliable) with MCP fallback.
-
-    Args:
-        manufacturer_name: Company name (e.g., "Novo Nordisk", "AbbVie")
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        Stock ticker (e.g., "NVO", "ABBV") or None
-    """
     if not manufacturer_name:
         return None
-
-    # Step 1: PRIMARY METHOD - Use SEC company_tickers.json (most reliable)
-    sec_lookup = lookup_company_in_sec_tickers(manufacturer_name)
-    if sec_lookup:
-        _cik, ticker = sec_lookup
-        return ticker
-
-    # Step 2: FALLBACK - Try SEC MCP search_companies API
-    if mcp_funcs:
-        sec_search_companies = mcp_funcs.get('sec_search_companies')
-        if sec_search_companies:
-            try:
-                # Clean up company name for search
-                search_name = manufacturer_name.replace('Inc.', '').replace('Inc', '')
-                search_name = search_name.replace('Corp.', '').replace('Corp', '')
-                search_name = search_name.replace('LLC', '').replace('Ltd', '').strip()
-
-                result = sec_search_companies(query=search_name)
-
-                # Check for errors
-                if result and not result.get('error'):
-                    data = result.get('data', result)
-                    companies = data.get('companies', data.get('results', [])) if isinstance(data, dict) else data
-
-                    if isinstance(companies, list) and companies:
-                        exact = [row for row in companies if isinstance(row, dict) and
-                                 manufacturer_name.casefold() in {str(row.get(k, '')).casefold()
-                                                                  for k in ('title', 'ticker', 'name')}]
-                        issuers = {}
-                        for row in exact or companies:
-                            if not isinstance(row, dict):
-                                continue
-                            ticker = row.get('ticker') or row.get('symbol')
-                            if ticker:
-                                key = str(row['cik']).zfill(10) if row.get('cik') else ticker
-                                issuers.setdefault(key, ticker)
-                        if len(issuers) == 1:
-                            return next(iter(issuers.values()))
-            except LOOKUP_ERRORS as error:
-                logger.debug("Optional lookup failed: %s", error)
-
-    print(f"    Note: Could not find ticker for {manufacturer_name}")
-    return None
+    match = lookup_company_in_sec_tickers(manufacturer_name)
+    if match:
+        return match[1]
+    search = (mcp_funcs or {}).get('sec_search_companies')
+    ticker = _optional(_issuer_ticker, manufacturer_name, search) if search else None
+    if not ticker:
+        print(f'    Note: Could not find ticker for {manufacturer_name}')
+    return ticker
 
 
 def _match_segment_to_indication(
@@ -730,23 +430,7 @@ def get_manufacturer_segment_revenue_sec(
     drug_name: str | None = None,
     mcp_funcs: dict[str, Any] | None = None
 ) -> dict[str, Any] | None:
-    """
-    Get segment revenue from SEC XBRL dimensional analysis.
-
-    Primary source - uses SEC time_series_dimensional_analysis for
-    segment-level revenue breakdown from 10-K/10-Q filings.
-
-    Args:
-        ticker: Stock ticker
-        indication: Drug indication (for segment matching)
-        drug_name: Drug name (for segment matching)
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        dict with segment_name, segment_revenue, total_revenue, source='SEC XBRL'
-    """
-    # TODO: time_series_dimensional_analysis not yet in wrapper
-    # For now, return None to use Yahoo Finance fallback
+    """The SEC wrapper does not expose dimensional analysis."""
     return None
 
 
@@ -780,70 +464,24 @@ def get_manufacturer_segment_revenue_yahoo(
     drug_name: str | None = None,
     mcp_funcs: dict[str, Any] | None = None
 ) -> dict[str, Any] | None:
-    """
-    Get segment revenue from the Financials server (fallback).
-
-    Use only annual or trailing 12-month USD tables from Stock Analysis.
-
-    Args:
-        ticker: Stock ticker
-        indication: Drug indication (for segment matching)
-        drug_name: Drug name (for segment matching)
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        dict with segment_name, segment_revenue, total_revenue and source
-    """
-    if not mcp_funcs:
+    lookup = (mcp_funcs or {}).get('financials_lookup')
+    if not lookup:
         return None
-
-    financials_lookup = mcp_funcs.get('financials_lookup')
-    if not financials_lookup:
-        return None
-
     try:
-        revenue_result = financials_lookup(
-            method='stock_revenue_breakdown',
-            symbol=ticker
-        )
-
-        if not isinstance(revenue_result, dict):
+        response = lookup(method='stock_revenue_breakdown', symbol=ticker)
+        if not isinstance(response, dict):
             return None
-        segments = _latest_segments(revenue_result.get('breakdowns') or [])
-        source = 'Stock Analysis'
+        segments = _latest_segments(response.get('breakdowns') or [])
         if not segments:
-            print(f"    No eligible annual USD segments from {source}")
+            print('    No eligible annual USD segments from Stock Analysis')
             return None
-
-        # Match to indication
-        matched = _match_segment_to_indication(
-            segments,
-            indication or '',
-            drug_name or ''
-        )
-
         total = sum(segments.values())
-
-        if matched:
-            matched['ticker'] = ticker
-            matched['source'] = source
-            matched['total_revenue'] = total
-            matched['all_segments'] = segments  # Include all segments for reference
-            return matched
-
-        # No match - return total with all segments
-        return {
-            'segment_name': 'Reported segment total',
-            'segment_revenue': total,
-            'total_revenue': total,
-            'ticker': ticker,
-            'source': source,
-            'match_score': 0,
-            'all_segments': segments
+        match = _match_segment_to_indication(segments, indication or '', drug_name or '') or {
+            'segment_name': 'Reported segment total', 'segment_revenue': total, 'match_score': 0,
         }
-
-    except LOOKUP_ERRORS as e:
-        print(f"    Yahoo Finance failed: {e}")
+        return dict(match, ticker=ticker, source='Stock Analysis', total_revenue=total, all_segments=segments)
+    except LOOKUP_ERRORS as error:
+        print(f'    Yahoo Finance failed: {error}')
         return None
 
 
@@ -852,239 +490,78 @@ def get_manufacturer_segment_revenue(
     indication: str | None = None,
     mcp_funcs: dict[str, Any] | None = None
 ) -> dict[str, Any] | None:
-    """
-    Dynamically fetch manufacturer segment revenue.
-
-    Fallback chain:
-    1. Get manufacturer name from DrugBank
-    2. Search for ticker via SEC company search
-    3. Try SEC XBRL dimensional analysis (primary)
-    4. Fallback to Yahoo Finance revenue breakdown
-
-    Args:
-        drug_name: Drug name
-        indication: Drug indication (helps match segment)
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        dict with segment_name, segment_revenue, total_revenue, ticker, source
-    """
-    if not mcp_funcs:
+    info = get_drug_manufacturer(drug_name, mcp_funcs) if mcp_funcs else None
+    if not info:
         return None
-
-    # Step 1: Get manufacturer from DrugBank
-    mfr_info = get_drug_manufacturer(drug_name, mcp_funcs)
-    if not mfr_info:
-        return None
-
-    manufacturer_name = mfr_info['manufacturer_name']
-    print(f"    Manufacturer: {manufacturer_name}")
-
-    # Step 2: Search for ticker via SEC
-    ticker = search_manufacturer_ticker(manufacturer_name, mcp_funcs)
+    company = info['manufacturer_name']
+    print(f'    Manufacturer: {company}')
+    ticker = search_manufacturer_ticker(company, mcp_funcs)
     if not ticker:
         return None
-
-    print(f"    Ticker: {ticker}")
-
-    # Step 3: Try SEC XBRL first (more detailed dimensional data)
-    print("    Trying SEC XBRL dimensional analysis...")
-    sec_result = get_manufacturer_segment_revenue_sec(
-        ticker=ticker,
-        indication=indication,
-        drug_name=drug_name,
-        mcp_funcs=mcp_funcs
-    )
-
-    if sec_result and sec_result.get('segment_revenue', 0) > 0:
-        sec_result['manufacturer'] = manufacturer_name
-        print(f"    ✓ SEC XBRL: {sec_result['segment_name']} = ${sec_result['segment_revenue']:,.0f}")
-        return sec_result
-
-    # Step 4: Fallback to Yahoo Finance
-    print("    Trying Yahoo Finance fallback...")
-    yahoo_result = get_manufacturer_segment_revenue_yahoo(
-        ticker=ticker,
-        indication=indication,
-        drug_name=drug_name,
-        mcp_funcs=mcp_funcs
-    )
-
-    if yahoo_result:
-        yahoo_result['manufacturer'] = manufacturer_name
-        print(f"    ✓ Yahoo Finance: {yahoo_result['segment_name']} = ${yahoo_result['segment_revenue']:,.0f}")
-        return yahoo_result
-
-    # Nothing worked
-    print("    ✗ No segment revenue found")
+    print(f'    Ticker: {ticker}')
+    for source, note, lookup in (
+        ('SEC XBRL', 'dimensional analysis', get_manufacturer_segment_revenue_sec),
+        ('Yahoo Finance', 'fallback', get_manufacturer_segment_revenue_yahoo),
+    ):
+        print(f'    Trying {source} {note}...')
+        result = lookup(ticker=ticker, indication=indication, drug_name=drug_name, mcp_funcs=mcp_funcs)
+        if result and (source != 'SEC XBRL' or result.get('segment_revenue', 0) > 0):
+            result['manufacturer'] = company
+            print(f"    ✓ {source}: {result['segment_name']} = ${result['segment_revenue']:,.0f}")
+            return result
+    print('    ✗ No segment revenue found')
     return None
 
 
 def get_drug_details(drug_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any]:
-    """
-    Get detailed drug information from DrugBank.
-
-    Args:
-        drug_name: Drug name (brand or generic)
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        dict: Drug details including targets, categories, mechanism, brand_name
-    """
-    result = {
-        'drug_name': drug_name,
-        'drugbank_id': None,
-        'generic_name': None,
-        'brand_name': None,  # Added for Medicare lookups
-        'drug_type': None,
-        'categories': [],
-        'targets': [],
-        'mechanism': None,
-        'indication': None
-    }
-
-    if not mcp_funcs:
-        return result
-
-    drugbank_search = mcp_funcs.get('drugbank_search')
-    if not drugbank_search:
-        return result
-
+    result = dict(drug_name=drug_name, drugbank_id=None, generic_name=None, brand_name=None,
+                  drug_type=None, categories=[], targets=[], mechanism=None, indication=None)
     try:
-        # Search for drug
-        search_result = drugbank_search(
-            method='search_by_name',
-            query=drug_name,
-            limit=5
-        )
+        rows = _by_name(mcp_funcs, drug_name)
+        if not rows:
+            return result
+        drug = _summary(rows[0])
+        result.update(drugbank_id=drug['drugbank_id'], generic_name=drug['name'], drug_type=drug['type'])
+        if drug['name']:
+            result['brand_name'] = get_brand_name(drug['name'], mcp_funcs)
+    except LOOKUP_ERRORS as error:
+        print(f'  Warning: DrugBank search failed: {error}')
+        return result
 
-        data = search_result.get('data', search_result)
-        results = data.get('results', []) if isinstance(data, dict) else []
-
-        if results:
-            drug = results[0] if isinstance(results, list) else results
-
-            result['drugbank_id'] = drug.get('drugbank_id', drug.get('primary_id'))
-            result['generic_name'] = drug.get('name', drug.get('generic_name'))
-            result['drug_type'] = drug.get('type', drug.get('drug_type'))
-
-            # Look up brand name from our mapping
-            generic_name = result['generic_name']
-            if generic_name:
-                result['brand_name'] = get_brand_name(generic_name, mcp_funcs)
-
-            # Get more details if we have a DrugBank ID
-            if result['drugbank_id']:
-                try:
-                    details = drugbank_search(
-                        method='get_drug_details',
-                        drugbank_id=result['drugbank_id']
-                    )
-
-                    # API returns data under 'drug' key
-                    detail_data = details.get('drug', details.get('data', details))
-                    if isinstance(detail_data, dict):
-                        result['categories'] = detail_data.get('categories', [])
-                        result['targets'] = detail_data.get('targets', [])
-                        result['mechanism'] = detail_data.get('mechanism_of_action')
-                        result['indication'] = detail_data.get('indication')
-                except LOOKUP_ERRORS as e:
-                    print(f"  Warning: Could not get drug details: {e}")
-
-    except LOOKUP_ERRORS as e:
-        print(f"  Warning: DrugBank search failed: {e}")
-
+    if result['drugbank_id']:
+        try:
+            details = _details(mcp_funcs, result['drugbank_id'])
+            if isinstance(details, dict):
+                result.update(categories=details.get('categories', []), targets=details.get('targets', []),
+                              mechanism=details.get('mechanism_of_action'), indication=details.get('indication'))
+        except LOOKUP_ERRORS as error:
+            print(f'  Warning: Could not get drug details: {error}')
     return result
 
 
-def find_drugs_by_target(target: str, limit: int = 20, mcp_funcs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """
-    Find drugs that target the same protein/receptor.
+def _summary(drug):
+    return {
+        'name': drug.get('name', drug.get('generic_name')),
+        'drugbank_id': _identifier(drug),
+        'type': drug.get('type', drug.get('drug_type')),
+    }
 
-    Args:
-        target: Target name (e.g., "GLP-1 receptor", "COX-2")
-        limit: Maximum results
-        mcp_funcs: MCP functions dictionary from skill_executor
 
-    Returns:
-        list: Drugs targeting the same target
-    """
-    drugs = []
-
-    if not mcp_funcs:
-        return drugs
-
-    drugbank_search = mcp_funcs.get('drugbank_search')
-    if not drugbank_search:
-        return drugs
-
+def _matches(funcs, field, limit, **query):
     try:
-        result = drugbank_search(
-            method='search_by_target',
-            target=target,
-            limit=limit
-        )
+        rows = _search(funcs, method='search_by_' + field, limit=limit, **query)
+        return [_summary(row) for row in rows]
+    except LOOKUP_ERRORS as error:
+        print(f'  Warning: {field.capitalize()} search failed: {error}')
+        return []
 
-        data = result.get('data', result)
-        results = data.get('results', []) if isinstance(data, dict) else []
 
-        for drug in results:
-            if isinstance(drug, dict):
-                drugs.append({
-                    'name': drug.get('name', drug.get('generic_name')),
-                    'drugbank_id': drug.get('drugbank_id', drug.get('primary_id')),
-                    'type': drug.get('type', drug.get('drug_type'))
-                })
-
-    except LOOKUP_ERRORS as e:
-        print(f"  Warning: Target search failed: {e}")
-
-    return drugs
+def find_drugs_by_target(target: str, limit: int = 20, mcp_funcs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    return _matches(mcp_funcs, 'target', limit, target=target)
 
 
 def find_drugs_by_indication(indication: str, limit: int = 20, mcp_funcs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """
-    Find drugs approved for the same indication.
-
-    Args:
-        indication: Medical indication
-        limit: Maximum results
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        list: Drugs with the same indication
-    """
-    drugs = []
-
-    if not mcp_funcs:
-        return drugs
-
-    drugbank_search = mcp_funcs.get('drugbank_search')
-    if not drugbank_search:
-        return drugs
-
-    try:
-        result = drugbank_search(
-            method='search_by_indication',
-            query=indication,
-            limit=limit
-        )
-
-        data = result.get('data', result)
-        results = data.get('results', []) if isinstance(data, dict) else []
-
-        for drug in results:
-            if isinstance(drug, dict):
-                drugs.append({
-                    'name': drug.get('name', drug.get('generic_name')),
-                    'drugbank_id': drug.get('drugbank_id', drug.get('primary_id')),
-                    'type': drug.get('type', drug.get('drug_type'))
-                })
-
-    except LOOKUP_ERRORS as e:
-        print(f"  Warning: Indication search failed: {e}")
-
-    return drugs
+    return _matches(mcp_funcs, 'indication', limit, query=indication)
 
 
 def get_competitive_landscape(indication: str, mcp_funcs=None) -> dict[str, Any]:
@@ -1111,27 +588,19 @@ def get_competitive_landscape(indication: str, mcp_funcs=None) -> dict[str, Any]
     }
 
     try:
-        # Import the pipeline skill - insert at FRONT of path to override local modules
-        pipeline_skill_dir = os.path.join(
-            os.path.dirname(_script_dir),
-            'indication-drug-pipeline-breakdown',
-            'scripts'
-        )
-        # Remove any existing entry first, then insert at front
-        if pipeline_skill_dir in sys.path:
-            sys.path.remove(pipeline_skill_dir)
-        sys.path.insert(0, pipeline_skill_dir)
+        # Both skills have a progress_tracker module. Keep the caller's module intact.
+        previous = sys.modules.pop('progress_tracker', None)
+        original_path = sys.path.copy()
+        sys.path.insert(0, _pipeline_skill_dir)
+        try:
+            from get_indication_drug_pipeline_breakdown import get_indication_drug_pipeline_breakdown
+        finally:
+            sys.path[:] = original_path
+            if previous is None:
+                sys.modules.pop('progress_tracker', None)
+            else:
+                sys.modules['progress_tracker'] = previous
 
-        # Force reimport of pipeline's progress_tracker to avoid conflicts
-        if 'progress_tracker' in sys.modules:
-            del sys.modules['progress_tracker']
-
-        from get_indication_drug_pipeline_breakdown import (
-            get_indication_drug_pipeline_breakdown,
-        )
-
-        # Run pipeline analysis with skip_regulatory=True for speed
-        # This gets trial/phase/company data without slow FDA/EMA checks
         pipeline_result = get_indication_drug_pipeline_breakdown(
             indication=indication,
             skip_regulatory=True,  # Fast mode - no regulatory checks needed
@@ -1239,127 +708,47 @@ def find_comparable_drugs(
     indication: str | None = None,
     mcp_funcs: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """
-    Find comparable drugs and analyze their market performance.
-
-    Args:
-        drug_name: Reference drug name
-        indication: Primary indication (optional, will be inferred if not provided)
-        mcp_funcs: MCP functions dictionary from skill_executor
-
-    Returns:
-        dict: Comparable drugs with market data
-    """
     if not mcp_funcs:
         return {'drug_name': drug_name, 'error': 'mcp_funcs required'}
+    print('  Getting drug details...')
+    details = get_drug_details(drug_name, mcp_funcs)
+    candidates = []
+    for target in (details.get('targets') or [])[:2]:
+        name = target.get('name', target) if isinstance(target, dict) else target
+        if name:
+            print(f'  Finding drugs by target: {name}...')
+            candidates.extend(find_drugs_by_target(name, limit=10, mcp_funcs=mcp_funcs))
 
-    print("  Getting drug details...")
-    drug_details = get_drug_details(drug_name, mcp_funcs)
+    condition = indication or details.get('indication')
+    if condition:
+        print(f'  Finding drugs by indication: {condition[:50]}...')
+        candidates.extend(find_drugs_by_indication(condition, limit=10, mcp_funcs=mcp_funcs))
 
-    # Get comparable drugs by different criteria
-    comparables = {
-        'by_target': [],
-        'by_indication': [],
-        'by_category': []
-    }
+    selected = {}
+    for candidate in candidates:
+        name = (candidate.get('name') or '').lower()
+        if name and name != drug_name.lower():
+            selected.setdefault(name, candidate)
+        if len(selected) == 5:
+            break
+    print(f'  Getting spending data for {len(selected)} comparables...')
+    lookup = mcp_funcs.get('medicare_spending')
+    for row in selected.values():
+        try:
+            brand = get_brand_name(row['name'], mcp_funcs)
+            reply = lookup(spending_drug_name=brand or row['name'], spending_type='part_d', size=5) if lookup else {}
+            row['medicare_spending'] = _latest_spending(reply.get('data', reply))
+            row['brand_name_used'] = brand
+        except LOOKUP_ERRORS as error:
+            row.update(medicare_spending=0, spending_error=str(error))
 
-    # Find by target
-    if drug_details.get('targets'):
-        for target in drug_details['targets'][:2]:  # Limit to first 2 targets
-            target_name = target.get('name', target) if isinstance(target, dict) else target
-            if target_name:
-                print(f"  Finding drugs by target: {target_name}...")
-                target_drugs = find_drugs_by_target(target_name, limit=10, mcp_funcs=mcp_funcs)
-                comparables['by_target'].extend(target_drugs)
-
-    # Find by indication
-    search_indication = indication or drug_details.get('indication', '')
-    if search_indication:
-        print(f"  Finding drugs by indication: {search_indication[:50]}...")
-        indication_drugs = find_drugs_by_indication(search_indication, limit=10, mcp_funcs=mcp_funcs)
-        comparables['by_indication'] = indication_drugs
-
-    # Deduplicate and get spending data for top comparables
-    seen_names = {drug_name.lower()}
-    unique_comparables = []
-
-    all_comps = comparables['by_target'] + comparables['by_indication']
-    for comp in all_comps:
-        name = comp.get('name', '').lower()
-        if name and name not in seen_names:
-            seen_names.add(name)
-            unique_comparables.append(comp)
-
-    # Get spending data for top comparables
-    # CRITICAL FIX (2026-01-21): Apply brand name lookup before Medicare search
-    # Medicare API works with brand names, not generic names
-    print(f"  Getting spending data for {min(5, len(unique_comparables))} comparables...")
-    medicare_spending = mcp_funcs.get('medicare_spending')
-    enriched_comparables = []
-    for comp in unique_comparables[:5]:
-        generic_name = comp.get('name')
-        if generic_name:
-            try:
-                # CRITICAL FIX: Look up brand name for Medicare API
-                brand_name = get_brand_name(generic_name, mcp_funcs)
-                search_name = brand_name or generic_name
-
-                if medicare_spending:
-                    spending = medicare_spending(
-                        spending_drug_name=search_name,
-                        spending_type="part_d",
-                        size=5
-                    )
-                else:
-                    spending = {}
-                data = spending.get('data', spending)
-
-                # Handle different response formats
-                drugs = data.get('drugs', []) if isinstance(data, dict) else []
-                results = data.get('results', []) if isinstance(data, dict) else []
-
-                total_spend = 0
-
-                # Try 'drugs' format first (newer API response)
-                if drugs:
-                    for drug in drugs:
-                        if isinstance(drug, dict):
-                            spending_by_year = drug.get('spending_by_year', {})
-                            if spending_by_year:
-                                # Get latest year spending
-                                years = sorted(spending_by_year.keys(), reverse=True)
-                                if years:
-                                    latest = spending_by_year[years[0]]
-                                    total_spend = float(latest.get('total_spending', 0))
-                                    break
-
-                # Fallback to 'results' format
-                if total_spend == 0 and results:
-                    for item in results:
-                        if isinstance(item, dict):
-                            spend = item.get('Tot_Spndng', item.get('total_spending', 0))
-                            total_spend += float(spend) if spend else 0
-
-                comp['medicare_spending'] = total_spend
-                comp['brand_name_used'] = brand_name  # Track for debugging
-            except LOOKUP_ERRORS as e:
-                comp['medicare_spending'] = 0
-                comp['spending_error'] = str(e)
-
-            enriched_comparables.append(comp)
-
-    # Get competitive landscape
-    if search_indication:
-        print("  Analyzing competitive landscape...")
-        landscape = get_competitive_landscape(search_indication, mcp_funcs)
-    else:
-        landscape = {}
-
+    landscape = {}
+    if condition:
+        print('  Analyzing competitive landscape...')
+        landscape = get_competitive_landscape(condition, mcp_funcs)
     return {
-        'drug_name': drug_name,
-        'drug_details': drug_details,
-        'comparable_drugs': enriched_comparables,
-        'competitive_landscape': landscape
+        'drug_name': drug_name, 'drug_details': details,
+        'comparable_drugs': list(selected.values()), 'competitive_landscape': landscape,
     }
 
 

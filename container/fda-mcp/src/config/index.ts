@@ -1,101 +1,34 @@
-/**
- * Configuration management for FDA MCP Server
- */
-
-import { z } from 'zod';
-import { FdaServerConfig, LogLevel } from '../types/index.js';
-import { validateEnvironment } from '../types/schemas.js';
+import type { FdaServerConfig } from '../types/index.js';
+import { FdaServerConfigSchema } from '../types/schemas.js';
+import { validateAndProcessEnvironment } from './environment.js';
 
 export class ConfigManager {
-  private static instance: ConfigManager;
-  private config: FdaServerConfig;
+  private static instance?: ConfigManager;
+  private readonly config: FdaServerConfig;
+
+  static getInstance() { return this.instance ??= new ConfigManager(); }
 
   private constructor() {
-    this.config = this.loadConfiguration();
-  }
-
-  public static getInstance(): ConfigManager {
-    if (!ConfigManager.instance) {
-      ConfigManager.instance = new ConfigManager();
-    }
-    return ConfigManager.instance;
-  }
-
-  private loadConfiguration(): FdaServerConfig {
-    // Validate environment variables
-    const env = validateEnvironment();
-
-    // Create configuration from environment and defaults
-    return {
+    const { nodeEnv, fdaApiBaseUrl, requestTimeout, retryAttempts, logLevel,
+      maxConcurrentRequests, rateLimitPerMinute } = validateAndProcessEnvironment();
+    this.config = {
       name: 'fda-mcp-server',
       version: process.env.npm_package_version || '1.0.0',
-      fdaApiBaseUrl: env.FDA_API_BASE_URL,
-      requestTimeout: env.REQUEST_TIMEOUT,
-      retryAttempts: env.RETRY_ATTEMPTS,
-      logLevel: env.LOG_LEVEL,
-      enableRequestLogging: env.NODE_ENV === 'development',
-      maxConcurrentRequests: env.MAX_CONCURRENT_REQUESTS,
-      rateLimitPerMinute: env.RATE_LIMIT_PER_MINUTE
+      fdaApiBaseUrl, requestTimeout, retryAttempts, logLevel, maxConcurrentRequests, rateLimitPerMinute,
+      enableRequestLogging: nodeEnv === 'development'
     };
   }
 
-  public getConfig(): FdaServerConfig {
-    return { ...this.config };
-  }
-
-  public getApiBaseUrl(): string {
-    return this.config.fdaApiBaseUrl;
-  }
-
-  public getRequestTimeout(): number {
-    return this.config.requestTimeout;
-  }
-
-  public getRetryAttempts(): number {
-    return this.config.retryAttempts;
-  }
-
-  public getLogLevel(): LogLevel {
-    return this.config.logLevel;
-  }
-
-  public isRequestLoggingEnabled(): boolean {
-    return this.config.enableRequestLogging;
-  }
-
-  public getRateLimitPerMinute(): number {
-    return this.config.rateLimitPerMinute;
-  }
-
-  public isDevelopment(): boolean {
-    return process.env.NODE_ENV === 'development';
-  }
-
-  public validateConfig(): void {
-    const configSchema = z.object({
-      name: z.string().min(1),
-      version: z.string().min(1),
-      fdaApiBaseUrl: z.string().url(),
-      requestTimeout: z.number().positive(),
-      retryAttempts: z.number().min(0).max(5),
-      logLevel: z.enum(['error', 'warn', 'info', 'debug']),
-      enableRequestLogging: z.boolean(),
-      maxConcurrentRequests: z.number().positive(),
-      rateLimitPerMinute: z.number().positive()
-    });
-
-    const result = configSchema.safeParse(this.config);
-    if (!result.success) {
-      const errors = result.error.errors.map(err =>
-        `${err.path.join('.')}: ${err.message}`
-      ).join('\n');
-      throw new Error(`Configuration validation failed:\n${errors}`);
-    }
-  }
-
-  public toJSON(): FdaServerConfig {
-    return this.getConfig();
-  }
+  getConfig() { return { ...this.config }; }
+  getApiBaseUrl() { return this.config.fdaApiBaseUrl; }
+  getRequestTimeout() { return this.config.requestTimeout; }
+  getRetryAttempts() { return this.config.retryAttempts; }
+  getLogLevel() { return this.config.logLevel; }
+  isRequestLoggingEnabled() { return this.config.enableRequestLogging; }
+  getRateLimitPerMinute() { return this.config.rateLimitPerMinute; }
+  isDevelopment() { return process.env.NODE_ENV === 'development'; }
+  validateConfig() { FdaServerConfigSchema.parse(this.config); }
+  toJSON() { return this.getConfig(); }
 }
 
 export const config = ConfigManager.getInstance();

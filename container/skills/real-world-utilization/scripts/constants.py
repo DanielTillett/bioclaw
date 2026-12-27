@@ -272,148 +272,53 @@ COMPETITIVE_SETS = {
     },
 }
 
-# Drug to competitive set mapping (for quick lookup)
+# Each brand maps directly. Shared generics use their first competitive set.
 DRUG_TO_COMPETITIVE_SET = {}
-for set_id, set_data in COMPETITIVE_SETS.items():
-    for drug in set_data["drugs"]:
-        brand_lower = drug["brand"].lower()
-        generic_lower = drug["generic"].lower()
-        DRUG_TO_COMPETITIVE_SET[brand_lower] = set_id
-        if generic_lower not in DRUG_TO_COMPETITIVE_SET:
-            DRUG_TO_COMPETITIVE_SET[generic_lower] = set_id
+for set_id, group in COMPETITIVE_SETS.items():
+    for drug in group["drugs"]:
+        DRUG_TO_COMPETITIVE_SET[drug["brand"].lower()] = set_id
+        DRUG_TO_COMPETITIVE_SET.setdefault(drug["generic"].lower(), set_id)
 
 
 def get_competitive_set(drug_name: str) -> Optional[dict]:
-    """Get competitive set for a drug.
-
-    Args:
-        drug_name: Brand or generic drug name
-
-    Returns:
-        Competitive set dict or None if not found
-    """
-    name_lower = drug_name.lower().strip()
-
-    # Try direct lookup
-    set_id = DRUG_TO_COMPETITIVE_SET.get(name_lower)
-    if set_id:
-        return {"set_id": set_id, **COMPETITIVE_SETS[set_id]}
-
-    # Try normalized generic lookup
-    generic = normalize_drug_name(name_lower)
-    set_id = DRUG_TO_COMPETITIVE_SET.get(generic)
-    if set_id:
-        return {"set_id": set_id, **COMPETITIVE_SETS[set_id]}
-
-    return None
+    name = drug_name.strip().lower()
+    key = DRUG_TO_COMPETITIVE_SET.get(name) or DRUG_TO_COMPETITIVE_SET.get(normalize_drug_name(name))
+    return {"set_id": key, **COMPETITIVE_SETS[key]} if key else None
 
 
-# =============================================================================
-# Formatting Constants
-# =============================================================================
-
-# Number formatting thresholds
 BILLION_THRESHOLD = 1_000_000_000
 MILLION_THRESHOLD = 1_000_000
 THOUSAND_THRESHOLD = 1_000
 
 
 def format_currency(value: float) -> str:
-    """Format currency value with appropriate suffix.
-
-    Args:
-        value: Dollar amount
-
-    Returns:
-        Formatted string (e.g., "$4.2B", "$890M", "$45K")
-    """
-    if value >= BILLION_THRESHOLD:
-        return f"${value / BILLION_THRESHOLD:.1f}B"
-    elif value >= MILLION_THRESHOLD:
-        return f"${value / MILLION_THRESHOLD:.1f}M"
-    elif value >= THOUSAND_THRESHOLD:
-        return f"${value / THOUSAND_THRESHOLD:.1f}K"
-    else:
-        return f"${value:,.0f}"
+    for scale, suffix in ((BILLION_THRESHOLD, "B"), (MILLION_THRESHOLD, "M"), (THOUSAND_THRESHOLD, "K")):
+        if value >= scale:
+            return f"${value / scale:.1f}{suffix}"
+    return f"${value:,.0f}"
 
 
 def format_number(value: int) -> str:
-    """Format large number with commas.
-
-    Args:
-        value: Integer value
-
-    Returns:
-        Formatted string with commas
-    """
     return f"{value:,}"
 
 
 def normalize_drug_name(drug_name: str) -> str:
-    """Normalize drug name to generic form.
-
-    Args:
-        drug_name: Brand or generic drug name
-
-    Returns:
-        Normalized generic name (lowercase)
-    """
-    if not drug_name:
-        return ""
-
-    name_lower = drug_name.lower().strip()
-
-    # Check brand to generic mapping
-    if name_lower in BRAND_TO_GENERIC:
-        return BRAND_TO_GENERIC[name_lower]
-
-    return name_lower
+    name = (drug_name or "").strip().lower()
+    return BRAND_TO_GENERIC.get(name, name)
 
 
 def get_brand_names(generic_name: str) -> list:
-    """Get brand names for a generic drug.
-
-    Args:
-        generic_name: Generic drug name
-
-    Returns:
-        List of brand names
-    """
-    name_lower = generic_name.lower().strip()
-    return GENERIC_TO_BRAND.get(name_lower, [])
+    return GENERIC_TO_BRAND.get(generic_name.strip().lower(), [])
 
 
 def normalize_specialty(specialty: str) -> str:
-    """Normalize prescriber specialty name.
-
-    Args:
-        specialty: Raw specialty name from Medicare data
-
-    Returns:
-        Normalized specialty name
-    """
     if not specialty:
         return "Other"
-
-    # Check direct mapping
     if specialty in SPECIALTY_NORMALIZATION:
         return SPECIALTY_NORMALIZATION[specialty]
-
-    # Check case-insensitive
-    for key, value in SPECIALTY_NORMALIZATION.items():
-        if key.lower() == specialty.lower():
-            return value
-
-    return specialty
+    name = specialty.lower()
+    return next((v for k, v in SPECIALTY_NORMALIZATION.items() if k.lower() == name), specialty)
 
 
 def get_state_name(state_code: str) -> str:
-    """Get full state name from abbreviation.
-
-    Args:
-        state_code: Two-letter state abbreviation
-
-    Returns:
-        Full state name or the code if not found
-    """
     return US_STATES.get(state_code.upper(), state_code)

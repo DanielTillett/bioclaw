@@ -1,11 +1,6 @@
-/**
- * Build SQLite database from Orange Book and Purple Book data using Node's built-in node:sqlite
- */
-
 import { DatabaseSync } from 'node:sqlite';
-import fs from 'fs';
-import path from 'path';
-import crypto from 'crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type {
   OrangeBookProduct,
   OrangeBookPatent,
@@ -13,31 +8,10 @@ import type {
   PurpleBookBiologic,
   DatabaseMetadata,
 } from '../../types/orange-purple-book/index.js';
-import { logger } from '../../logging/index.js';
 
 export const SCHEMA_VERSION = '3';
 
-function runTransaction(db: DatabaseSync, fn: () => void): void {
-  db.exec('BEGIN');
-  try {
-    fn();
-    db.exec('COMMIT');
-  } catch (error) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      // Ignore rollback error
-    }
-    throw error;
-  }
-}
-
-/**
- * Create database schema
- */
-export function createSchema(db: DatabaseSync): void {
-  logger.info('Creating database schema...');
-
+export function createSchema(db: DatabaseSync) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,9 +32,6 @@ export function createSchema(db: DatabaseSync): void {
       type TEXT,
       UNIQUE(appl_type, appl_no, product_no)
     );
-  `);
-
-  db.exec(`
     CREATE TABLE IF NOT EXISTS patents (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       appl_type TEXT NOT NULL,
@@ -74,9 +45,6 @@ export function createSchema(db: DatabaseSync): void {
       delist_flag TEXT,
       submission_date TEXT
     );
-  `);
-
-  db.exec(`
     CREATE TABLE IF NOT EXISTS exclusivity (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       appl_type TEXT NOT NULL,
@@ -85,10 +53,6 @@ export function createSchema(db: DatabaseSync): void {
       exclusivity_code TEXT,
       exclusivity_date TEXT
     );
-  `);
-
-  // Note: multiple strengths/presentations share a single BLA number, so bla_number is NOT unique.
-  db.exec(`
     CREATE TABLE IF NOT EXISTS biologics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       bla_number TEXT NOT NULL,
@@ -115,260 +79,142 @@ export function createSchema(db: DatabaseSync): void {
       orphan_exclusivity TEXT,
       pediatric_exclusivity TEXT
     );
-  `);
-
-  db.exec(`
     CREATE TABLE IF NOT EXISTS metadata (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
   `);
-
-  logger.info('Schema created');
 }
 
-/**
- * Create indexes for faster queries
- */
-export function createIndexes(db: DatabaseSync): void {
-  logger.info('Creating indexes...');
-
-  db.exec('CREATE INDEX IF NOT EXISTS idx_products_ingredient ON products(ingredient)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_products_trade_name ON products(trade_name)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_products_appl_no ON products(appl_type, appl_no)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_products_te_code ON products(te_code)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_products_rld ON products(rld)');
+export function createIndexes(db: DatabaseSync) {
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_products_ingredient ON products(ingredient);
+    CREATE INDEX IF NOT EXISTS idx_products_trade_name ON products(trade_name);
+    CREATE INDEX IF NOT EXISTS idx_products_appl_no ON products(appl_type, appl_no);
+    CREATE INDEX IF NOT EXISTS idx_products_te_code ON products(te_code);
+    CREATE INDEX IF NOT EXISTS idx_products_rld ON products(rld);
     CREATE INDEX IF NOT EXISTS idx_products_anda_ingredient_form_te
     ON products(UPPER(ingredient), UPPER(dosage_form), UPPER(route), te_code, applicant, strength)
-    WHERE appl_type = 'A'
-  `);
-  db.exec(`
+    WHERE appl_type = 'A';
     CREATE INDEX IF NOT EXISTS idx_products_anda_ingredient_te
     ON products(UPPER(ingredient), te_code, applicant, strength)
-    WHERE appl_type = 'A'
+    WHERE appl_type = 'A';
+    CREATE INDEX IF NOT EXISTS idx_patents_appl_no ON patents(appl_type, appl_no);
+    CREATE INDEX IF NOT EXISTS idx_patents_patent_no ON patents(patent_no);
+    CREATE INDEX IF NOT EXISTS idx_patents_expire_date ON patents(patent_expire_date);
+    CREATE INDEX IF NOT EXISTS idx_exclusivity_appl_no ON exclusivity(appl_type, appl_no);
+    CREATE INDEX IF NOT EXISTS idx_exclusivity_code ON exclusivity(exclusivity_code);
+    CREATE INDEX IF NOT EXISTS idx_exclusivity_date ON exclusivity(exclusivity_date);
+    CREATE INDEX IF NOT EXISTS idx_biologics_bla ON biologics(bla_number);
+    CREATE INDEX IF NOT EXISTS idx_biologics_proper_name ON biologics(proper_name);
+    CREATE INDEX IF NOT EXISTS idx_biologics_proprietary_name ON biologics(proprietary_name);
+    CREATE INDEX IF NOT EXISTS idx_biologics_ref_prop ON biologics(reference_product_proprietary_name);
+    CREATE INDEX IF NOT EXISTS idx_biologics_ref_proper ON biologics(reference_product_proper_name);
+    CREATE INDEX IF NOT EXISTS idx_biologics_biosimilar ON biologics(biosimilar);
+    CREATE INDEX IF NOT EXISTS idx_biologics_interchangeable ON biologics(interchangeable);
   `);
-
-  db.exec('CREATE INDEX IF NOT EXISTS idx_patents_appl_no ON patents(appl_type, appl_no)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_patents_patent_no ON patents(patent_no)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_patents_expire_date ON patents(patent_expire_date)');
-
-  db.exec('CREATE INDEX IF NOT EXISTS idx_exclusivity_appl_no ON exclusivity(appl_type, appl_no)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_exclusivity_code ON exclusivity(exclusivity_code)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_exclusivity_date ON exclusivity(exclusivity_date)');
-
-  db.exec('CREATE INDEX IF NOT EXISTS idx_biologics_bla ON biologics(bla_number)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_biologics_proper_name ON biologics(proper_name)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_biologics_proprietary_name ON biologics(proprietary_name)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_biologics_ref_prop ON biologics(reference_product_proprietary_name)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_biologics_ref_proper ON biologics(reference_product_proper_name)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_biologics_biosimilar ON biologics(biosimilar)');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_biologics_interchangeable ON biologics(interchangeable)');
-
-  logger.info('Indexes created');
 }
 
-/**
- * Create full-text search tables
- */
-export function createFTS(db: DatabaseSync): void {
-  logger.info('Creating full-text search tables...');
-
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS products_fts USING fts5(
-      ingredient,
-      trade_name,
-      applicant_full_name
-    );
-  `);
-
-  db.exec(`
-    INSERT INTO products_fts(rowid, ingredient, trade_name, applicant_full_name)
-    SELECT id, ingredient, trade_name, applicant_full_name FROM products;
-  `);
-
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS biologics_fts USING fts5(
-      proper_name,
-      proprietary_name,
-      applicant_full_name,
-      reference_product_proper_name,
-      reference_product_proprietary_name
-    );
-  `);
-
-  db.exec(`
-    INSERT INTO biologics_fts(
-      rowid,
-      proper_name,
-      proprietary_name,
-      applicant_full_name,
-      reference_product_proper_name,
-      reference_product_proprietary_name
-    )
-    SELECT
-      id,
-      proper_name,
-      proprietary_name,
-      applicant_full_name,
-      reference_product_proper_name,
-      reference_product_proprietary_name
-    FROM biologics;
-  `);
-
-  logger.info('FTS tables created and populated');
-}
-
-export function insertProducts(db: DatabaseSync, products: OrangeBookProduct[]): void {
-  const insert = db.prepare(`
-    INSERT OR REPLACE INTO products (
-      ingredient, dosage_form, route, trade_name, applicant, applicant_full_name,
-      strength, appl_type, appl_no, product_no, te_code, approval_date,
-      rld, rs, type
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  runTransaction(db, () => {
-    for (const p of products) {
-      insert.run(
-        p.ingredient, p.dosageForm, p.route, p.tradeName, p.applicant, p.applicantFullName,
-        p.strength, p.applType, p.applNo, p.productNo, p.teCode, p.approvalDate,
-        p.rld, p.rs, p.type
-      );
-    }
-  });
-}
-
-export function insertPatents(db: DatabaseSync, patents: OrangeBookPatent[]): void {
-  const insert = db.prepare(`
-    INSERT INTO patents (
-      appl_type, appl_no, product_no, patent_no, patent_expire_date,
-      drug_substance_flag, drug_product_flag, patent_use_code,
-      delist_flag, submission_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  runTransaction(db, () => {
-    for (const p of patents) {
-      insert.run(
-        p.applType, p.applNo, p.productNo, p.patentNo, p.patentExpireDate,
-        p.drugSubstanceFlag, p.drugProductFlag, p.patentUseCode,
-        p.delistFlag, p.submissionDate
-      );
-    }
-  });
-}
-
-export function insertExclusivity(db: DatabaseSync, exclusivity: OrangeBookExclusivity[]): void {
-  const insert = db.prepare(`
-    INSERT INTO exclusivity (
-      appl_type, appl_no, product_no, exclusivity_code, exclusivity_date
-    ) VALUES (?, ?, ?, ?, ?)
-  `);
-
-  runTransaction(db, () => {
-    for (const e of exclusivity) {
-      insert.run(e.applType, e.applNo, e.productNo, e.exclusivityCode, e.exclusivityDate);
-    }
-  });
-}
-
-export function insertBiologics(db: DatabaseSync, biologics: PurpleBookBiologic[]): void {
-  const insert = db.prepare(`
-    INSERT INTO biologics (
-      bla_number, product_number, product_presentation, license_type,
-      proper_name, proprietary_name, date_of_licensure,
-      licensure_status, marketing_status, applicant, applicant_full_name,
-      strength, dosage_form, route_of_administration,
-      reference_product, reference_product_proper_name, reference_product_proprietary_name,
-      biosimilar, interchangeable, interchangeable_date,
-      exclusivity_expiration_date, orphan_exclusivity, pediatric_exclusivity
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  runTransaction(db, () => {
-    for (const b of biologics) {
-      insert.run(
-        b.blaNumber, b.productNumber || '', b.productPresentation || '', b.licenseType || '',
-        b.properName, b.proprietaryName, b.dateOfLicensure,
-        b.licensureStatus, b.marketingStatus, b.applicant, b.applicantFullName,
-        b.strength, b.dosageForm, b.routeOfAdministration,
-        b.referenceProduct, b.referenceProductProperName, b.referenceProductProprietaryName,
-        b.biosimilar, b.interchangeable, b.interchangeableDate,
-        b.exclusivityExpirationDate, b.orphanExclusivity, b.pediatricExclusivity
-      );
-    }
-  });
-}
-
-export function insertMetadata(db: DatabaseSync, metadata: DatabaseMetadata): void {
-  const insert = db.prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)');
-
-  runTransaction(db, () => {
-    insert.run('version', metadata.version);
-    insert.run('schema_version', metadata.schemaVersion || SCHEMA_VERSION);
-    insert.run('orange_book_date', metadata.orangeBookDate);
-    insert.run('purple_book_date', metadata.purpleBookDate);
-    insert.run('purple_book_status', metadata.purpleBookStatus || 'ok');
-    insert.run('created_at', metadata.createdAt);
-    insert.run('updated_at', metadata.updatedAt);
-  });
-}
-
-/**
- * Build a fresh, standalone SQLite database into a temporary file in rollback-journal
- * mode (no WAL sidecars), close it, and atomically rename it into `dbPath`.
- */
-export function buildDatabase(
-  dbPath: string,
-  orangeBook: {
-    products: OrangeBookProduct[];
-    patents: OrangeBookPatent[];
-    exclusivity: OrangeBookExclusivity[];
-  },
-  purpleBook: PurpleBookBiologic[],
-  metadata: DatabaseMetadata
-): void {
-  logger.info('Building Orange/Purple Book database...');
-
-  const dir = path.dirname(dbPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+export function createFTS(db: DatabaseSync) {
+  const search = {
+    products: 'ingredient, trade_name, applicant_full_name',
+    biologics: 'proper_name, proprietary_name, applicant_full_name, reference_product_proper_name, reference_product_proprietary_name',
+  };
+  for (const [table, fields] of Object.entries(search)) {
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS ${table}_fts USING fts5(${fields});
+      INSERT INTO ${table}_fts(rowid, ${fields}) SELECT id, ${fields} FROM ${table};
+    `);
   }
+}
 
-  const tmpPath = `${dbPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-  const db = new DatabaseSync(tmpPath);
-
+function transaction(db: DatabaseSync, write: () => void) {
+  db.exec('BEGIN');
   try {
-    db.exec('PRAGMA journal_mode = DELETE');
-    db.exec('PRAGMA synchronous = NORMAL');
-
-    createSchema(db);
-    insertProducts(db, orangeBook.products);
-    insertPatents(db, orangeBook.patents);
-    insertExclusivity(db, orangeBook.exclusivity);
-    insertBiologics(db, purpleBook);
-    insertMetadata(db, metadata);
-    createIndexes(db);
-    createFTS(db);
-    db.exec('PRAGMA optimize');
+    write();
+    db.exec('COMMIT');
   } catch (error) {
-    try {
-      db.close();
-    } catch {
-      // Ignore close error
-    }
-    try {
-      if (fs.existsSync(tmpPath)) {
-        fs.unlinkSync(tmpPath);
-      }
-    } catch {
-      // Ignore cleanup error
-    }
+    db.exec('ROLLBACK');
     throw error;
   }
+}
 
-  db.close();
-  fs.renameSync(tmpPath, dbPath);
-  logger.info('Database built and atomically installed');
+export function property(column: string) {
+  return column.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+}
+
+function populate<T extends object>(db: DatabaseSync, table: string, records: T[]) {
+  // The schema fixes the column order. Never use keys supplied by the data source in SQL.
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all()
+    .map(row => String(row.name)).filter(name => name !== 'id');
+  const keys = columns.map(property) as (keyof T)[];
+  const insert = table === 'products' ? 'INSERT OR REPLACE' : 'INSERT';
+  const statement = db.prepare(`${insert} INTO ${table} (${columns}) VALUES (${columns.map(() => '?')})`);
+  transaction(db, () => {
+    for (const record of records) statement.run(...keys.map(key => record[key] as string));
+  });
+}
+
+export function insertProducts(db: DatabaseSync, rows: OrangeBookProduct[]) {
+  populate(db, 'products', rows);
+}
+
+export function insertPatents(db: DatabaseSync, rows: OrangeBookPatent[]) {
+  populate(db, 'patents', rows);
+}
+
+export function insertExclusivity(db: DatabaseSync, rows: OrangeBookExclusivity[]) {
+  populate(db, 'exclusivity', rows);
+}
+
+export function insertBiologics(db: DatabaseSync, rows: PurpleBookBiologic[]) {
+  populate(db, 'biologics', rows.map(row => ({
+    ...row, productNumber: row.productNumber ?? '',
+    productPresentation: row.productPresentation ?? '', licenseType: row.licenseType ?? '',
+  })));
+}
+
+export function insertMetadata(db: DatabaseSync, metadata: DatabaseMetadata) {
+  const put = db.prepare('INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)');
+  transaction(db, () => {
+    put.run('version', metadata.version);
+    put.run('schema_version', metadata.schemaVersion || SCHEMA_VERSION);
+    put.run('orange_book_date', metadata.orangeBookDate);
+    put.run('purple_book_date', metadata.purpleBookDate);
+    put.run('purple_book_status', metadata.purpleBookStatus || 'ok');
+    put.run('created_at', metadata.createdAt);
+    put.run('updated_at', metadata.updatedAt);
+  });
+}
+
+interface OrangeBook {
+  products: OrangeBookProduct[];
+  patents: OrangeBookPatent[];
+  exclusivity: OrangeBookExclusivity[];
+}
+
+export function buildDatabase(destination: string, orange: OrangeBook, purple: PurpleBookBiologic[], metadata: DatabaseMetadata) {
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  const dir = fs.mkdtempSync(destination + '.tmp-');
+  const file = path.join(dir, 'books.db');
+  try {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = NORMAL');
+      createSchema(db);
+      insertProducts(db, orange.products);
+      insertPatents(db, orange.patents);
+      insertExclusivity(db, orange.exclusivity);
+      insertBiologics(db, purple);
+      insertMetadata(db, metadata);
+      createIndexes(db);
+      createFTS(db);
+      db.exec('PRAGMA optimize');
+    } finally {
+      db.close();
+    }
+    fs.renameSync(file, destination);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }

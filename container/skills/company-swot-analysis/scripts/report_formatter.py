@@ -10,6 +10,42 @@ from datetime import datetime
 from typing import Dict, Any
 
 
+def _amount(value):
+    if value >= 1e9:
+        return f"${value / 1e9:.2f}B"
+    if value >= 1e6:
+        return f"${value / 1e6:.0f}M"
+    return f"${value / 1e3:.0f}K"
+
+
+def _product_label(name):
+    words = name.split()
+    if len(words) >= 2 and len(words[-1]) >= 4 and words[-1][0].isupper():
+        return words[-1]
+    return name
+
+
+def _lead_table(drugs):
+    if not drugs:
+        return ''
+    reasons = any(drug.get('reason') for drug in drugs)
+    header = '| Drug | Indication | Active Trials | Highest Phase |'
+    rule = '|------|------------|--------------|---------------|'
+    if reasons:
+        header += ' Reason |'
+        rule += '--------|'
+    lines = ['### Lead Pipeline Drugs', '', header, rule]
+    for drug in drugs:
+        indication = drug.get('indication') or 'N/A'
+        if len(indication) > 35:
+            indication = indication[:32] + '...'
+        row = f"| {drug['name']} | {indication} | {drug['trial_count']} | {drug['highest_phase']} |"
+        if reasons:
+            row += f" {drug.get('reason') or '-'} |"
+        lines.append(row)
+    return '\n'.join(lines) + '\n'
+
+
 def format_swot_report(company_name: str, data_sources: Dict[str, Any],
                        swot_analysis: Dict[str, list], analysis_date: str) -> str:
     """Format SWOT as markdown report with enhanced data.
@@ -75,33 +111,7 @@ Comprehensive SWOT analysis evaluating {company_name}'s strategic position acros
 
 """
 
-    # Add lead drugs section if available
-    if lead_drugs:
-        # Check if any drug has a reason (approved drug with ongoing trials)
-        has_reasons = any(drug.get('reason') for drug in lead_drugs[:5])
-
-        if has_reasons:
-            report += """### Lead Pipeline Drugs
-
-| Drug | Indication | Active Trials | Highest Phase | Reason |
-|------|------------|--------------|---------------|--------|
-"""
-        else:
-            report += """### Lead Pipeline Drugs
-
-| Drug | Indication | Active Trials | Highest Phase |
-|------|------------|--------------|---------------|
-"""
-        for drug in lead_drugs[:5]:
-            indication = drug.get('indication', 'N/A') or 'N/A'
-            # Truncate long indications for table display
-            if len(indication) > 35:
-                indication = indication[:32] + '...'
-            if has_reasons:
-                reason = drug.get('reason') or '-'
-                report += f"| {drug['name']} | {indication} | {drug['trial_count']} | {drug['highest_phase']} | {reason} |\n"
-            else:
-                report += f"| {drug['name']} | {indication} | {drug['trial_count']} | {drug['highest_phase']} |\n"
+    report += _lead_table(lead_drugs[:5])
 
     # Add segment revenue breakdown if available
     segment_revenue = financial.get('segment_revenue', {})
@@ -113,33 +123,9 @@ Comprehensive SWOT analysis evaluating {company_name}'s strategic position acros
 |---------|---------|------------|
 """
 
-        def extract_product_name(seg_name: str) -> str:
-            """Extract clean product name from XBRL segment name.
-
-            Examples:
-            - "HIVProducts Biktarvy" -> "Biktarvy"
-            - "Liver Disease Products Vemlidy" -> "Vemlidy"
-            - "Trodelvy" -> "Trodelvy"
-            """
-            # Common category prefixes to strip
-            words = seg_name.split()
-            if len(words) >= 2:
-                # The last word is usually the product name
-                # Check if it looks like a product (capitalized, 4+ chars)
-                last_word = words[-1]
-                if len(last_word) >= 4 and last_word[0].isupper():
-                    return last_word
-            return seg_name
-
-        for seg_name, seg_value in list(segment_revenue.items())[:6]:
-            display_name = extract_product_name(seg_name)
-            pct = (seg_value / total_seg_rev * 100) if total_seg_rev > 0 else 0
-            if seg_value >= 1e9:
-                report += f"| {display_name} | ${seg_value/1e9:.2f}B | {pct:.0f}% |\n"
-            elif seg_value >= 1e6:
-                report += f"| {display_name} | ${seg_value/1e6:.0f}M | {pct:.0f}% |\n"
-            else:
-                report += f"| {display_name} | ${seg_value/1e3:.0f}K | {pct:.0f}% |\n"
+        for name, value in list(segment_revenue.items())[:6]:
+            pct = value / total_seg_rev * 100 if total_seg_rev > 0 else 0
+            report += f"| {_product_label(name)} | {_amount(value)} | {pct:.0f}% |\n"
 
     # Add geographic revenue breakdown if available
     geographic_revenue = financial.get('geographic_revenue', {})
@@ -150,12 +136,7 @@ Comprehensive SWOT analysis evaluating {company_name}'s strategic position acros
 |--------|---------|
 """
         for geo_name, geo_value in list(geographic_revenue.items())[:5]:
-            if geo_value >= 1e9:
-                report += f"| {geo_name} | ${geo_value/1e9:.2f}B |\n"
-            elif geo_value >= 1e6:
-                report += f"| {geo_name} | ${geo_value/1e6:.0f}M |\n"
-            else:
-                report += f"| {geo_name} | ${geo_value/1e3:.0f}K |\n"
+            report += f"| {geo_name} | {_amount(geo_value)} |\n"
 
     # Add Patent/LOE section if available
     patent_data = fda.get('patent_data', {})
@@ -175,7 +156,7 @@ Comprehensive SWOT analysis evaluating {company_name}'s strategic position acros
             try:
                 earliest_fmt = datetime.strptime(earliest, '%Y-%m-%d').strftime('%b %Y')
                 latest_fmt = datetime.strptime(latest, '%Y-%m-%d').strftime('%b %Y')
-            except:
+            except (TypeError, ValueError):
                 earliest_fmt = earliest
                 latest_fmt = latest
             report += f"| {prod_name} | {earliest_fmt} | {latest_fmt} | {patent_count}{ped_flag} |\n"
@@ -186,38 +167,12 @@ Comprehensive SWOT analysis evaluating {company_name}'s strategic position acros
         if checked > 5 and found < checked / 2:
             report += f"\n*Note: {checked - found} products may be biologics (BLA) without Orange Book patent data.*\n"
 
-    report += """
----
-
-## **Strengths**
-
-"""
-
-    for item in swot_analysis['strengths']:
-        report += f"\n**{item['category']}**\n"
-        report += f"- {item['point']}\n"
-        report += f"  - *Evidence:* {item['evidence']}\n"
-
-    report += "\n---\n\n## **Weaknesses**\n"
-
-    for item in swot_analysis['weaknesses']:
-        report += f"\n**{item['category']}**\n"
-        report += f"- {item['point']}\n"
-        report += f"  - *Evidence:* {item['evidence']}\n"
-
-    report += "\n---\n\n## **Opportunities**\n"
-
-    for item in swot_analysis['opportunities']:
-        report += f"\n**{item['category']}**\n"
-        report += f"- {item['point']}\n"
-        report += f"  - *Evidence:* {item['evidence']}\n"
-
-    report += "\n---\n\n## **Threats**\n"
-
-    for item in swot_analysis['threats']:
-        report += f"\n**{item['category']}**\n"
-        report += f"- {item['point']}\n"
-        report += f"  - *Evidence:* {item['evidence']}\n"
+    for section in ('strengths', 'weaknesses', 'opportunities', 'threats'):
+        report += f"\n---\n\n## **{section.title()}**\n"
+        if section == 'strengths':
+            report += '\n'
+        for item in swot_analysis[section]:
+            report += f"\n**{item['category']}**\n- {item['point']}\n  - *Evidence:* {item['evidence']}\n"
 
     report += """
 

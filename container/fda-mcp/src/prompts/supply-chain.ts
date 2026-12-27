@@ -3,16 +3,16 @@
  * Implements AI Assistant Prompt Enhancement PRD specifications
  */
 
-import { EnhancedPrompt, WorkingExample } from './enhanced-base.js';
+import { SchemaPrompt } from './enhanced-base.js';
 import { PromptExecutionResult } from '../types/index.js';
-import { SupplyChainArgsSchema, FdaSearchType } from '../types/fda.js';
+import { SupplyChainArgsSchema } from '../types/fda.js';
 
 interface SupplyChainArgs {
   drug_name?: string;
   therapeutic_area?: string;
 }
 
-export class SupplyChainPrompt extends EnhancedPrompt<SupplyChainArgs> {
+export class SupplyChainPrompt extends SchemaPrompt<SupplyChainArgs> {
   constructor() {
     super(
       'fda_supply_chain_risk_assessment',
@@ -108,89 +108,12 @@ export class SupplyChainPrompt extends EnhancedPrompt<SupplyChainArgs> {
 
 Execute each query sequentially and provide comprehensive supply chain intelligence with shortage analysis, market concentration assessment, and strategic risk mitigation recommendations.`;
 
-    // Create simplified prompt with schema reference
-    const simplifiedPrompt = `🚨 EXECUTE EXACTLY: Use the fda_info tool with the provided JSON parameters below.
-
-📋 SCHEMA REFERENCE:
-- Use the fda_info tool schema parameters: method, search_term, search_type, count, limit
-- For field validation, check the tool's built-in schema validation
-- Available search_type options: "general", "label", "adverse_events", "recalls", "shortages"
-- count parameter accepts field names from the FDA database
-- fields_for_shortages accepts comma-separated field names for targeted shortage searches
-- fields_for_general accepts comma-separated field names for targeted general searches
-
-${basePrompt}`;
-
-    return this.createPromptResult(
+    return this.withSchema(
       `Supply Chain Risk Assessment for ${drug_name || therapeutic_area}`,
-      simplifiedPrompt
+      basePrompt,
+      `- fields_for_shortages accepts comma-separated field names for targeted shortage searches
+- fields_for_general accepts comma-separated field names for targeted general searches`,
+      true
     );
-  }
-
-  /**
-   * Get prompt-specific working examples for supply chain analysis
-   */
-  protected getPromptSpecificExamples(): WorkingExample[] {
-    return [
-      {
-        name: 'Active Shortages in Therapeutic Area',
-        description: 'Find current shortages with comprehensive details',
-        query: {
-          method: 'lookup_drug',
-          search_term: 'therapeutic_category:Oncology',
-          search_type: 'shortages',
-          limit: 5,
-          fields_for_shortages: 'generic_name,company_name,status,shortage_reason'
-        },
-        expectedFields: ['generic_name', 'company_name', 'status', 'shortage_reason'],
-        notes: 'Therapeutic categories are case-sensitive: use proper case'
-      },
-      {
-        name: 'Shortage Patterns by Category',
-        description: 'Count which therapeutic areas have most shortages',
-        query: {
-          method: 'lookup_drug',
-          search_term: 'status:Current',
-          search_type: 'shortages',
-          count: 'therapeutic_category',
-          limit: 8
-        },
-        expectedFields: ['therapeutic_category'],
-        notes: 'Use status:Current to filter for active shortages only'
-      },
-      {
-        name: 'Market Concentration Risk',
-        description: 'Count manufacturers supplying a specific drug',
-        query: {
-          method: 'lookup_drug',
-          search_term: 'openfda.generic_name:adalimumab AND products.marketing_status:Prescription',
-          search_type: 'general',
-          count: 'sponsor_name',
-          limit: 5
-        },
-        expectedFields: ['sponsor_name'],
-        notes: 'Fewer sponsors = higher concentration risk and shortage vulnerability'
-      },
-      {
-        name: 'Upcoming Supply Exits',
-        description: 'Find drugs with discontinuation dates',
-        query: {
-          method: 'lookup_drug',
-          search_term: 'discontinued_date:*',
-          search_type: 'shortages',
-          limit: 3,
-          fields_for_shortages: 'generic_name,company_name,discontinued_date'
-        },
-        expectedFields: ['generic_name', 'company_name', 'discontinued_date'],
-        notes: 'Provides actual discontinuation timeline with dates and companies'
-      }
-    ];
-  }
-
-  /**
-   * Get the primary search type for this prompt
-   */
-  protected getPrimarySearchType(): FdaSearchType {
-    return 'shortages';
   }
 }

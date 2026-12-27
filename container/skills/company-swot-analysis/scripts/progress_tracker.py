@@ -1,25 +1,7 @@
-"""Smart progress tracking for company SWOT analysis.
-
-Based on actual timing measurements (from production runs):
-- Init: ~1%
-- Financial data: ~5% (SEC EDGAR)
-- FDA products: ~28% (FDA API - SLOW!)
-- Clinical pipeline: ~31% (ClinicalTrials.gov search - THE BOTTLENECK!)
-- Patent data: ~4% (Orange Book)
-- EMA products: ~18% (EMA API)
-- Market performance + peers: ~13% (Yahoo Finance)
-- SWOT categorization: instant
-- Report generation: instant
-
-Note: Clinical pipeline and FDA checks dominate execution time (~60% combined).
-"""
+"""Report weighted progress and reserve 100% for completion by the caller."""
 
 
 class ProgressTracker:
-    """Smart progress tracker with realistic time-based weights."""
-
-    # Weights reflect actual measured time for each phase
-    # Order matches actual execution: init -> financial -> fda -> pipeline -> patent -> ema -> market -> categorize -> report
     STEP_WEIGHTS = {
         'init': 1,
         'financial': 5,
@@ -46,11 +28,6 @@ class ProgressTracker:
     }
 
     def __init__(self, callback=None):
-        """Initialize progress tracker.
-
-        Args:
-            callback: Optional callback(percent, message) for progress updates
-        """
         self.callback = callback
         self.current_step = 'init'
         self.step_progress = 0.0
@@ -64,31 +41,21 @@ class ProgressTracker:
         return min(99, int(start + (weight * self.step_progress)))
 
     def report(self, message: str):
-        """Report current progress with a message."""
         if self.callback:
-            pct = self._calculate_percent()
-            self.callback(pct, message)
+            self.callback(self._calculate_percent(), message)
 
     def start_step(self, step: str, message: str = None):
-        """Start a new step in the pipeline."""
         self.current_step = step
-        self.step_progress = 0.0
-        if message:
-            self.report(message)
+        self.update_step(0.0, message)
 
     def update_step(self, progress: float, message: str = None):
-        """Update progress within the current step."""
         self.step_progress = min(1.0, max(0.0, progress))
         if message:
             self.report(message)
 
     def complete_step(self, message: str = None):
-        """Mark current step as complete."""
-        self.step_progress = 1.0
-        if message:
-            self.report(message)
+        self.update_step(1.0, message)
 
 
 def create_progress_tracker(callback=None) -> ProgressTracker:
-    """Factory function to create a progress tracker."""
-    return ProgressTracker(callback=callback)
+    return ProgressTracker(callback)

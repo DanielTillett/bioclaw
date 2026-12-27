@@ -309,13 +309,7 @@ def compare_labels(
     all_label_section_origins = {}  # event_lower -> section name (aggregated)
     all_monitoring = []  # monitoring recommendations extracted from labels
 
-    # Dynamic noise set — built from each FDA label response as we go
-    dynamic_noise = set()
-    # Seed with drug names themselves
-    for dn in drug_names:
-        if dn:
-            dynamic_noise.add(dn.lower())
-
+    dynamic_noise = {name.lower() for name in drug_names if name}
     # Cap at 10 drugs to control API calls
     drugs_to_analyze = drug_names[:10]
 
@@ -354,11 +348,9 @@ def compare_labels(
                     faers_warning_stems=faers_warning_stems,
                     faers_ar_terms=faers_ar_terms,
                 )
-                drug_label['boxed_warnings'] = sections['boxed_warnings']
-                drug_label['warnings_precautions'] = sections['warnings_precautions']
-                drug_label['adverse_reactions'] = sections['adverse_reactions']
-                drug_label['contraindications'] = sections['contraindications']
-                drug_label['has_bbw'] = len(sections['boxed_warnings']) > 0
+                for field in ('boxed_warnings', 'warnings_precautions', 'adverse_reactions', 'contraindications'):
+                    drug_label[field] = sections[field]
+                drug_label['has_bbw'] = bool(sections['boxed_warnings'])
                 drug_label['fda_found'] = True
 
                 # Collect label section origins for severity scoring
@@ -389,37 +381,22 @@ def compare_labels(
 
         drug_labels.append(drug_label)
 
-    # Identify class effects (present in >50% of drugs WITH label data)
-    drugs_with_data = sum(1 for d in drug_labels if d['fda_found'] and
-                          (d['warnings_precautions'] or d['adverse_reactions']))
-    threshold = max(2, drugs_with_data // 2) if drugs_with_data > 0 else 2
+    drugs_with_data = sum(1 for row in drug_labels if row['fda_found'] and
+                          (row['warnings_precautions'] or row['adverse_reactions']))
+    threshold = max(2, drugs_with_data // 2)
     class_effects = []
     drug_specific = []
-
-    for warning, drugs in all_warnings.items():
-        if len(drugs) >= threshold:
-            class_effects.append({
-                'event': warning.title(),
-                'drugs': [_title_case_drug(d) for d in drugs],
-                'prevalence': f"{len(drugs)}/{len(drugs_to_analyze)}",
-                'type': 'warning',
-            })
-        elif len(drugs) == 1:
-            drug_specific.append({
-                'event': warning.title(),
-                'drug': _title_case_drug(drugs[0]),
-                'type': 'warning',
-            })
-
-    for reaction, drugs in all_reactions.items():
-        if len(drugs) >= threshold:
-            class_effects.append({
-                'event': reaction.title(),
-                'drugs': [_title_case_drug(d) for d in drugs],
-                'prevalence': f"{len(drugs)}/{len(drugs_to_analyze)}",
-                'type': 'adverse_reaction',
-            })
-
+    for kind, events in (('warning', all_warnings), ('adverse_reaction', all_reactions)):
+        for event, drugs in events.items():
+            if len(drugs) >= threshold:
+                class_effects.append({
+                    'event': event.title(),
+                    'drugs': [_title_case_drug(name) for name in drugs],
+                    'prevalence': f"{len(drugs)}/{len(drugs_to_analyze)}",
+                    'type': kind,
+                })
+            elif kind == 'warning' and len(drugs) == 1:
+                drug_specific.append({'event': event.title(), 'drug': _title_case_drug(drugs[0]), 'type': kind})
     if tracker:
         tracker.complete_step(
             f"Labels compared: {len(drug_labels)} drugs, "

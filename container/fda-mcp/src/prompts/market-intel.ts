@@ -180,16 +180,9 @@ export class MarketIntelPrompt extends EnhancedPrompt<MarketIntelArgs> {
 
 Execute each query sequentially and provide comprehensive FDA-focused market intelligence for investment decision-making combining regulatory pathway analysis, generic competition assessment, and patent protection evaluation.`;
 
-    // Build enhanced prompt with AI assistant guidance
-    const enhancedPrompt = this.buildEnhancedPrompt(
-      basePrompt,
-      this.getPrimarySearchType(),
-      this.getPromptSpecificExamples()
-    );
-
-    return this.createPromptResult(
+    return this.withExamples(
       `Enhanced FDA Market Intelligence for ${searchEntity}`,
-      enhancedPrompt
+      basePrompt
     );
   }
 

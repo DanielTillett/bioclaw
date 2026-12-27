@@ -159,17 +159,8 @@ _NON_DRUG_PATTERN = re.compile(r'''(?xi)
 
 
 def is_non_drug_item(name: str) -> bool:
-    """Check if a name refers to a non-drug item (placebo, drug class, etc.).
-
-    Uses compiled regex patterns instead of an enumerated set —
-    automatically handles singular/plural and common phrase patterns.
-    """
-    if not name:
-        return True
-    name_lower = name.lower().strip()
-    if name_lower in _NON_DRUG_EXACT:
-        return True
-    return bool(_NON_DRUG_PATTERN.search(name_lower))
+    key = (name or '').lower().strip()
+    return not name or key in _NON_DRUG_EXACT or bool(_NON_DRUG_PATTERN.search(key))
 
 
 # --- Formulation stripping ---
@@ -220,13 +211,4 @@ _FORMULATION_PATTERN = re.compile(r'''(?xi)
 
 
 def strip_formulation_terms(name: str) -> str:
-    """Strip formulation/route/dosage terms from a drug name.
-
-    Replaces both DISPLAY_STRIP_TERMS and FORMULATION_TERMS with a single
-    compiled regex — faster (one pass) and auto-handles plurals.
-    """
-    if not name:
-        return ""
-    result = _FORMULATION_PATTERN.sub('', name)
-    # Clean up whitespace
-    return re.sub(r'\s+', ' ', result).strip()
+    return ' '.join(_FORMULATION_PATTERN.sub('', name or '').split())

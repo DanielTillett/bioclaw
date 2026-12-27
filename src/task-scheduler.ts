@@ -1,12 +1,8 @@
-import { ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
 import fs from 'fs';
 
 import { ASSISTANT_NAME, SCHEDULER_POLL_INTERVAL } from './config.js';
-import {
-  ContainerOutput,
-  runContainerAgent,
-  writeTasksSnapshot,
-} from './container-runner.js';
+import { runContainerAgent, writeTasksSnapshot } from './container-runner.js';
 import {
   getAllTasks,
   getDueTasks,
@@ -15,28 +11,11 @@ import {
   updateTask,
   updateTaskAfterRun,
 } from './db.js';
-import { GroupQueue } from './group-queue.js';
 import { resolveGroupFolderPath } from './group-folder.js';
+import type { GroupQueue } from './group-queue.js';
 import { logger } from './logger.js';
 import { nextScheduledTime } from './schedule.js';
-import { RegisteredGroup, ScheduledTask } from './types.js';
-
-/**
- * Compute the next run time for a recurring task, anchored to the
- * task's scheduled time rather than Date.now() to prevent cumulative
- * drift on interval-based tasks.
- *
- * Co-authored-by: @community-pr-601
- */
-export function computeNextRun(task: ScheduledTask): string | null {
-  if (task.schedule_type === 'once') return null;
-
-  return nextScheduledTime(
-    task.schedule_type,
-    task.schedule_value,
-    task.next_run,
-  );
-}
+import type { RegisteredGroup, ScheduledTask, TaskRunLog } from './types.js';
 
 export interface SchedulerDependencies {
   registeredGroups: () => Record<string, RegisteredGroup>;
@@ -51,160 +30,152 @@ export interface SchedulerDependencies {
   sendMessage: (jid: string, text: string) => Promise<void>;
 }
 
-async function runTask(
-  task: ScheduledTask,
-  deps: SchedulerDependencies,
-): Promise<void> {
-  const startTime = Date.now();
-  let groupDir: string;
-  try {
-    groupDir = resolveGroupFolderPath(task.group_folder);
-    // Reject malformed legacy schedules before starting a container.
-    computeNextRun(task);
-  } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
-    // Stop retry churn for malformed legacy rows.
-    updateTask(task.id, { status: 'paused' });
-    logger.error(
-      { taskId: task.id, groupFolder: task.group_folder, error },
-      'Task has invalid group folder or schedule',
-    );
-    logTaskRun({
-      task_id: task.id,
-      run_at: new Date().toISOString(),
-      duration_ms: Date.now() - startTime,
-      status: 'error',
-      result: null,
-      error,
-    });
-    return;
-  }
-  const group = deps.registeredGroups()[task.chat_jid];
-  if (!group || group.folder !== task.group_folder) {
-    updateTask(task.id, { status: 'paused' });
-    logger.error(
-      { taskId: task.id, groupFolder: task.group_folder },
-      'Group not found for task',
-    );
-    logTaskRun({
-      task_id: task.id,
-      run_at: new Date().toISOString(),
-      duration_ms: Date.now() - startTime,
-      status: 'error',
-      result: null,
-      error: `Group not found: ${task.group_folder}`,
-    });
-    return;
-  }
+export function computeNextRun({
+  schedule_type,
+  schedule_value,
+  next_run,
+}: ScheduledTask): string | null {
+  return schedule_type === 'once'
+    ? null
+    : nextScheduledTime(schedule_type, schedule_value, next_run);
+}
 
-  fs.mkdirSync(groupDir, { recursive: true });
-  logger.info(
-    { taskId: task.id, group: task.group_folder },
-    'Running scheduled task',
-  );
-
-  // Update tasks snapshot for container to read (filtered by group)
-  const isMain = group.isMain === true;
-  const tasks = getAllTasks();
-  writeTasksSnapshot(
-    task.group_folder,
-    isMain,
-    tasks.map((t) => ({
-      id: t.id,
-      groupFolder: t.group_folder,
-      prompt: t.prompt,
-      schedule_type: t.schedule_type,
-      schedule_value: t.schedule_value,
-      status: t.status,
-      next_run: t.next_run,
-    })),
-  );
-
-  let result: string | null = null;
-  let error: string | null = null;
-
-  // For group context mode, use the group's current session
-  const sessions = deps.getSessions();
-  const sessionId =
-    task.context_mode === 'group' ? sessions[task.group_folder] : undefined;
-
-  // After the task produces a result, close the container promptly.
-  // Tasks are single-turn — no need to wait IDLE_TIMEOUT (30 min) for the
-  // query loop to time out. A short delay handles any final MCP calls.
-  const TASK_CLOSE_DELAY_MS = 10000;
-  let closeTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const scheduleClose = () => {
-    if (closeTimer) return; // already scheduled
-    closeTimer = setTimeout(() => {
-      logger.debug({ taskId: task.id }, 'Closing task container after result');
-      deps.queue.closeStdin(task.chat_jid);
-    }, TASK_CLOSE_DELAY_MS);
+function snapshot({
+  id,
+  group_folder,
+  prompt,
+  schedule_type,
+  schedule_value,
+  status,
+  next_run,
+}: ScheduledTask) {
+  return {
+    id,
+    groupFolder: group_folder,
+    prompt,
+    schedule_type,
+    schedule_value,
+    status,
+    next_run,
   };
+}
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+type Outcome = Pick<TaskRunLog, 'result' | 'error'>;
+
+async function executeTask(
+  task: ScheduledTask,
+  group: RegisteredGroup,
+  deps: SchedulerDependencies,
+): Promise<Outcome> {
+  const { chat_jid: chatJid, group_folder: groupFolder, prompt } = task;
+  const isMain = group.isMain === true;
+  writeTasksSnapshot(groupFolder, isMain, getAllTasks().map(snapshot));
+  const sessionId =
+    task.context_mode === 'group' ? deps.getSessions()[groupFolder] : undefined;
+  const outcome: Outcome = { result: null, error: null };
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const output = await runContainerAgent(
       group,
       {
-        prompt: task.prompt,
+        prompt,
         sessionId,
-        groupFolder: task.group_folder,
-        chatJid: task.chat_jid,
+        groupFolder,
+        chatJid,
         isMain,
         isScheduledTask: true,
         assistantName: ASSISTANT_NAME,
       },
-      (proc, containerName) =>
-        deps.onProcess(task.chat_jid, proc, containerName, task.group_folder),
-      async (streamedOutput: ContainerOutput) => {
-        if (streamedOutput.result) {
-          result = streamedOutput.result;
-          // Forward result to user (sendMessage handles formatting)
-          await deps.sendMessage(task.chat_jid, streamedOutput.result);
+      (proc, name) => deps.onProcess(chatJid, proc, name, groupFolder),
+      async (chunk) => {
+        if (chunk.result) {
+          outcome.result = chunk.result;
+          await deps.sendMessage(chatJid, chunk.result);
         }
-        if (streamedOutput.status === 'success') {
-          scheduleClose();
-          deps.queue.notifyIdle(task.chat_jid);
+        if (chunk.status === 'error') {
+          outcome.error = chunk.error || 'Unknown error';
+          return;
         }
-        if (streamedOutput.status === 'error') {
-          error = streamedOutput.error || 'Unknown error';
-        }
+        // Give final tool calls ten seconds to finish after the first success.
+        closeTimer ??= setTimeout(() => deps.queue.closeStdin(chatJid), 10_000);
+        deps.queue.notifyIdle(chatJid);
       },
     );
-
-    if (closeTimer) clearTimeout(closeTimer);
-
-    if (output.status === 'error') {
-      error = output.error || 'Unknown error';
-    } else if (output.result) {
-      // Result was already forwarded to the user via the streaming callback above
-      result = output.result;
-    }
-
-    logger.info(
-      { taskId: task.id, durationMs: Date.now() - startTime },
-      'Task completed',
-    );
+    // The stream already delivered the reply.
+    if (output.status === 'error')
+      outcome.error = output.error || 'Unknown error';
+    else if (output.result) outcome.result = output.result;
   } catch (err) {
-    if (closeTimer) clearTimeout(closeTimer);
-    error = err instanceof Error ? err.message : String(err);
-    logger.error({ taskId: task.id, error }, 'Task failed');
+    outcome.error = errorText(err);
+    logger.error({ taskId: task.id, error: outcome.error }, 'Task failed');
+  } finally {
+    clearTimeout(closeTimer);
   }
+  return outcome;
+}
 
-  // The user may have cancelled or rescheduled this task while it ran.
-  const current = getTaskById(task.id);
-  if (!current) return;
-  const durationMs = Date.now() - startTime;
-
+function record(
+  taskId: string,
+  start: number,
+  { error, result }: Outcome,
+): void {
   logTaskRun({
-    task_id: task.id,
+    task_id: taskId,
     run_at: new Date().toISOString(),
-    duration_ms: durationMs,
+    duration_ms: Date.now() - start,
     status: error ? 'error' : 'success',
     result,
     error,
   });
+}
 
+async function runIfDue(
+  id: string,
+  deps: SchedulerDependencies,
+): Promise<void> {
+  // A queued task may have changed since the last poll.
+  const task = getTaskById(id);
+  if (
+    task?.status !== 'active' ||
+    !task.next_run ||
+    task.next_run > new Date().toISOString()
+  )
+    return;
+  const start = Date.now();
+  let directory: string;
+  let group: RegisteredGroup;
+  try {
+    directory = resolveGroupFolderPath(task.group_folder);
+    computeNextRun(task);
+    group = deps.registeredGroups()[task.chat_jid];
+    if (!group || group.folder !== task.group_folder)
+      throw new Error(`Group not found: ${task.group_folder}`);
+  } catch (err) {
+    const error = errorText(err);
+    updateTask(id, { status: 'paused' });
+    logger.error(
+      { taskId: id, groupFolder: task.group_folder, error },
+      'Paused invalid scheduled task',
+    );
+    record(id, start, { error, result: null });
+    return;
+  }
+
+  fs.mkdirSync(directory, { recursive: true });
+  logger.info(
+    { taskId: id, group: task.group_folder },
+    'Running scheduled task',
+  );
+  const outcome = await executeTask(task, group, deps);
+  const current = getTaskById(id);
+  if (!current) return;
+  record(id, start, outcome);
+
+  // Keep any replacement schedule the user supplied during this run.
   if (
     current.next_run !== task.next_run ||
     current.schedule_type !== task.schedule_type ||
@@ -212,57 +183,33 @@ async function runTask(
   )
     return;
 
-  const nextRun = computeNextRun(task);
-  const resultSummary = error
-    ? `Error: ${error}`
-    : result
-      ? result.slice(0, 200)
-      : 'Completed';
-  updateTaskAfterRun(task.id, nextRun, resultSummary);
+  const summary = outcome.error
+    ? `Error: ${outcome.error}`
+    : outcome.result?.slice(0, 200) || 'Completed';
+  updateTaskAfterRun(id, computeNextRun(task), summary);
+  logger.info({ taskId: id, durationMs: Date.now() - start }, 'Task completed');
 }
 
-let schedulerRunning = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
 
 export function startSchedulerLoop(deps: SchedulerDependencies): void {
-  if (schedulerRunning) {
-    logger.debug('Scheduler loop already running, skipping duplicate start');
-    return;
-  }
-  schedulerRunning = true;
-  logger.info('Scheduler loop started');
-
-  const loop = async () => {
+  if (timer) return;
+  const poll = () => {
     try {
-      const dueTasks = getDueTasks();
-      if (dueTasks.length > 0) {
-        logger.info({ count: dueTasks.length }, 'Found due tasks');
-      }
-
-      for (const task of dueTasks) {
-        deps.queue.enqueueTask(task.chat_jid, task.id, async () => {
-          // A task can spend several polling cycles behind other work.
-          const current = getTaskById(task.id);
-          if (
-            !current ||
-            current.status !== 'active' ||
-            !current.next_run ||
-            current.next_run > new Date().toISOString()
-          )
-            return;
-          await runTask(current, deps);
-        });
+      for (const { id, chat_jid } of getDueTasks()) {
+        deps.queue.enqueueTask(chat_jid, id, () => runIfDue(id, deps));
       }
     } catch (err) {
       logger.error({ err }, 'Error in scheduler loop');
     }
-
-    setTimeout(loop, SCHEDULER_POLL_INTERVAL);
+    timer = setTimeout(poll, SCHEDULER_POLL_INTERVAL);
   };
-
-  loop();
+  logger.info('Scheduler loop started');
+  poll();
 }
 
-/** @internal - for tests only. */
+/** @internal */
 export function _resetSchedulerLoopForTests(): void {
-  schedulerRunning = false;
+  clearTimeout(timer);
+  timer = undefined;
 }

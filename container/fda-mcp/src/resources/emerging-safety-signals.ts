@@ -1,59 +1,48 @@
-/**
- * Recent Safety Alerts Resource
- * Real-time FDA safety enforcement actions and recent safety alerts
- */
-
+import { tally, ranked } from './counts.js';
+import { report, isoDate, query } from './report.js';
 import type { FdaRecallRecord } from '../types/fda.js';
 import { BaseResource, ResourceContent } from './base.js';
 import { logger } from '../logging/index.js';
 import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
 
 export class RecentSafetyAlertsResource extends BaseResource {
-  private fdaClient: FdaApiClient;
-
-  constructor(fdaClient?: FdaApiClient) {
+  constructor(private readonly fdaClient: FdaApiClient = getSharedFdaClient()) {
     super(
       'fda://safety/alerts/recent',
       'Recent Safety Alerts',
       'Recent FDA enforcement actions and safety alerts from the last 90 days',
       'application/json'
     );
-    this.fdaClient = fdaClient ?? getSharedFdaClient();
   }
 
   async getContent(): Promise<ResourceContent> {
     const requestId = `safety-alerts-${Date.now()}`;
 
     try {
-      const enforcementData = await this.fdaClient.rawQuery(
-        '/drug/enforcement.json',
-        new URLSearchParams([
-          ['search', 'classification:("Class I" OR "Class II")'],
-          ['sort', 'recall_initiation_date:desc'],
-          ['limit', '50']
-        ]),
-        requestId,
-        { timeout: 15000 }
+      const response = await query(this.fdaClient, '/drug/enforcement.json', {
+        search: 'classification:("Class I" OR "Class II")', sort: 'recall_initiation_date:desc', limit: '50',
+      }, requestId);
+      const cutoff = new Date();
+      cutoff.setDate(cutoff.getDate() - 90);
+      type Action = FdaRecallRecord & { recall_initiation_date: string };
+      const recentSafetyActions = ((response?.results ?? []) as FdaRecallRecord[]).filter((row): row is Action =>
+        !!row.recall_initiation_date && new Date(isoDate(row.recall_initiation_date)) >= cutoff && row.status !== 'Terminated'
       );
-      const recentEnforcements = (enforcementData?.results || []) as FdaRecallRecord[];
-
-      // Filter for recent safety-related enforcement actions (last 90 days)
-      const ninetyDaysAgo = new Date();
-      ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-
-      const recentSafetyActions = recentEnforcements.filter((action): action is FdaRecallRecord & { recall_initiation_date: string } => {
-        if (!action.recall_initiation_date) return false;
-        const actionDate = new Date(
-          action.recall_initiation_date.slice(0, 4) + '-' +
-          action.recall_initiation_date.slice(4, 6) + '-' +
-          action.recall_initiation_date.slice(6, 8)
-        );
-        return actionDate >= ninetyDaysAgo && action.status !== 'Terminated';
-      });
-
-      // Categorize by severity and type
-      const alertsByClass = this.categorizeByClassification(recentSafetyActions);
-      const alertsByReason = this.categorizeByReason(recentSafetyActions);
+      const alertsByClass = tally(recentSafetyActions, row => row.classification || 'Unknown');
+      const alertsByReason = tally(recentSafetyActions, row => this.extractMainReason(row.reason_for_recall || 'Unknown'));
+      const alerts = (classification: string, limit: number) => recentSafetyActions
+        .filter(action => action.classification === classification)
+        .slice(0, limit)
+        .map(action => ({
+          productName: action.product_description || 'Not specified',
+          classification,
+          reason: action.reason_for_recall || 'Not specified',
+          recallingFirm: action.recalling_firm || 'Not specified',
+          initiationDate: this.formatDate(action.recall_initiation_date),
+          distributionPattern: action.distribution_pattern || 'Not specified',
+          status: action.status || 'Unknown',
+          ...(classification === 'Class I' ? { recallNumber: action.recall_number || 'Not available' } : {}),
+        }));
 
       const safetyAlerts = {
         reportGenerated: new Date().toISOString(),
@@ -61,38 +50,12 @@ export class RecentSafetyAlertsResource extends BaseResource {
         totalActiveAlerts: recentSafetyActions.length,
         dataSource: 'FDA Drug Enforcement Database (OpenFDA)',
 
-        urgentSafetyAlerts: recentSafetyActions
-          .filter((action) => action.classification === 'Class I')
-          .slice(0, 10)
-          .map((action) => ({
-            productName: action.product_description || 'Not specified',
-            classification: action.classification,
-            reason: action.reason_for_recall || 'Not specified',
-            recallingFirm: action.recalling_firm || 'Not specified',
-            initiationDate: this.formatDate(action.recall_initiation_date),
-            distributionPattern: action.distribution_pattern || 'Not specified',
-            status: action.status || 'Unknown',
-            recallNumber: action.recall_number || 'Not available'
-          })),
-
-        criticalSafetyAlerts: recentSafetyActions
-          .filter((action) => action.classification === 'Class II')
-          .slice(0, 15)
-          .map((action) => ({
-            productName: action.product_description || 'Not specified',
-            classification: action.classification,
-            reason: action.reason_for_recall || 'Not specified',
-            recallingFirm: action.recalling_firm || 'Not specified',
-            initiationDate: this.formatDate(action.recall_initiation_date),
-            distributionPattern: action.distribution_pattern || 'Not specified',
-            status: action.status || 'Unknown'
-          })),
-
+        urgentSafetyAlerts: alerts('Class I', 10),
+        criticalSafetyAlerts: alerts('Class II', 15),
         alertsByClassification: alertsByClass,
-        alertsByReason: alertsByReason,
+        alertsByReason,
 
-        topSafetyReasons: Object.entries(alertsByReason)
-          .sort(([,a], [,b]) => (b as number) - (a as number))
+        topSafetyReasons: ranked(alertsByReason)
           .slice(0, 10)
           .map(([reason, count]) => ({
             reason: reason,
@@ -120,19 +83,9 @@ export class RecentSafetyAlertsResource extends BaseResource {
         }
       };
 
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: JSON.stringify(safetyAlerts, null, 2),
-        metadata: {
-          generatedAt: new Date().toISOString(),
-          dataFreshness: 'current',
-          contentSize: JSON.stringify(safetyAlerts).length,
-          dataSource: 'FDA OpenFDA Enforcement API',
-          lastQuery: new Date().toISOString()
-        }
-      };
-
+      return report(this, safetyAlerts, 'current', {
+        dataSource: 'FDA OpenFDA Enforcement API', lastQuery: new Date().toISOString(),
+      });
     } catch (error) {
       logger.error('Failed to fetch current safety alerts', error as Error, {
         component: 'CURRENT_SAFETY_ALERTS_RESOURCE',
@@ -147,35 +100,8 @@ export class RecentSafetyAlertsResource extends BaseResource {
         fallbackRecommendation: 'Check FDA enforcement database directly at https://www.accessdata.fda.gov/scripts/ires/'
       };
 
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: JSON.stringify(errorResponse, null, 2),
-        metadata: {
-          generatedAt: new Date().toISOString(),
-          dataFreshness: 'error',
-          contentSize: JSON.stringify(errorResponse).length
-        }
-      };
+      return report(this, errorResponse, 'error');
     }
-  }
-
-  private categorizeByClassification(actions: FdaRecallRecord[]): Record<string, number> {
-    const counts: Record<string, number> = {};
-    actions.forEach(action => {
-      const classification = action.classification || 'Unknown';
-      counts[classification] = (counts[classification] || 0) + 1;
-    });
-    return counts;
-  }
-
-  private categorizeByReason(actions: FdaRecallRecord[]): Record<string, number> {
-    const counts: Record<string, number> = {};
-    actions.forEach(action => {
-      const reason = this.extractMainReason(action.reason_for_recall || 'Unknown');
-      counts[reason] = (counts[reason] || 0) + 1;
-    });
-    return counts;
   }
 
   private extractMainReason(fullReason: string): string {
@@ -214,10 +140,6 @@ export class RecentSafetyAlertsResource extends BaseResource {
   private formatDate(dateString: string): string {
     if (!dateString || dateString.length !== 8) return 'Unknown';
 
-    const year = dateString.slice(0, 4);
-    const month = dateString.slice(4, 6);
-    const day = dateString.slice(6, 8);
-
-    return `${year}-${month}-${day}`;
+    return isoDate(dateString);
   }
 }

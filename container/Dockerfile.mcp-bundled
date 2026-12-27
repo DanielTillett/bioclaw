@@ -1,8 +1,3 @@
-# NanoClaw Agent Container (MCP-Bundled variant)
-# Includes FDA and any server builds staged by build-mcp-bundled.sh.
-# Host mounts at /opt/{name}-mcp-server still take precedence (dev override).
-
-# The Python MCP server uses an isolated runtime alongside the scientific tools.
 FROM node:26-slim AS patents
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
 ENV UV_PYTHON_INSTALL_DIR=/opt/patents/python
@@ -18,13 +13,8 @@ COPY fda-mcp/tsconfig.json fda-mcp/fda-config.json fda-mcp/LICENSE ./
 COPY fda-mcp/src ./src
 RUN npm run build && npm prune --omit=dev --ignore-scripts
 
-FROM node:26-slim
-COPY --from=patents /opt/patents /opt/patents
-COPY --from=fda /fda/build /opt/fda-default/build
-COPY --from=fda /fda/node_modules /opt/fda-default/node_modules
-COPY --from=fda /fda/package.json /fda/fda-config.json /fda/LICENSE /opt/fda-default/
-
-# Install system dependencies for Chromium and PDF tools
+# Changes to either application should reuse the Linux and scientific packages.
+FROM node:26-slim AS dependencies
 RUN apt-get update && apt-get install -y \
     chromium \
     fonts-liberation \
@@ -51,7 +41,6 @@ RUN apt-get update && apt-get install -y \
     python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python scientific packages for compute/omics skills
 RUN pip3 install --no-cache-dir --break-system-packages \
     beautifulsoup4 \
     numpy \
@@ -70,35 +59,17 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     pydeseq2 \
     gseapy
 
-# Set Chromium path for agent-browser
 ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
 
-# Install agent-browser and claude-code globally
 RUN npm install -g agent-browser @anthropic-ai/claude-code
 
-# Create app directory
 WORKDIR /app
 
-# Copy package files first for better caching
 COPY agent-runner/package*.json ./
 
-# Install dependencies
 RUN npm ci
 
-# Copy source code
-COPY agent-runner/tsconfig.json ./
-COPY agent-runner/src ./src
-
-# Build TypeScript
-RUN npm run build
-
-# Install pdf-reader CLI
-COPY skills/pdf-reader/pdf-reader /usr/local/bin/pdf-reader
-RUN chmod +x /usr/local/bin/pdf-reader
-
-# Pre-install pharma MCP server dependencies (native modules compiled for Linux)
-# Shared node_modules used by all MCP servers at runtime via symlinks
 RUN mkdir -p /opt/mcp-deps && cd /opt/mcp-deps && \
     npm init -y > /dev/null 2>&1 && \
     npm install --ignore-scripts \
@@ -121,24 +92,19 @@ RUN mkdir -p /opt/mcp-deps && cd /opt/mcp-deps && \
       express@4 && \
     node -e "const db = require('better-sqlite3')(':memory:'); db.prepare('SELECT 1').get(); db.close()"
 
-# ── MCP Servers (bundled) ─────────────────────────────────────────────
-# Pre-built MCP server artifacts staged by build-mcp-bundled.sh
-# Each directory contains build/ and package.json (no node_modules)
-COPY mcp-servers-stage/ /opt/mcp-bundled/
-
-# Create workspace directories
-RUN mkdir -p /workspace/group /workspace/global /workspace/extra /workspace/ipc/messages /workspace/ipc/tasks /workspace/ipc/input
-
+FROM dependencies
+COPY --from=patents /opt/patents /opt/patents
+COPY --from=fda /fda/build /opt/fda-default/build
+COPY --from=fda /fda/node_modules /opt/fda-default/node_modules
+COPY --from=fda /fda/package.json /fda/fda-config.json /fda/LICENSE /opt/fda-default/
+COPY agent-runner/tsconfig.json ./
+COPY agent-runner/src ./src
+RUN npm run build
+COPY --chmod=755 skills/pdf-reader/pdf-reader /usr/local/bin/pdf-reader
 COPY --chmod=755 prepare-drugbank.sh entrypoint.sh /app/
-
-# Set ownership to node user (non-root) for writable directories
-RUN chown -R node:node /workspace && chmod 777 /home/node
-
-# Switch to non-root user (required for --dangerously-skip-permissions)
+COPY mcp-servers-stage/ /opt/mcp-bundled/
+RUN mkdir -p /workspace/group /workspace/global /workspace/extra /workspace/ipc/messages /workspace/ipc/tasks /workspace/ipc/input \
+    && chown -R node:node /workspace && chmod 777 /home/node
 USER node
-
-# Set working directory to group workspace
 WORKDIR /workspace/group
-
-# Entry point reads JSON from stdin, outputs JSON to stdout
 ENTRYPOINT ["/app/entrypoint.sh"]

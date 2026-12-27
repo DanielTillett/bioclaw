@@ -71,28 +71,15 @@ def _empty_result(note: str) -> Dict[str, Any]:
 
 
 def _collect_nda_candidates(precedents: List[Dict]) -> List[tuple]:
-    """Extract unique US NDA drugs with application numbers."""
-    seen = set()
-    candidates = []
-
-    for p in precedents:
-        region = (p.get('region') or '').upper()
-        if region != 'US':
+    names = {}
+    for row in precedents:
+        app = row.get('application_number') or ''
+        if (row.get('region') or '').upper() != 'US' or not app.upper().startswith('NDA'):
             continue
-
-        app_num = p.get('application_number') or ''
-        if not app_num.upper().startswith('NDA'):
-            continue
-
-        num = re.sub(r'[^0-9]', '', app_num)
-        if not num or num in seen:
-            continue
-        seen.add(num)
-
-        drug_name = (p.get('drug_name') or p.get('brand_name') or '').strip()
-        candidates.append((drug_name, num))
-
-    return candidates
+        number = re.sub('[^0-9]', '', app)
+        if number:
+            names.setdefault(number, (row.get('drug_name') or row.get('brand_name') or '').strip())
+    return [(name, number) for number, name in names.items()]
 
 
 def _scan_orange_book(
@@ -144,111 +131,58 @@ def _scan_orange_book(
 
 
 def _group_by_ingredient(entries: List[Dict]) -> List[Dict]:
-    """
-    Deduplicate combo products by merging into single-ingredient entries.
+    groups = {}
+    combinations = []
 
-    Strategy: Process single-ingredient products first, then merge combo products
-    into the matching single-ingredient entries. Combos that don't match any
-    single ingredient are kept as-is.
-    """
-    # Separate single-ingredient vs combo entries
-    singles = {}  # normalized_ingredient -> entry
-    combos = []
+    def add(key, name, entry):
+        if key not in groups:
+            groups[key] = {'ingredient': name, 'trade_names': [], 'ndas': [], 'patents': {}, 'exclusivities': {}}
+        _merge_entry(groups[key], entry)
 
+    # Process single ingredients first so combinations use the first matching group.
     for entry in entries:
         ingredient = (entry.get('ingredient') or entry.get('drug_name') or '').upper().strip()
-        parts = [p.strip() for p in re.split(r'[,;]', ingredient) if p.strip()]
-
-        if len(parts) <= 1:
-            norm_key = _normalize_ingredient(ingredient)
-            if norm_key not in singles:
-                singles[norm_key] = {
-                    'ingredient': ingredient.title(),
-                    'trade_names': [],
-                    'ndas': [],
-                    'patents': {},
-                    'exclusivities': {},
-                }
-            _merge_entry(singles[norm_key], entry)
+        parts = [part.strip() for part in re.split('[,;]', ingredient) if part.strip()]
+        if len(parts) > 1:
+            combinations.append((parts, entry))
         else:
-            combos.append((parts, entry))
+            add(_normalize_ingredient(ingredient), ingredient.title(), entry)
+    for parts, entry in combinations:
+        keys = [_normalize_ingredient(part) for part in parts]
+        key = next((key for key in keys if key in groups), keys[0])
+        add(key, ' + '.join(part.title() for part in parts), entry)
 
-    # Merge combos into matching single-ingredient groups
-    for parts, entry in combos:
-        matched = False
-        for part in parts:
-            norm_key = _normalize_ingredient(part)
-            if norm_key in singles:
-                # Merge combo's patents/exclusivities under existing single ingredient
-                _merge_entry(singles[norm_key], entry)
-                matched = True
-                break  # Only merge into first matching ingredient (avoid double-counting)
+    def expiry(patent):
+        return _parse_date(patent['expires']) or datetime.min
 
-        if not matched:
-            # No matching single ingredient — keep combo as its own entry
-            combo_name = ' + '.join(p.title() for p in parts)
-            norm_key = _normalize_ingredient(parts[0])
-            if norm_key not in singles:
-                singles[norm_key] = {
-                    'ingredient': combo_name,
-                    'trade_names': [],
-                    'ndas': [],
-                    'patents': {},
-                    'exclusivities': {},
-                }
-            _merge_entry(singles[norm_key], entry)
-
-    # Convert to output format
     results = []
-    for norm_key, merged in singles.items():
-        patents = list(merged['patents'].values())
-        patents.sort(key=lambda x: _parse_date(x['expires']) or datetime.min)
-        exclusivities = list(merged['exclusivities'].values())
-
-        # Find key patent: prefer substance patent with latest expiry
-        substance_patents = [p for p in patents if p.get('substance')]
-        key_patent = substance_patents[-1] if substance_patents else (patents[-1] if patents else None)
-
-        # Find latest patent expiry
-        latest_expiry = None
-        latest_expiry_str = ''
-        for p in patents:
-            d = _parse_date(p['expires'])
-            if d and (latest_expiry is None or d > latest_expiry):
-                latest_expiry = d
-                latest_expiry_str = p['expires']
-
+    for group in groups.values():
+        patents = sorted(group['patents'].values(), key=expiry)
+        key = next((p for p in reversed(patents) if p.get('substance')), patents[-1] if patents else None)
+        latest = max(patents, key=expiry, default=None)
         results.append({
-            'ingredient': merged['ingredient'],
-            'trade_names': merged['trade_names'],
-            'ndas': merged['ndas'],
+            'ingredient': group['ingredient'],
+            'trade_names': group['trade_names'],
+            'ndas': group['ndas'],
             'patent_count': len(patents),
-            'latest_expiry': latest_expiry_str,
-            'key_patent': key_patent,
-            'exclusivities': exclusivities,
+            'latest_expiry': latest['expires'] if latest and _parse_date(latest['expires']) else '',
+            'key_patent': key,
+            'exclusivities': list(group['exclusivities'].values()),
         })
-
-    # Sort by latest expiry (latest first = most protected)
-    results.sort(key=lambda x: _parse_date(x['latest_expiry']) or datetime.min, reverse=True)
-    return results
+    return sorted(results, key=lambda row: _parse_date(row['latest_expiry']) or datetime.min, reverse=True)
 
 
 def _merge_entry(target: Dict, entry: Dict):
-    """Merge an entry's trade name, NDA, patents, exclusivities into target."""
-    trade = entry.get('trade_name', '')
-    if trade and trade not in target['trade_names']:
-        target['trade_names'].append(trade)
-    nda = entry.get('nda', '')
-    if nda and nda not in target['ndas']:
-        target['ndas'].append(nda)
-    for pat in entry.get('active_patents', []):
-        pat_no = pat.get('patent_no', '')
-        if pat_no and pat_no not in target['patents']:
-            target['patents'][pat_no] = pat
-    for exc in entry.get('exclusivities', []):
-        exc_key = (exc.get('code', ''), exc.get('expires', ''))
-        if exc_key not in target['exclusivities']:
-            target['exclusivities'][exc_key] = exc
+    for field in ('trade_name', 'nda'):
+        value = entry.get(field)
+        values = target[field + 's']
+        if value and value not in values:
+            values.append(value)
+    for patent in entry.get('active_patents', []):
+        if patent.get('patent_no'):
+            target['patents'].setdefault(patent['patent_no'], patent)
+    for right in entry.get('exclusivities', []):
+        target['exclusivities'].setdefault((right.get('code', ''), right.get('expires', '')), right)
 
 
 def _normalize_ingredient(name: str) -> str:
@@ -361,15 +295,7 @@ def _parse_exclusivities(raw_excl: List[Dict]) -> List[Dict]:
         if expire_date and expire_date < now:
             continue
 
-        # Resolve description: exact match first, then prefix match
-        desc = code_prefixes.get(code)
-        if not desc:
-            for prefix, prefix_desc in code_prefixes.items():
-                if code.startswith(prefix):
-                    desc = prefix_desc
-                    break
-        if not desc:
-            desc = code
+        desc = next((label for prefix, label in code_prefixes.items() if code.startswith(prefix)), code)
 
         exclusivities.append({
             'code': code,

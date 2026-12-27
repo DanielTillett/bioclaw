@@ -1,7 +1,4 @@
-/**
- * Cross-platform detection utilities for NanoClaw setup.
- */
-import { execSync } from 'child_process';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 
@@ -9,20 +6,27 @@ export type Platform = 'macos' | 'linux' | 'unknown';
 export type ServiceManager = 'launchd' | 'systemd' | 'none';
 
 export function getPlatform(): Platform {
-  const platform = os.platform();
-  if (platform === 'darwin') return 'macos';
-  if (platform === 'linux') return 'linux';
-  return 'unknown';
+  switch (os.platform()) {
+    case 'darwin':
+      return 'macos';
+    case 'linux':
+      return 'linux';
+    default:
+      return 'unknown';
+  }
+}
+
+function procValue(file: string): string {
+  if (getPlatform() !== 'linux') return '';
+  try {
+    return fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    return '';
+  }
 }
 
 export function isWSL(): boolean {
-  if (os.platform() !== 'linux') return false;
-  try {
-    const release = fs.readFileSync('/proc/version', 'utf-8').toLowerCase();
-    return release.includes('microsoft') || release.includes('wsl');
-  } catch {
-    return false;
-  }
+  return /microsoft|wsl/i.test(procValue('/proc/version'));
 }
 
 export function isRoot(): boolean {
@@ -30,103 +34,60 @@ export function isRoot(): boolean {
 }
 
 export function isHeadless(): boolean {
-  // No display server available
-  if (getPlatform() === 'linux') {
-    return !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-  }
-  // macOS is never headless in practice (even SSH sessions can open URLs)
-  return false;
+  return (
+    getPlatform() === 'linux' &&
+    !process.env.DISPLAY &&
+    !process.env.WAYLAND_DISPLAY
+  );
 }
 
 export function hasSystemd(): boolean {
-  if (getPlatform() !== 'linux') return false;
-  try {
-    // Check if systemd is PID 1
-    const init = fs.readFileSync('/proc/1/comm', 'utf-8').trim();
-    return init === 'systemd';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Open a URL in the default browser, cross-platform.
- * Returns true if the command was attempted, false if no method available.
- */
-export function openBrowser(url: string): boolean {
-  try {
-    const platform = getPlatform();
-    if (platform === 'macos') {
-      execSync(`open ${JSON.stringify(url)}`, { stdio: 'ignore' });
-      return true;
-    }
-    if (platform === 'linux') {
-      // Try xdg-open first, then wslview for WSL
-      if (commandExists('xdg-open')) {
-        execSync(`xdg-open ${JSON.stringify(url)}`, { stdio: 'ignore' });
-        return true;
-      }
-      if (isWSL() && commandExists('wslview')) {
-        execSync(`wslview ${JSON.stringify(url)}`, { stdio: 'ignore' });
-        return true;
-      }
-      // WSL without wslview: try cmd.exe
-      if (isWSL()) {
-        try {
-          execSync(`cmd.exe /c start "" ${JSON.stringify(url)}`, {
-            stdio: 'ignore',
-          });
-          return true;
-        } catch {
-          // cmd.exe not available
-        }
-      }
-    }
-  } catch {
-    // Command failed
-  }
-  return false;
+  return procValue('/proc/1/comm') === 'systemd';
 }
 
 export function getServiceManager(): ServiceManager {
-  const platform = getPlatform();
-  if (platform === 'macos') return 'launchd';
-  if (platform === 'linux') {
-    if (hasSystemd()) return 'systemd';
-    return 'none';
-  }
-  return 'none';
+  if (getPlatform() === 'macos') return 'launchd';
+  return hasSystemd() ? 'systemd' : 'none';
 }
 
-export function getNodePath(): string {
-  try {
-    return execSync('command -v node', { encoding: 'utf-8' }).trim();
-  } catch {
-    return process.execPath;
-  }
+// An empty result means success with no output. Only null indicates failure.
+export function probe(
+  command: string,
+  args: string[],
+  timeout?: number,
+): string | null {
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+function locate(name: string): string | null {
+  return probe('sh', ['-c', 'command -v "$1"', 'setup', name]);
 }
 
 export function commandExists(name: string): boolean {
-  try {
-    execSync(`command -v ${name}`, { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
+  return Boolean(locate(name));
+}
+
+export function getNodePath(): string {
+  return locate('node') || process.execPath;
 }
 
 export function getNodeVersion(): string | null {
-  try {
-    const version = execSync('node --version', { encoding: 'utf-8' }).trim();
-    return version.replace(/^v/, '');
-  } catch {
-    return null;
-  }
+  return probe('node', ['--version'])?.replace(/^v/, '') || null;
 }
 
 export function getNodeMajorVersion(): number | null {
-  const version = getNodeVersion();
-  if (!version) return null;
-  const major = parseInt(version.split('.')[0], 10);
-  return isNaN(major) ? null : major;
+  const major = Number.parseInt(getNodeVersion() ?? '', 10);
+  return Number.isNaN(major) ? null : major;
+}
+
+export function openBrowser(url: string): boolean {
+  if (getPlatform() === 'macos') return probe('open', [url]) !== null;
+  if (getPlatform() !== 'linux') return false;
+  if (probe('xdg-open', [url]) !== null) return true;
+  if (!isWSL()) return false;
+  return (
+    probe('wslview', [url]) !== null ||
+    probe('cmd.exe', ['/c', 'start', '', url]) !== null
+  );
 }

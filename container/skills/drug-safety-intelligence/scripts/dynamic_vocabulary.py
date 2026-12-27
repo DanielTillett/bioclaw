@@ -15,216 +15,82 @@ from difflib import get_close_matches
 
 
 def build_noise_set_from_label(label_result: Dict) -> Set[str]:
-    """Extract brand names, manufacturer names, and generic names from a single FDA label response.
-
-    Called during the label comparison loop — no extra API calls needed.
-    """
-    noise = set()
-
-    data = label_result.get('data', {})
-    results = data.get('results', [])
+    results = label_result.get('data', {}).get('results', [])
     if not results:
-        return noise
-
-    openfda = results[0].get('openfda', {})
-
-    # Brand names (e.g., ["KEYTRUDA"])
-    for bn in openfda.get('brand_name', []):
-        if bn and isinstance(bn, str):
-            noise.add(bn.lower().strip())
-            # Also add individual words for multi-word brands (e.g., "HUMIRA PEN")
-            for word in bn.lower().split():
-                if len(word) > 3:
-                    noise.add(word)
-
-    # Manufacturer names (e.g., ["Merck Sharp & Dohme LLC"])
-    for mn in openfda.get('manufacturer_name', []):
-        if mn and isinstance(mn, str):
-            mn_lower = mn.lower().strip()
-            noise.add(mn_lower)
-            # Add individual significant words
-            for word in mn_lower.replace(',', ' ').replace('&', ' ').split():
-                word = word.strip().rstrip('.')
-                # Skip generic corporate suffixes
-                if word and len(word) > 3 and word not in {
-                    'inc', 'inc.', 'llc', 'ltd', 'corp', 'corporation',
-                    'labs', 'laboratories', 'pharma', 'pharmaceutical',
-                    'pharmaceuticals', 'company', 'and', 'the',
-                }:
-                    noise.add(word)
-
-    # Generic/substance names
-    for gn in openfda.get('generic_name', []):
-        if gn and isinstance(gn, str):
-            noise.add(gn.lower().strip())
-            # Multi-ingredient names: "NIVOLUMAB AND RELATLIMAB"
-            for part in gn.lower().replace(' and ', ',').split(','):
-                part = part.strip()
-                if part and len(part) > 3:
-                    noise.add(part)
-
-    # Substance name
-    for sn in openfda.get('substance_name', []):
-        if sn and isinstance(sn, str):
-            noise.add(sn.lower().strip())
-
+        return set()
+    fields = results[0].get('openfda', {})
+    noise = set()
+    corporate = {'corp', 'corporation', 'labs', 'laboratories', 'pharma',
+                 'pharmaceutical', 'pharmaceuticals', 'company'}
+    for name in ('brand_name', 'manufacturer_name', 'generic_name', 'substance_name'):
+        for raw in fields.get(name, []):
+            if not isinstance(raw, str) or not raw:
+                continue
+            text = raw.lower().strip()
+            noise.add(text)
+            if name == 'brand_name':
+                noise.update(word for word in text.split() if len(word) > 3)
+            elif name == 'manufacturer_name':
+                words = text.replace(',', ' ').replace('&', ' ').split()
+                words = (word.rstrip('.') for word in words)
+                noise.update(word for word in words if len(word) > 3 and word not in corporate)
+            elif name == 'generic_name':
+                parts = raw.lower().replace(' and ', ',').split(',')
+                noise.update(part.strip() for part in parts if len(part.strip()) > 3)
     return noise
 
 
-def fetch_faers_top_aes(
-    fda_lookup_func,
-    drug_names: List[str],
-    limit: int = 50,
-) -> List[str]:
-    """Fetch top adverse event terms from FAERS for the drug class.
-
-    Uses openFDA drug/event endpoint with MedDRA preferred term counts.
-    Returns lowercase MedDRA PT strings sorted by frequency.
-
-    This replaces hardcoded known_warnings and known_ars lists.
-    """
+def fetch_faers_top_aes(fda_lookup_func, drug_names: List[str], limit: int = 50) -> List[str]:
     if not fda_lookup_func or not drug_names:
         return []
-
-    # Try each drug individually until we get results
-    for drug_name in drug_names[:3]:
+    for drug in drug_names[:3]:
         try:
-            search_term = drug_name.strip()
-
             result = fda_lookup_func(
-                search_term=search_term,
-                search_type='adverse_events',
-                count='patient.reaction.reactionmeddrapt.exact',
-                limit=limit,
+                search_term=drug.strip(), search_type='adverse_events',
+                count='patient.reaction.reactionmeddrapt.exact', limit=limit,
             )
-
-            if not result:
-                continue
-
-            data = result.get('data', {})
-            results = data.get('results', [])
-            if not results:
-                continue
-
-            # Extract terms — FAERS returns them in ALL CAPS MedDRA format
-            terms = []
-            for r in results:
-                term = r.get('term', '')
-                if term and isinstance(term, str):
-                    terms.append(term.lower())
-
+            rows = (result or {}).get('data', {}).get('results') or []
+            terms = [row['term'].lower() for row in rows if row.get('term') and isinstance(row['term'], str)]
             if terms:
                 return terms
-
-        except Exception as e:
-            print(f"  Warning: FAERS AE query failed for {drug_name}: {e}")
-
+        except Exception as exc:
+            print(f"  Warning: FAERS AE query failed for {drug}: {exc}")
     return []
 
 
+def _terms(values):
+    for value in values:
+        term = value.lower().strip()
+        if len(term) >= 4:
+            yield term
+
+
 def faers_terms_to_warning_vocabulary(faers_terms: List[str]) -> List[str]:
-    """Convert FAERS terms to warning-category vocabulary.
-
-    FAERS returns fine-grained MedDRA PTs like 'nausea', 'diarrhoea'.
-    For W&P section matching (Strategy 2), we need broader category stems
-    like 'hemorrhag', 'hepatotoxic', 'cardiac'.
-
-    Extracts stems from FAERS terms + adds broader category patterns.
-    """
-    stems = set()
-    for term in faers_terms:
-        t = term.lower().strip()
-        if len(t) < 4:
-            continue
-        # Use the first significant word as a stem
-        words = t.split()
-        if words:
-            stem = words[0]
-            if len(stem) >= 4:
-                # Truncate to get stems (e.g., "haemorrhage" → "haemorrhag")
-                if len(stem) > 8:
-                    stems.add(stem[:len(stem) - 1])  # chop last char for stemming
-                stems.add(stem)
-
-    return sorted(stems)
+    stems = {term.split()[0] for term in _terms(faers_terms)}
+    return sorted({s for s in stems if len(s) >= 4} | {s[:-1] for s in stems if len(s) > 8})
 
 
 def faers_terms_to_ar_vocabulary(faers_terms: List[str]) -> List[str]:
-    """Convert FAERS terms to adverse reaction vocabulary.
-
-    For AR section matching (Strategy 2), we need exact MedDRA PTs
-    to search for in FDA label text.
-    """
-    # Filter to terms that look like clinical AE names (not sentences)
-    terms = []
-    for t in faers_terms:
-        t = t.lower().strip()
-        words = t.split()
-        if 1 <= len(words) <= 4 and len(t) >= 4 and len(t) <= 50:
-            terms.append(t)
-    return terms
+    return [term for term in _terms(faers_terms) if len(term) <= 50 and len(term.split()) <= 4]
 
 
 def build_canonical_map_from_faers(faers_terms: List[str]) -> Dict[str, str]:
-    """Build canonical event name mapping from FAERS MedDRA preferred terms.
-
-    Maps each FAERS term to itself (exact match lookup). This provides a fast
-    exact-match path before falling through to the slower fuzzy_match_to_faers.
-
-    No hardcoded synonym groups or spelling corrections — fuzzy matching
-    handles typos, US/UK spelling, and clinical synonyms automatically.
-    """
-    canonical = {}
-    for term in faers_terms:
-        t = term.lower().strip()
-        if len(t) >= 4:
-            canonical[t] = t
-    return canonical
+    return {term: term for term in _terms(faers_terms)}
 
 
 def fuzzy_match_to_faers(term: str, faers_terms: List[str], cutoff: float = 0.75) -> Optional[str]:
-    """Fuzzy-match a term against FAERS MedDRA preferred terms.
-
-    Uses difflib.get_close_matches (SequenceMatcher ratio) — no external deps.
-    Handles typos ('arrythmia' → 'arrhythmia'), US/UK spelling
-    ('haemorrhage' → 'hemorrhage'), and minor variants automatically.
-
-    Args:
-        term: The event name to normalize (lowercase)
-        faers_terms: List of FAERS MedDRA PTs (lowercase)
-        cutoff: Minimum similarity ratio (0-1). Default 0.75 balances
-                catching typos without false merges.
-
-    Returns:
-        Closest FAERS PT if similarity >= cutoff, else None
-    """
-    if not term or not faers_terms:
+    text = (term or '').lower().strip()
+    if len(text) < 4 or not faers_terms:
         return None
-
-    t = term.lower().strip()
-    if len(t) < 4:
-        return None
-
-    # Exact match first (fast path)
-    if t in faers_terms:
-        return t
-
-    # For multi-word terms, try matching just the key word (first significant word)
-    # This catches "cardiac arrhythmias" → "arrhythmia" etc.
-    words = t.split()
-    candidates = faers_terms
-
-    # Fuzzy match the full term
-    matches = get_close_matches(t, candidates, n=1, cutoff=cutoff)
-    if matches:
-        return matches[0]
-
-    # For multi-word terms, also try matching the longest word
-    if len(words) > 1:
-        longest_word = max(words, key=len)
-        if len(longest_word) >= 5:
-            matches = get_close_matches(longest_word, candidates, n=1, cutoff=cutoff)
-            if matches:
-                return matches[0]
-
+    if text in faers_terms:
+        return text
+    words = text.split()
+    longest = max(words, key=len)
+    candidates = [text]
+    if len(words) > 1 and len(longest) >= 5:
+        candidates.append(longest)
+    for candidate in candidates:
+        matches = get_close_matches(candidate, faers_terms, n=1, cutoff=cutoff)
+        if matches:
+            return matches[0]
     return None

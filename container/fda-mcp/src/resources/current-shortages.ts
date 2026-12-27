@@ -1,8 +1,5 @@
-/**
- * Current Drug Shortages Resource
- * Real-time FDA drug shortage data from OpenFDA database
- */
-
+import { tally, ranked } from './counts.js';
+import { compactReport, query } from './report.js';
 import { BaseResource, ResourceContent } from './base.js';
 import { logger } from '../logging/index.js';
 import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
@@ -21,37 +18,32 @@ interface Shortage {
 }
 
 export class CurrentShortagesResource extends BaseResource {
-  private fdaClient: FdaApiClient;
-
-  constructor(fdaClient?: FdaApiClient) {
+  constructor(private readonly fdaClient: FdaApiClient = getSharedFdaClient()) {
     super(
       'fda://shortages/current',
       'Current Drug Shortages',
       'Current active drug shortages from FDA Drug Shortage Database with accurate total and sample disclosures',
       'application/json'
     );
-    this.fdaClient = fdaClient ?? getSharedFdaClient();
   }
 
   async getContent(): Promise<ResourceContent> {
     const requestId = `shortages-current-${Date.now()}`;
 
     try {
-      const shortageResponse = await this.fdaClient.rawQuery(
-        '/drug/shortages.json',
-        new URLSearchParams([
-          ['search', 'status:"Current"'],
-          ['limit', '100']
-        ]),
-        requestId,
-        { timeout: 15000 }
-      );
+      const shortageResponse = await query(this.fdaClient, '/drug/shortages.json', {
+        search: 'status:"Current"', limit: '100',
+      }, requestId);
       const shortageData = (shortageResponse?.results || []) as Shortage[];
       const totalMatching = (shortageResponse?.meta?.results as { total?: number } | undefined)?.total ?? shortageData.length;
 
-      const therapeuticAreas = this.analyzeTherapeuticAreas(shortageData);
-      const shortagesByStatus = this.categorizeShortagesByStatus(shortageData);
-
+      const drugs = tally(shortageData, row => row.generic_name);
+      const therapeuticAreas = {
+        mostAffectedDrugsInSample: ranked(drugs).slice(0, 10)
+          .map(([genericName, shortageCountInSample]) => ({ genericName, shortageCountInSample })),
+        distinctGenericsInSample: Object.keys(drugs).length,
+      };
+      const shortagesByStatus = tally(shortageData, row => row.status || 'Unknown');
       const returnedList = shortageData.slice(0, 20);
       const isUpstreamSampleTruncated = totalMatching > shortageData.length;
       const isReturnedListTruncated = totalMatching > returnedList.length;
@@ -117,20 +109,9 @@ export class CurrentShortagesResource extends BaseResource {
         }
       };
 
-      const serialized = JSON.stringify(result);
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: result.reportGenerated,
-          dataFreshness: 'real-time',
-          contentSize: serialized.length,
-          totalShortages: totalMatching,
-          sampledShortages: shortageData.length,
-          dataSource: 'FDA OpenFDA API'
-        }
-      };
+      return compactReport(this, result, 'real-time', {
+        totalShortages: totalMatching, sampledShortages: shortageData.length, dataSource: 'FDA OpenFDA API',
+      }, result.reportGenerated);
     } catch (error) {
       logger.error('Failed to fetch current drug shortages', error as Error, {
         component: 'CURRENT_SHORTAGES_RESOURCE',
@@ -144,50 +125,7 @@ export class CurrentShortagesResource extends BaseResource {
         fallbackRecommendation: 'Check FDA Drug Shortage Database directly at https://www.accessdata.fda.gov/scripts/drugshortages/',
         dataSource: 'FDA Drug Shortage Database (OpenFDA) - Error occurred'
       };
-      const serialized = JSON.stringify(errorResponse);
-
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: errorResponse.timestamp,
-          dataFreshness: 'error',
-          contentSize: serialized.length,
-          totalShortages: 0
-        }
-      };
+      return compactReport(this, errorResponse, 'error', { totalShortages: 0 }, errorResponse.timestamp);
     }
-  }
-
-  private categorizeShortagesByStatus(shortages: Shortage[]): Record<string, number> {
-    const statusCounts: Record<string, number> = {};
-    shortages.forEach(shortage => {
-      const status = shortage.status || 'Unknown';
-      statusCounts[status] = (statusCounts[status] || 0) + 1;
-    });
-    return statusCounts;
-  }
-
-  private analyzeTherapeuticAreas(shortages: Shortage[]) {
-    const genericGroups: Record<string, number> = {};
-    shortages.forEach(shortage => {
-      const generic = shortage.generic_name;
-      if (generic) {
-        genericGroups[generic] = (genericGroups[generic] || 0) + 1;
-      }
-    });
-
-    const sortedGenerics = Object.entries(genericGroups)
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, 10);
-
-    return {
-      mostAffectedDrugsInSample: sortedGenerics.map(([name, count]) => ({
-        genericName: name,
-        shortageCountInSample: count
-      })),
-      distinctGenericsInSample: Object.keys(genericGroups).length
-    };
   }
 }

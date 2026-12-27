@@ -66,84 +66,34 @@ def get_sec_company_tickers() -> dict[str, Any]:
 
 
 def normalize_company_name(name: str) -> str:
-    """Normalize company name for matching: uppercase, remove suffixes, normalize hyphens.
-
-    Args:
-        name: Raw company name
-
-    Returns:
-        str: Normalized company name (uppercase, no suffixes)
-    """
-    normalized = name.upper().strip()
-
-    # Normalize hyphens, commas, periods to spaces for consistent matching
-    # SEC entries like "BEIGENE, LTD." need comma/period removal to match "BeiGene"
-    normalized = normalized.replace('-', ' ')
-    normalized = normalized.replace(',', ' ')
-    normalized = ' '.join(normalized.replace('.', ' ').split())
-
-    # Remove common suffixes for matching (word-boundary safe)
-    # Sort by length descending so longer suffixes match first
-    # (e.g., ' BIOSCIENCES' before ' SCIENCES')
-    sorted_suffixes = sorted(COMPANY_SUFFIXES, key=len, reverse=True)
-    for suffix in sorted_suffixes:
-        upper_suffix = suffix.upper()
-        if normalized.endswith(upper_suffix):
-            normalized = normalized[:-len(upper_suffix)]
-            break  # Only remove one suffix to avoid over-stripping
-
-    # Collapse multiple spaces and strip
-    normalized = ' '.join(normalized.split())
-    return normalized
+    clean = ' '.join(name.upper().translate(str.maketrans('-.,', '   ')).split())
+    for suffix in sorted(COMPANY_SUFFIXES, key=len, reverse=True):
+        if clean.endswith(suffix.upper()):
+            return clean[:-len(suffix)].strip()
+    return clean
 
 
 def lookup_company_in_sec_tickers(company_name: str) -> tuple[str, str] | None:
-    """
-    Look up company in SEC tickers JSON by name.
-
-    Uses fuzzy matching with scoring to find the best match:
-    - Exact normalized name match (highest priority)
-    - All words match (high priority)
-    - First word exact match (medium priority)
-    - Unique whole-word prefix match (low priority)
-
-    Args:
-        company_name: Company name to search for
-
-    Returns:
-        Tuple of (cik, ticker) or None if not found
-    """
-    tickers_data = get_sec_company_tickers()
-    if not tickers_data:
-        return None
-
-    # Do not assign a different issuer just because it shares the first word.
     query = company_name.strip().upper()
-    search_name = normalize_company_name(query)
-    if not search_name:
+    key = normalize_company_name(query)
+    if not key:
         return None
-    matches = {}
-    for company in tickers_data.values():
-        if not isinstance(company, dict) or not company.get('cik_str') or not company.get('ticker'):
+
+    # Match by ticker first. Accept a name only if one issuer has the best score.
+    exact, normalised, prefix = {}, {}, {}
+    for row in get_sec_company_tickers().values():
+        if not isinstance(row, dict) or not row.get('ticker') or not row.get('cik_str'):
             continue
-        title = str(company.get('title') or '').strip().upper()
-        ticker = company['ticker']
-        cik = str(company['cik_str']).zfill(10)
+        cik, ticker = str(row['cik_str']).zfill(10), row['ticker']
         if query == ticker.upper():
             return cik, ticker
-        normal = normalize_company_name(title)
-        if query == title:
-            score = 3
-        elif search_name == normal:
-            score = 2
-        elif normal.startswith(search_name + ' '):
-            score = 1
-        else:
-            continue
-        matches.setdefault(score, {}).setdefault(cik, ticker)
-
-    if matches:
-        best = matches[max(matches)]
-        if len(best) == 1:
-            return next(iter(best.items()))
-    return None
+        title = str(row.get('title') or '').strip().upper()
+        name = normalize_company_name(title)
+        if title == query:
+            exact.setdefault(cik, ticker)
+        elif name == key:
+            normalised.setdefault(cik, ticker)
+        elif name.startswith(key + ' '):
+            prefix.setdefault(cik, ticker)
+    best = exact or normalised or prefix
+    return next(iter(best.items())) if len(best) == 1 else None

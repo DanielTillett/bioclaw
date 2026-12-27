@@ -3,15 +3,15 @@
  * Implements AI Assistant Prompt Enhancement PRD specifications
  */
 
-import { EnhancedPrompt, WorkingExample } from './enhanced-base.js';
+import { SchemaPrompt } from './enhanced-base.js';
 import { PromptExecutionResult } from '../types/index.js';
-import { CompetitiveIntelArgsSchema, FdaSearchType } from '../types/fda.js';
+import { CompetitiveIntelArgsSchema } from '../types/fda.js';
 
 interface CompetitiveIntelArgs {
   company_name: string;
 }
 
-export class CompetitiveIntelPrompt extends EnhancedPrompt<CompetitiveIntelArgs> {
+export class CompetitiveIntelPrompt extends SchemaPrompt<CompetitiveIntelArgs> {
   constructor() {
     super(
       'fda_company_portfolio_analysis',
@@ -97,86 +97,10 @@ Output Format:
 
 Execute each query sequentially and provide comprehensive competitive intelligence covering market positioning, portfolio analysis, and strategic assessment for pharmaceutical competitive analysis.`;
 
-    // Create simplified prompt with schema reference
-    const simplifiedPrompt = `EXECUTE EXACTLY: Use the fda_info tool with the provided JSON parameters below.
-
-SCHEMA REFERENCE:
-- Use the fda_info tool schema parameters: method, search_term, search_type, count, limit
-- For field validation, check the tool's built-in schema validation
-- Available search_type options: "general", "label", "adverse_events", "recalls", "shortages"
-- count parameter accepts field names from the FDA database
-- fields_for_general accepts single field names for targeted searches
-
-${basePrompt}`;
-
-    return this.createPromptResult(
+    return this.withSchema(
       `Pharmaceutical Competitive Intelligence Report for ${company_name}`,
-      simplifiedPrompt
+      basePrompt,
+      '- fields_for_general accepts single field names for targeted searches'
     );
-  }
-
-  /**
-   * Get prompt-specific working examples
-   */
-  protected getPromptSpecificExamples(): WorkingExample[] {
-    return [
-      {
-        name: 'Company Application Count',
-        description: "Count company's prescription drug applications",
-        query: {
-          method: 'lookup_drug',
-          search_term: 'sponsor_name:PFIZER AND products.marketing_status:Prescription',
-          search_type: 'general',
-          count: 'application_number',
-          limit: 15
-        },
-        expectedFields: ['application_number'],
-        notes: "Shows company's active prescription drug portfolio size"
-      },
-      {
-        name: 'Brand Names Analysis',
-        description: "Get company's brand names using count query",
-        query: {
-          method: 'lookup_drug',
-          search_term: 'sponsor_name:PFIZER AND products.marketing_status:Prescription',
-          search_type: 'general',
-          count: 'openfda.brand_name.exact'
-        },
-        expectedFields: ['openfda.brand_name'],
-        notes: 'Count query provides brand name distribution efficiently'
-      },
-      {
-        name: 'Route Specialization',
-        description: "Analyze company's delivery route focus",
-        query: {
-          method: 'lookup_drug',
-          search_term: 'openfda.manufacturer_name:PFIZER',
-          search_type: 'general',
-          count: 'openfda.route.exact'
-        },
-        expectedFields: ['openfda.route'],
-        notes: 'Shows expertise in specific delivery methods (subcutaneous, oral, etc.)'
-      },
-      {
-        name: 'Regulatory Timeline',
-        description: 'Get complete regulatory submission timeline',
-        query: {
-          method: 'lookup_drug',
-          search_term: 'sponsor_name:PFIZER',
-          search_type: 'general',
-          count: 'submissions.submission_status_date',
-          limit: 1
-        },
-        expectedFields: ['submissions.submission_status_date'],
-        notes: 'Optimized query for 95% token reduction while maintaining full timeline intelligence'
-      }
-    ];
-  }
-
-  /**
-   * Get the primary search type for this prompt
-   */
-  protected getPrimarySearchType(): FdaSearchType {
-    return 'general';
   }
 }

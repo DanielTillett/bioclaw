@@ -1,42 +1,23 @@
-/**
- * Top Drugs by Adverse Events Resource
- * Real-time analysis showing top 10 drugs with most adverse event mentions in FAERS
- */
-
-import { countBuckets, type CountBucket } from './counts.js';
+import { compactReport, query, isoDate } from './report.js';
+import { countBuckets, total, type CountBucket } from './counts.js';
 import { BaseResource, ResourceContent } from './base.js';
 import { logger } from '../logging/index.js';
 import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
 
-interface WindowedTopDrugs {
-  data: { results: CountBucket[] };
-  windowDays: number;
-  startDate: string;
-  endDate: string;
-  fellBackFrom30Days: boolean;
-}
-
 export class TopDrugsByAdverseEventsResource extends BaseResource {
-  private fdaClient: FdaApiClient;
-
-  constructor(fdaClient?: FdaApiClient) {
+  constructor(private readonly fdaClient: FdaApiClient = getSharedFdaClient()) {
     super(
       'fda://safety/top-drugs-aes',
       'Top Drugs by Adverse Events',
       'Top 10 drugs with the most adverse event drug mentions in FAERS over the most recent available window',
       'application/json'
     );
-    this.fdaClient = fdaClient ?? getSharedFdaClient();
   }
 
   private formatDate(date: Date): string {
     return date.getFullYear().toString() +
            (date.getMonth() + 1).toString().padStart(2, '0') +
            date.getDate().toString().padStart(2, '0');
-  }
-
-  private formatIsoDate(yyyymmdd: string): string {
-    return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
   }
 
   private calculateDateRange(days: number): { startDate: string; endDate: string } {
@@ -50,92 +31,44 @@ export class TopDrugsByAdverseEventsResource extends BaseResource {
     };
   }
 
-  private async fetchTopDrugsByAdverseEvents(requestId: string): Promise<WindowedTopDrugs> {
-    const windows = [30, 90, 365];
+  private async fetchTopDrugsByAdverseEvents(requestId: string) {
+    for (const days of [30, 90, 365]) {
+      const { startDate, endDate } = this.calculateDateRange(days);
+      const search = `receivedate:[${startDate} TO ${endDate}]`;
+      const response = await query(this.fdaClient, '/drug/event.json', {
+        search, count: 'patient.drug.medicinalproduct.exact', limit: '10',
+      }, `${requestId}-w${days}`);
 
-    for (let i = 0; i < windows.length; i++) {
-      const windowDays = windows[i];
-      const { startDate, endDate } = this.calculateDateRange(windowDays);
-      const queryParams = new URLSearchParams([
-        ['search', `receivedate:[${startDate} TO ${endDate}]`],
-        ['count', 'patient.drug.medicinalproduct.exact'],
-        ['limit', '10']
-      ]);
-
-      const data = await this.fdaClient.rawQuery('/drug/event.json', queryParams, `${requestId}-w${windowDays}`, {
-        timeout: 15000
-      });
-
-      if (data._notFound && i < windows.length - 1) {
-        // Only widen window on HTTP 404 NOT_FOUND, never on 429/5xx or HTTP 200 error payloads
-        continue;
-      }
-
-      if (data.error) {
-        const errObj = data.error as { message?: string; code?: string };
-        throw new Error(`FDA API error: ${errObj.message || errObj.code || 'Unknown error'}`);
-      }
-      if (!data.results || data.results.length === 0) {
-        throw new Error('No adverse events data found in the specified time period');
-      }
-
+      // A valid empty response or a service error must not silently change the window.
+      if (response._notFound && days !== 365) continue;
+      const error = response.error as { message?: string; code?: string } | undefined;
+      if (error) throw new Error(`FDA API error: ${error.message || error.code || 'Unknown error'}`);
+      if (!response.results?.length) break;
       return {
-        data: { results: countBuckets(data.results) },
-        windowDays,
-        startDate,
-        endDate,
-        fellBackFrom30Days: windowDays !== 30
+        topDrugs: countBuckets(response.results), search, windowDays: days,
+        analysisWindow: `${isoDate(startDate)} to ${isoDate(endDate)}`,
       };
     }
-
     throw new Error('No adverse events data found in the specified time period');
   }
 
-  private async fetchSeriousEventsBreakdown(
-    topDrugs: string[],
-    startDate: string,
-    endDate: string,
-    requestId: string
-  ): Promise<Array<{ drug: string; topReactions: CountBucket[] }>> {
-    const candidates = topDrugs.slice(0, 5);
-
-    const results = await Promise.allSettled(
-      candidates.map(async (drug, idx) => {
-        const escapedDrug = drug.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-        const queryParams = new URLSearchParams([
-          ['search', `patient.drug.medicinalproduct:"${escapedDrug}" AND serious:1 AND receivedate:[${startDate} TO ${endDate}]`],
-          ['count', 'patient.reaction.reactionmeddrapt.exact'],
-          ['limit', '5']
-        ]);
-
-        const data = await this.fdaClient.rawQuery('/drug/event.json', queryParams, `${requestId}-serious-${idx}`, {
-          timeout: 15000
-        });
-        if (data.results && data.results.length > 0) {
-          return {
-            drug,
-            topReactions: countBuckets(data.results)
-          };
-        }
-        return null;
-      })
-    );
-
-    const seriousEventsData: Array<{ drug: string; topReactions: CountBucket[] }> = [];
-    for (let i = 0; i < results.length; i++) {
-      const outcome = results[i];
-      if (outcome.status === 'fulfilled' && outcome.value) {
-        seriousEventsData.push(outcome.value);
-      } else if (outcome.status === 'rejected') {
-        logger.warn(`Failed to fetch serious events for drug: ${candidates[i]}`, {
-          error: (outcome.reason as Error)?.message || String(outcome.reason)
-        }, {
-          component: 'TOP_DRUGS_AES_RESOURCE'
-        });
+  private async seriousEvents(drugs: CountBucket[], dates: string, requestId: string) {
+    const rows = await Promise.all(drugs.slice(0, 5).map(async ({ term: drug }, index) => {
+      try {
+        const escaped = drug.replace(/["\\]/g, '\\$&');
+        const data = await query(this.fdaClient, '/drug/event.json', {
+          search: `patient.drug.medicinalproduct:"${escaped}" AND serious:1 AND ${dates}`,
+          count: 'patient.reaction.reactionmeddrapt.exact', limit: '5',
+        }, `${requestId}-serious-${index}`);
+        if (data.results?.length) return { drug, topReactions: countBuckets(data.results) };
+      } catch (error) {
+        logger.warn(`Failed to fetch serious events for drug: ${drug}`, {
+          error: error instanceof Error ? error.message : String(error),
+        }, { component: 'TOP_DRUGS_AES_RESOURCE' });
       }
-    }
-
-    return seriousEventsData;
+      return null;
+    }));
+    return rows.filter(row => row !== null);
   }
 
   async getContent(): Promise<ResourceContent> {
@@ -147,22 +80,16 @@ export class TopDrugsByAdverseEventsResource extends BaseResource {
         requestId
       });
 
-      const { data: topDrugsData, windowDays, startDate, endDate, fellBackFrom30Days } =
-        await this.fetchTopDrugsByAdverseEvents(requestId);
-      const topDrugs = topDrugsData?.results || [];
-      const drugNames = topDrugs.map((result) => result.term);
-
-      const seriousEventsData = await this.fetchSeriousEventsBreakdown(drugNames, startDate, endDate, requestId);
-
-      const totalDrugMentionsTop10 = topDrugs.reduce((sum: number, drug) => sum + drug.count, 0);
-      const analysisWindow = `${this.formatIsoDate(startDate)} to ${this.formatIsoDate(endDate)}`;
+      const { topDrugs, search, windowDays, analysisWindow } = await this.fetchTopDrugsByAdverseEvents(requestId);
+      const seriousEventsData = await this.seriousEvents(topDrugs, search, requestId);
+      const totalDrugMentionsTop10 = total(topDrugs);
 
       const trendingAnalysis = {
         reportGenerated: new Date().toISOString(),
         analysisWindow,
         analysisPeriod: `Last ${windowDays} days`,
         windowDays,
-        fellBackFrom30Days,
+        fellBackFrom30Days: windowDays !== 30,
         dataSource: 'FDA Adverse Event Reporting System (FAERS)',
 
         summary: {
@@ -214,20 +141,9 @@ export class TopDrugsByAdverseEventsResource extends BaseResource {
         }
       };
 
-      const serialized = JSON.stringify(trendingAnalysis);
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: trendingAnalysis.reportGenerated,
-          dataFreshness: 'real-time',
-          contentSize: serialized.length,
-          analysisWindow,
-          windowDays,
-          totalDrugsAnalyzed: topDrugs.length
-        }
-      };
+      return compactReport(this, trendingAnalysis, 'real-time', {
+        analysisWindow, windowDays, totalDrugsAnalyzed: topDrugs.length,
+      }, trendingAnalysis.reportGenerated);
     } catch (error) {
       logger.error('Failed to fetch top drugs by adverse events data', error as Error, {
         component: 'TOP_DRUGS_AES_RESOURCE',
@@ -241,18 +157,7 @@ export class TopDrugsByAdverseEventsResource extends BaseResource {
         fallbackRecommendation: 'Check FDA FAERS database directly or try again later',
         dataSource: 'FDA Adverse Event Reporting System (FAERS)'
       };
-      const serialized = JSON.stringify(errorResponse);
-
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: errorResponse.timestamp,
-          dataFreshness: 'error',
-          contentSize: serialized.length
-        }
-      };
+      return compactReport(this, errorResponse, 'error', {}, errorResponse.timestamp);
     }
   }
 
@@ -266,7 +171,7 @@ export class TopDrugsByAdverseEventsResource extends BaseResource {
     }
 
     if (topDrugs.length >= 3 && totalMentions > 0) {
-      const top3Total = topDrugs.slice(0, 3).reduce((sum: number, drug) => sum + drug.count, 0);
+      const top3Total = total(topDrugs.slice(0, 3));
       const top3Percentage = ((top3Total / totalMentions) * 100).toFixed(1);
       insights.push(`Top 3 drugs account for ${top3Percentage}% of top-10 drug mentions in this ${windowDays}-day window`);
     }

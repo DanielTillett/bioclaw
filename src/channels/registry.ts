@@ -1,7 +1,7 @@
-import {
+import type {
   Channel,
-  OnInboundMessage,
   OnChatMetadata,
+  OnInboundMessage,
   RegisteredGroup,
 } from '../types.js';
 
@@ -13,16 +13,16 @@ export interface ChannelOpts {
 
 export type ChannelFactory = (opts: ChannelOpts) => Channel | null;
 
-const registry = new Map<string, ChannelFactory>();
+const factories = new Map<string, ChannelFactory>();
 
 export function registerChannel(name: string, factory: ChannelFactory): void {
-  registry.set(name, factory);
+  factories.set(name, factory);
 }
 
 export function getChannelFactory(name: string): ChannelFactory | undefined {
-  return registry.get(name);
+  return factories.get(name);
 }
 
 export function getRegisteredChannelNames(): string[] {
-  return [...registry.keys()];
+  return Array.from(factories.keys());
 }

@@ -639,116 +639,70 @@ def search_fda_precedents(
     return precedents
 
 
+def _ema_rows(response):
+    if not isinstance(response, dict) or response.get('error'):
+        raise ValueError('EMA search failed')
+    rows = response.get('results', response.get('data'))
+    if 'results' not in response and 'data' not in response and 'text' in response:
+        rows = _parse_ema_text_response(response['text'])
+    if not isinstance(rows, list):
+        raise ValueError('EMA search failed')
+    if response.get('total_count', 0) > len(rows):
+        raise ValueError('EMA precedents truncated')
+    return rows
+
+
+def _ema_approval(row):
+    """Normalise EMA field aliases into the regional precedent schema."""
+    def field(*keys):
+        return next((row[key] for key in keys if row.get(key)), '')
+
+    if row.get('medicine_status') != 'Authorised' or row.get('category', 'Human') != 'Human':
+        return None
+    substance = field('active_substance', 'international_non_proprietary_name_common_name', 'activeSubstance')
+    if not substance:
+        return None
+    brand = field('name_of_medicine', 'medicine_name', 'medicineName')
+    designations = []
+    if str(row.get('orphan_medicine')).lower() == 'yes' or field('orphan', 'orphanMedicine'):
+        designations.append('Orphan (EU)')
+    if str(row.get('prime_priority_medicine')).lower() == 'yes' or row.get('prime'):
+        designations.append('PRIME')
+    conditional = str(row.get('conditional_approval')).lower() == 'yes' or row.get('conditionalApproval')
+    return {
+        'drug_name': substance, 'brand_name': brand, 'region': 'EU',
+        'application_number': field('ema_product_number', 'emaProductNumber') or None,
+        'approval_pathway': 'Conditional MA' if conditional else 'Centralized MAA',
+        'approval_date': field('marketing_authorisation_date', 'marketingAuthorisationDate'),
+        'route': None,
+        'manufacturer': field('marketing_authorisation_developer_applicant_holder',
+                              'marketing_authorisation_holder', 'marketingAuthorisationHolder'),
+        'designations_granted': designations, 'source': f'EMA ({brand})',
+    }
+
+
 def search_ema_precedents(
     indication: str,
     search_terms: List[str],
     ema_search_func: Callable,
 ) -> List[Dict[str, Any]]:
-    """Search EMA for authorized medicines in the indication."""
-    precedents = []
-    seen_substances = set()
-
-    # Filter search terms for EMA: skip short abbreviations (<4 chars)
-    # that won't match EMA's therapeutic_area field meaningfully
-    ema_terms = [t for t in search_terms if len(t) > 3]
-    if not ema_terms:
-        ema_terms = [indication]
-
-    for term in ema_terms:
+    """Require complete results for each term before reporting European precedents."""
+    medicines = {}
+    terms = [term for term in search_terms if len(term) > 3] or [indication]
+    for term in terms:
         try:
-            result = ema_search_func(
-                method="search_medicines",
-                therapeutic_area=term,
-                status="Authorised",
-                limit=10000,
-            )
-
-            # Handle different response structures
-            # EMA API returns 'results' (not 'data'), with fields like
-            # 'name_of_medicine', 'orphan_medicine', etc.
-            data = []
-            if isinstance(result, dict):
-                if 'results' in result:
-                    d = result['results']
-                    data = d if isinstance(d, list) else []
-                elif 'data' in result:
-                    d = result['data']
-                    data = d if isinstance(d, list) else []
-                elif 'text' in result:
-                    data = _parse_ema_text_response(result['text'])
-
-            if not isinstance(result, dict) or result.get('error') or not any(k in result for k in ('results', 'data', 'text')):
-                raise RuntimeError('EMA search failed')
-            if result.get('total_count', 0) > len(data):
-                raise RuntimeError('EMA precedents truncated')
-            for med in data:
-                if med.get('medicine_status') != 'Authorised' or med.get('category', 'Human') != 'Human':
-                    continue
-                substance = (
-                    med.get('active_substance', '')
-                    or med.get('international_non_proprietary_name_common_name', '')
-                    or med.get('activeSubstance', '')
-                )
-                if not substance or substance.lower() in seen_substances:
-                    continue
-                seen_substances.add(substance.lower())
-
-                medicine_name = (
-                    med.get('name_of_medicine', '')
-                    or med.get('medicine_name', '')
-                    or med.get('medicineName', '')
-                )
-                auth_date = med.get('marketing_authorisation_date', '') or med.get('marketingAuthorisationDate', '')
-                holder = (
-                    med.get('marketing_authorisation_developer_applicant_holder', '')
-                    or med.get('marketing_authorisation_holder', '')
-                    or med.get('marketingAuthorisationHolder', '')
-                )
-                is_orphan = (
-                    str(med.get('orphan_medicine', '')).lower() == 'yes'
-                    or med.get('orphan', False)
-                    or med.get('orphanMedicine', False)
-                )
-                is_conditional = (
-                    str(med.get('conditional_approval', '')).lower() == 'yes'
-                    or med.get('conditionalApproval', False)
-                )
-                is_prime = (
-                    str(med.get('prime_priority_medicine', '')).lower() == 'yes'
-                    or med.get('prime', False)
-                )
-
-                pathway = "Conditional MA" if is_conditional else "Centralized MAA"
-
-                designations = []
-                if is_orphan:
-                    designations.append("Orphan (EU)")
-                if is_prime:
-                    designations.append("PRIME")
-
-                ema_number = med.get('ema_product_number', '') or med.get('emaProductNumber', '')
-
-                precedent = {
-                    'drug_name': substance,
-                    'brand_name': medicine_name,
-                    'region': 'EU',
-                    'application_number': ema_number or None,
-                    'approval_pathway': pathway,
-                    'approval_date': auth_date,
-                    'route': None,
-                    'manufacturer': holder,
-                    'designations_granted': designations,
-                    'source': f'EMA ({medicine_name})',
-                }
-                precedents.append(precedent)
-
-        except Exception as e:
-            raise RuntimeError(f'EMA search unavailable for {term}') from e
-
-    return precedents
+            response = ema_search_func(method='search_medicines', therapeutic_area=term,
+                                       status='Authorised', limit=10000)
+            for row in _ema_rows(response):
+                approval = _ema_approval(row)
+                if approval:
+                    medicines.setdefault(approval['drug_name'].lower(), approval)
+        except Exception as error:
+            raise RuntimeError(f'EMA search unavailable for {term}') from error
+    return list(medicines.values())
 
 
-MAX_ENRICHMENT_DRUGS = 15  # Cap CT.gov enrichment to avoid 99 sequential API calls
+MAX_ENRICHMENT_DRUGS = 15
 
 
 def enrich_with_pivotal_trials(
@@ -757,75 +711,37 @@ def enrich_with_pivotal_trials(
     ctgov_search_func: Callable,
     progress_callback=None,
 ) -> List[Dict[str, Any]]:
-    """Enrich precedent drugs with pivotal trial information from CT.gov.
+    """Look up one completed Phase 3 trial per drug and share it across regions."""
+    groups = {}
+    for row in precedents:
+        name = (row.get('drug_name') or '').lower().strip()
+        if name:
+            groups.setdefault(name, []).append(row)
+        else:
+            row.setdefault('pivotal_trial', None)
 
-    Caps enrichment at MAX_ENRICHMENT_DRUGS to avoid excessive API calls
-    for crowded indications (e.g., T2D with 99 drugs). Deduplicates by
-    drug name (case-insensitive) to avoid enriching the same drug twice
-    from FDA + EMA.
-    """
-    # Deduplicate: only enrich each drug name once (first occurrence wins)
-    seen_drugs = set()
-    enrichment_targets = []
-    for prec in precedents:
-        drug_name = (prec.get('drug_name') or '').lower().strip()
-        if not drug_name or drug_name in seen_drugs:
-            continue
-        seen_drugs.add(drug_name)
-        enrichment_targets.append(prec)
-
-    # Cap at MAX_ENRICHMENT_DRUGS
-    if len(enrichment_targets) > MAX_ENRICHMENT_DRUGS:
-        print(f"  [CT.gov] Capping enrichment at {MAX_ENRICHMENT_DRUGS} drugs (of {len(enrichment_targets)} unique)")
-        enrichment_targets = enrichment_targets[:MAX_ENRICHMENT_DRUGS]
-
-    total = len(enrichment_targets)
-    # Build lookup for sharing enrichment results with duplicate entries
-    enrichment_results = {}
-
-    for i, prec in enumerate(enrichment_targets):
-        drug_name = prec.get('drug_name', '')
-        if not drug_name:
-            continue
-
-        if progress_callback:
-            progress_callback(i / max(total, 1), f"Enriching {drug_name} with trial data...")
-
-        try:
-            # Truncate drug name to 80 chars to avoid CT.gov 400 Bad Request
-            search_name = drug_name[:80] if len(drug_name) > 80 else drug_name
-            result = ctgov_search_func(
-                method="search",
-                condition=indication,
-                intervention=search_name,
-                phase="PHASE3",
-                status="COMPLETED",
-                pageSize=5,
-            )
-
-            text = result if isinstance(result, str) else result.get('text', '') if isinstance(result, dict) else ''
-            trials = _parse_ct_trials(text)
-
-            if trials:
-                best_trial = max(trials, key=lambda t: t.get('enrollment', 0))
-                prec['pivotal_trial'] = best_trial
-            else:
-                prec['pivotal_trial'] = None
-
-            # Cache result for sharing with duplicate entries (same drug from different regions)
-            enrichment_results[drug_name.lower().strip()] = prec.get('pivotal_trial')
-
-        except Exception as e:
-            print(f"  [CT.gov] Error searching trials for {drug_name}: {e}")
-            prec['pivotal_trial'] = None
-            enrichment_results[drug_name.lower().strip()] = None
-
-    # Share enrichment results with non-enriched duplicates
-    for prec in precedents:
-        if 'pivotal_trial' not in prec:
-            drug_key = (prec.get('drug_name') or '').lower().strip()
-            prec['pivotal_trial'] = enrichment_results.get(drug_key)
-
+    limit = min(MAX_ENRICHMENT_DRUGS, len(groups))
+    if len(groups) > limit:
+        print(f"  [CT.gov] Capping enrichment at {limit} drugs (of {len(groups)} unique)")
+    for index, records in enumerate(groups.values()):
+        trial = None
+        if index < limit:
+            name = records[0]['drug_name']
+            if progress_callback:
+                progress_callback(index / limit, f"Enriching {name} with trial data...")
+            try:
+                response = ctgov_search_func(
+                    method='search', condition=indication, intervention=name[:80],
+                    phase='PHASE3', status='COMPLETED', pageSize=5,
+                )
+                text = response.get('text', '') if isinstance(response, dict) else response
+                trials = _parse_ct_trials(text if isinstance(text, str) else '')
+                trial = max(trials, key=lambda item: item.get('enrollment', 0), default=None)
+            except Exception as error:
+                print(f"  [CT.gov] Error searching trials for {name}: {error}")
+            records[0]['pivotal_trial'] = trial
+        for row in records:
+            row.setdefault('pivotal_trial', trial)
     return precedents
 
 
@@ -835,108 +751,59 @@ def find_precedents(
     mcp_funcs: Dict[str, Callable] = None,
     progress_callback=None,
 ) -> Dict[str, Any]:
-    """
-    Main precedent discovery function.
+    """Combine regional approvals, counting each distinct drug once for mode selection."""
+    regions = ['US', 'EU'] if target_regions is None else target_regions
+    functions = mcp_funcs or {}
+    terms = resolve_indication_synonyms(indication, functions)
+    searched = ', '.join(terms)
+    rows, sources = [], []
 
-    Args:
-        indication: Disease/condition to search
-        target_regions: List of regions ["US", "EU"]
-        mcp_funcs: Dict of MCP functions (injected by server or built for CLI)
-        progress_callback: Callback(progress, message) for progress updates
-
-    Returns:
-        Dict with precedents, mode, search_terms, sources
-    """
-    if target_regions is None:
-        target_regions = ["US", "EU"]
-    if mcp_funcs is None:
-        mcp_funcs = {}
-
-    search_terms = resolve_indication_synonyms(indication, mcp_funcs)
-    all_precedents = []
-    sources = []
-
-    fda_search = mcp_funcs.get('fda_search')
-    ema_search = mcp_funcs.get('ema_search')
-    ctgov_search = mcp_funcs.get('ctgov_search')
-
-    # Step 1: Search FDA (US)
-    if "US" in target_regions and fda_search:
+    def report(fraction, message):
         if progress_callback:
-            progress_callback(0.0, f"Searching FDA for approved drugs in {indication}...")
+            progress_callback(fraction, message)
 
-        fda_precedents = search_fda_precedents(indication, search_terms, fda_search)
-        all_precedents.extend(fda_precedents)
-        sources.append(f"FDA openFDA API (searched: {', '.join(search_terms)})")
+    if 'US' in regions and functions.get('fda_search'):
+        report(0.0, f"Searching FDA for approved drugs in {indication}...")
+        approvals = search_fda_precedents(indication, terms, functions['fda_search'])
+        rows.extend(approvals)
+        sources.append(f"FDA openFDA API (searched: {searched})")
+        report(0.4, f"Found {len(approvals)} FDA-approved drugs")
 
-        if progress_callback:
-            progress_callback(0.4, f"Found {len(fda_precedents)} FDA-approved drugs")
+    if 'EU' in regions:
+        if not functions.get('ema_search'):
+            sources.append("EMA unavailable")
+        else:
+            report(0.4, f"Searching EMA for authorized medicines in {indication}...")
+            try:
+                approvals = search_ema_precedents(indication, terms, functions['ema_search'])
+            except RuntimeError as error:
+                sources.append(str(error))
+            else:
+                rows.extend(approvals)
+                sources.append(f"EMA medicines database (searched: {searched})")
+                report(0.7, f"Found {len(approvals)} EMA-authorized medicines")
 
-    # Step 2: Search EMA (EU)
-    if "EU" in target_regions and not ema_search:
-        sources.append("EMA unavailable")
-    if "EU" in target_regions and ema_search:
-        if progress_callback:
-            progress_callback(0.4, f"Searching EMA for authorized medicines in {indication}...")
-
-        try:
-            ema_precedents = search_ema_precedents(indication, search_terms, ema_search)
-            all_precedents.extend(ema_precedents)
-            sources.append(f"EMA medicines database (searched: {', '.join(search_terms)})")
-            if progress_callback:
-                progress_callback(0.7, f"Found {len(ema_precedents)} EMA-authorized medicines")
-        except RuntimeError as exc:
-            sources.append(str(exc))
-
-    # Step 3: Enrich with pivotal trial data
-    if all_precedents and ctgov_search:
-        if progress_callback:
-            progress_callback(0.7, "Enriching with pivotal trial data from CT.gov...")
-
+    if rows and functions.get('ctgov_search'):
+        report(0.7, "Enriching with pivotal trial data from CT.gov...")
         enrich_with_pivotal_trials(
-            all_precedents,
-            indication,
-            ctgov_search,
-            progress_callback=lambda p, m: progress_callback(0.7 + p * 0.3, m) if progress_callback else None,
+            rows, indication, functions['ctgov_search'],
+            progress_callback=lambda fraction, msg: report(0.7 + fraction * 0.3, msg),
         )
         sources.append("ClinicalTrials.gov (pivotal trial data)")
 
-    # Dedup precedent rows: same drug_name + same region = duplicate
-    seen_keys = set()
-    deduped_precedents = []
-    for p in all_precedents:
-        key = ((p.get('drug_name') or '').lower(), p.get('region', ''))
-        if key not in seen_keys:
-            seen_keys.add(key)
-            deduped_precedents.append(p)
-    if len(deduped_precedents) < len(all_precedents):
-        print(f"  [Dedup] Removed {len(all_precedents) - len(deduped_precedents)} duplicate precedent row(s)")
-    all_precedents = deduped_precedents
+    approvals = {}
+    for row in rows:
+        key = ((row.get('drug_name') or '').lower(), row.get('region', ''))
+        approvals.setdefault(key, row)
+    removed = len(rows) - len(approvals)
+    if removed:
+        print(f"  [Dedup] Removed {removed} duplicate precedent row(s)")
+    count = len({name for name, region in approvals if name})
+    mode = 'no_precedent' if count < NO_PRECEDENT_THRESHOLD else 'precedent'
+    report(1.0, f"Precedent discovery complete: {len(approvals)} drugs, {count} unique ({mode} mode)")
+    return dict(precedents=list(approvals.values()), mode=mode, unique_drug_count=count,
+                search_terms=terms, sources=sources)
 
-    # Determine mode
-    unique_drugs = set()
-    for p in all_precedents:
-        name = (p.get('drug_name') or '').lower()
-        if name:
-            unique_drugs.add(name)
-
-    mode = "no_precedent" if len(unique_drugs) < NO_PRECEDENT_THRESHOLD else "precedent"
-
-    if progress_callback:
-        progress_callback(1.0, f"Precedent discovery complete: {len(all_precedents)} drugs, {len(unique_drugs)} unique ({mode} mode)")
-
-    return {
-        'precedents': all_precedents,
-        'mode': mode,
-        'unique_drug_count': len(unique_drugs),
-        'search_terms': search_terms,
-        'sources': sources,
-    }
-
-
-# ============================================================================
-# Helper functions
-# ============================================================================
 
 def _title_case_drug(name: str) -> str:
     """Normalize drug name to title case, handling edge cases."""

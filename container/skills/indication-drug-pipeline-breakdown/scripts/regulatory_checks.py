@@ -1,121 +1,71 @@
-"""Regulatory approval checking utilities for FDA and EMA."""
-import sys
-from pathlib import Path
-import re
+"""Match trial indications against FDA labels and EMA medicine records."""
+
 import json
-import urllib.request
+import re
+import sys
 import urllib.parse
-import urllib.error
-from typing import Dict, Any
+import urllib.request
+from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 from _shared.ema_identity import matches_ema_substance
 
-# All MCP functions are now accessed via mcp_funcs parameter
-# No direct imports from mcp.servers.* allowed
-
 
 def _fetch_fda_label_direct(drug_name: str, limit: int = 3) -> list:
-    """
-    Fetch FDA label data directly using urllib (no external dependencies).
-
-    Returns list of label results with indications_and_usage field.
-    """
     try:
-        base_url = "https://api.fda.gov/drug/label.json"
-        search_query = f'openfda.brand_name:"{drug_name}" OR openfda.generic_name:"{drug_name}"'
-
-        params = urllib.parse.urlencode({
-            'search': search_query,
-            'limit': limit
-        })
-
-        url = f"{base_url}?{params}"
-
-        req = urllib.request.Request(url, headers={'User-Agent': 'Python/urllib'})
-        with urllib.request.urlopen(req, timeout=15) as response:
-            data = json.loads(response.read().decode('utf-8'))
-            return data.get('results', [])
-    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError):
-        return []
+        fields = ('brand_name', 'generic_name')
+        search = ' OR '.join(f'openfda.{field}:"{drug_name}"' for field in fields)
+        query = urllib.parse.urlencode(dict(search=search, limit=limit))
+        request = urllib.request.Request(
+            f'https://api.fda.gov/drug/label.json?{query}', headers={'User-Agent': 'Python/urllib'},
+        )
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return json.loads(response.read().decode('utf-8')).get('results', [])
     except Exception:
         return []
 
 
 def check_fda_approval_for_indication(normalized_name: str, indication_synonyms: list) -> dict:
-    """
-    Check if a drug is FDA approved for a SPECIFIC indication.
-
-    Uses direct FDA API with urllib to get indications_and_usage,
-    then performs client-side matching (same pattern as EMA check).
-
-    Args:
-        normalized_name: Drug name to check
-        indication_synonyms: List of indication terms to match (e.g., ['als', 'amyotrophic lateral sclerosis'])
-
-    Returns:
-        dict with drug name, approved status, and matched indication (if any)
-    """
+    result = dict(name=normalized_name, approved=False, indication_match=None)
     try:
-        # Use just the normalized name directly - FDA API handles variations
-        # Skip PubChem synonym expansion to avoid slow MCP calls
-        results = _fetch_fda_label_direct(normalized_name, limit=3)
-
-        if not results:
-            return {'name': normalized_name, 'approved': False, 'indication_match': None}
-
-        # Check each label's indications for our indication (client-side matching)
-        for result in results:
-            indications = result.get('indications_and_usage', [])
-            if isinstance(indications, list):
-                indications_text = ' '.join(indications).lower()
-            else:
-                indications_text = str(indications).lower()
-
-            if not indications_text:
-                continue
-
-            # Check if any synonym appears in the indications text
-            for synonym in indication_synonyms:
-                # Use word boundary matching to avoid partial matches
-                pattern = r'\b' + re.escape(synonym.lower()) + r'\b'
-                if re.search(pattern, indications_text):
-                    return {
-                        'name': normalized_name,
-                        'approved': True,
-                        'indication_match': synonym
-                    }
-
-        return {'name': normalized_name, 'approved': False, 'indication_match': None}
-
-    except Exception:
-        return {'name': normalized_name, 'approved': False, 'indication_match': None}
-
-
-def check_ema_approval_for_indication(normalized_name: str, indication_synonyms: list, mcp_funcs: Dict[str, Any] = None) -> dict:
-    """Return None for unavailable evidence, distinct from a completed negative search."""
-    outcome = {'name': normalized_name, 'approved': None, 'indication_match': None}
-    try:
-        search = (mcp_funcs or {}).get('ema_search')
-        if not search:
-            raise RuntimeError('EMA unavailable')
-        response = search(method='search_medicines', active_substance=normalized_name,
-                          status='Authorised', limit=10000)
-        if not isinstance(response, dict) or not isinstance(response.get('results'), list):
-            raise RuntimeError('EMA lookup failed')
-        for medicine in response['results']:
-            if medicine.get('medicine_status') != 'Authorised' or medicine.get('category', 'Human') != 'Human':
-                continue
-            if not matches_ema_substance(medicine, normalized_name):
-                continue
-            if indication_synonyms is None:
-                return dict(outcome, approved=True)
-            text = medicine.get('therapeutic_indication') or ''
+        for label in _fetch_fda_label_direct(normalized_name, limit=3):
+            usage = label.get('indications_and_usage', [])
+            text = (' '.join(usage) if isinstance(usage, list) else str(usage)).lower()
             for term in indication_synonyms:
-                if term and re.search(r'\b' + re.escape(term) + r'\b', text, re.I):
-                    return dict(outcome, approved=True, indication_match=term)
-        if response.get('total_count', 0) > len(response['results']):
-            raise RuntimeError('EMA results truncated')
-        return dict(outcome, approved=False)
+                if text and re.search(rf'\b{re.escape(term.lower())}\b', text):
+                    return dict(result, approved=True, indication_match=term)
+    except Exception:
+        return result
+    return result
+
+
+def _ema_records(name, tools):
+    search = (tools or {}).get('ema_search')
+    if not search:
+        raise RuntimeError('EMA unavailable')
+    page = search(method='search_medicines', active_substance=name, status='Authorised', limit=10000)
+    rows = page.get('results') if isinstance(page, dict) else None
+    if not isinstance(rows, list):
+        raise RuntimeError('EMA lookup failed')
+    for row in rows:
+        if (row.get('medicine_status') == 'Authorised' and row.get('category', 'Human') == 'Human'
+                and matches_ema_substance(row, name)):
+            yield row
+    # A partial page can prove a match, but cannot rule one out.
+    if page.get('total_count', 0) > len(rows):
+        raise RuntimeError('EMA results truncated')
+
+
+def check_ema_approval_for_indication(normalized_name: str, indication_synonyms: list, mcp_funcs=None) -> dict:
+    result = dict(name=normalized_name, approved=None, indication_match=None)
+    try:
+        for row in _ema_records(normalized_name, mcp_funcs):
+            if indication_synonyms is None:
+                return dict(result, approved=True)
+            usage = row.get('therapeutic_indication') or ''
+            for term in indication_synonyms:
+                if term and re.search(rf'\b{re.escape(term)}\b', usage, re.I):
+                    return dict(result, approved=True, indication_match=term)
     except Exception as exc:
-        return dict(outcome, error=str(exc))
+        return dict(result, error=str(exc))
+    return dict(result, approved=False)

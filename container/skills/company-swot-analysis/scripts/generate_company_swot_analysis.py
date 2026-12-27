@@ -2,6 +2,7 @@
 import re
 import sys
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -36,34 +37,8 @@ from regulatory_products import (
 from swot_categorizer import categorize_swot
 from report_formatter import format_swot_report
 
-# ============================================================================
-# Data collection and SWOT logic functions are now imported from separate modules:
-# - financial_collector: detect_company_region, get_financial_data, get_financial_data_from_yahoo, get_segment_revenue_from_xbrl
-# - regulatory_products: get_approved_products, get_patent_data, get_ema_products
-# - company-pipeline-breakdown skill: get_company_pipeline_breakdown (comprehensive pipeline with M&A, regulatory checks)
-# - market_collector: get_market_performance, get_peer_comparison
-# - swot_categorizer: categorize_swot
-# - report_formatter: format_swot_report
-#
-# ============================================================================
-
-
-# Helper functions to map comprehensive pipeline output to SWOT expected format
-
-def _extract_phase_counts(phase_summary: Dict) -> Dict[str, int]:
-    """Extract simple phase -> count mapping from comprehensive phase_summary."""
-    return {
-        phase: data.get('trials', 0)
-        for phase, data in phase_summary.items()
-    }
-
-
-def _extract_ta_conditions(therapeutic_areas: Dict) -> Dict[str, int]:
-    """Extract therapeutic area -> trial count for SWOT compatibility."""
-    return {
-        ta: data.get('trials', 0)
-        for ta, data in therapeutic_areas.items()
-    }
+def _trial_counts(groups):
+    return {name: group.get('trials', 0) for name, group in groups.items()}
 
 
 def _normalize_drug_name(name: str) -> str:
@@ -72,19 +47,7 @@ def _normalize_drug_name(name: str) -> str:
     Collapses dose-level entries like 'CV09070101 5μg' and 'CV09070101 12μg'
     into the base drug name 'CV09070101'. Also normalizes Greek characters.
     """
-    # Normalize Greek characters to ASCII equivalents
-    greek_map = {
-        '\u039c': 'M',   # Greek capital Mu (Μ) → M
-        '\u03bc': 'u',   # Greek small mu (μ) → u
-        '\u0393': 'G',   # Greek capital Gamma
-        '\u03b1': 'a',   # Greek small alpha
-        '\u03b2': 'b',   # Greek small beta
-        '\u03b3': 'g',   # Greek small gamma
-        '\u03b4': 'd',   # Greek small delta
-    }
-    normalized = name
-    for greek, ascii_char in greek_map.items():
-        normalized = normalized.replace(greek, ascii_char)
+    normalized = name.translate(str.maketrans('ΜμΓαβγδ', 'MuGabgd'))
 
     # Strip trailing dose patterns: "5μg", "12 mcg", "100mg", "0.5 mL", etc.
     normalized = re.sub(
@@ -157,14 +120,129 @@ def _extract_lead_drugs(drugs: Dict) -> List[Dict]:
     return lead_drugs[:10]  # Return top 10
 
 
-def _extract_drugs_by_phase(phase_summary: Dict) -> Dict[str, List[str]]:
-    """Extract phase -> list of drug names mapping."""
-    drugs_by_phase = {}
-    for phase, data in phase_summary.items():
-        # Phase summary doesn't have individual drug lists in the standard output
-        # This is less critical for SWOT, so we can leave it as empty or populate from lead_drugs
-        drugs_by_phase[phase] = []
-    return drugs_by_phase
+def _clinical_data(pipeline):
+    trials = pipeline.get('total_active_trials', 0)
+    phases = pipeline.get('phase_summary', {})
+    drugs = pipeline.get('drugs', {})
+    return {
+        'total_trials': trials,
+        'phase_distribution': _trial_counts(phases),
+        'status_distribution': {'Recruiting': trials},
+        'therapeutic_areas': _trial_counts(pipeline.get('therapeutic_areas', {})),
+        'lead_drugs': _extract_lead_drugs(drugs),
+        'drugs_by_phase': {phase: [] for phase in phases},
+        'notable_trials': [],
+        'all_drugs': list(drugs),
+        'total_enrollment': pipeline.get('total_enrollment', 0),
+        'success': trials > 0,
+    }
+
+
+def _search_names(segments):
+    """Include product suffixes of compound XBRL labels in the FDA search."""
+    names = set(segments)
+    categories = {'sales', 'revenue', 'products', 'total', 'other'}
+    for segment in segments:
+        words = segment.split()
+        if len(words) < 2:
+            continue
+        last = words[-1]
+        if len(last) >= 4 and last[0].isupper() and last.lower() not in categories:
+            names.add(last)
+        if len(words) >= 3:
+            names.add(' '.join(words[-2:]))
+    return list(names)
+
+
+def _product_segments(segments, fda):
+    def normalise(name):
+        return ' '.join(re.sub(r'[^a-z0-9\s]', '', name.lower()).split())
+
+    products = fda.get('product_names', [])
+    if not segments or not products:
+        return segments
+    names = {normalise(name) for name in products + fda.get('generic_names', [])}
+    matches = {}
+    for segment, amount in segments.items():
+        label = normalise(segment)
+        if any(name in label or (len(label) > 3 and label in name) for name in names):
+            matches[segment] = amount
+    if matches:
+        if len(matches) < len(segments):
+            print(f"   Filtered {len(segments) - len(matches)} category segments using FDA cross-reference")
+        print(f"   Keeping {len(matches)} FDA-verified products")
+    return matches or segments
+
+
+def _study_text(result):
+    return result if isinstance(result, str) else result.get('text', str(result))
+
+
+def _resolve_brand(code, names, search, get_study):
+    result = search(intervention=code, pageSize=1)
+    trial = re.search(r'NCT\d{8}', _study_text(result))
+    if not trial:
+        return
+    text = _study_text(get_study(nctId=trial.group()))
+    # Accept CODE [Brand] or Brand (CODE), including escaped Markdown brackets.
+    code_pattern = re.escape(code)
+    brand_pattern = r'([A-Z][a-z]{2,})'
+    excluded = {'also', 'with', 'from', 'that', 'this', 'were', 'been', 'have',
+                'will', 'dose', 'each', 'after', 'prior'}
+    for first, second in [(code_pattern, brand_pattern), (brand_pattern, code_pattern)]:
+        pattern = first + r'\s*(?:\\?\[|\()' + second + r'(?:\\?\]|\))'
+        for brand in re.findall(pattern, text, re.IGNORECASE):
+            if len(brand) >= 4 and brand.lower() not in excluded and brand not in names:
+                return brand
+
+
+def _pipeline_names(segments, clinical, funcs):
+    leads = [drug.get('name') if isinstance(drug, dict) else drug for drug in clinical['lead_drugs']]
+    others = [name for name in clinical['all_drugs']
+              if name and len(name) >= 3 and name.lower() not in NON_DRUG_ITEMS]
+    names = list(dict.fromkeys([*segments, *filter(None, leads), *others]))
+    print(f"   Total {len(names)} drug names for EMA lookup: {names[:10]}...")
+    search, get_study = funcs.get('ctgov_search'), funcs.get('ctgov_get_study')
+    if search and get_study:
+        codes = [name for name in names if re.match(r'^[A-Z]{2,5}-?\d{3,}', name, re.IGNORECASE)]
+        if codes:
+            print(f"   Resolving {len(codes)} internal codes via CT.gov study details...")
+        for code in codes[:3]:
+            try:
+                brand = _resolve_brand(code, names, search, get_study)
+                if brand:
+                    names.insert(0, brand)
+                    print(f"   Resolved {code} → {brand}")
+            except Exception as exc:
+                print(f"   Warning: Failed to resolve {code}: {exc}")
+    return names
+
+
+def _supplement_products(fda, company, new_names, funcs):
+    """Retry sparse FDA results with names found in trials, keeping the richer data."""
+    if fda.get('total_products', 0) >= 2 or not new_names:
+        return
+    print(f"\n   Second-pass FDA lookup with {len(new_names)} pipeline drug names...")
+    extra = get_approved_products(company, drug_names=new_names, mcp_funcs=funcs)
+    if extra.get('total_products', 0) <= fda.get('total_products', 0):
+        return
+    brands = {name.upper() for name in fda.get('product_names', [])}
+    for name in extra.get('product_names', []):
+        if name.upper() not in brands:
+            fda.setdefault('product_names', []).append(name)
+    for name in extra.get('generic_names', []):
+        if name not in fda.get('generic_names', []):
+            fda.setdefault('generic_names', []).append(name)
+    if extra.get('products'):
+        fda.setdefault('products', []).extend(extra['products'])
+    fda['total_products'] = extra['total_products']
+    fda['total_brands'] = extra.get('total_brands', extra['total_products'])
+    for key in ('drug_franchises', 'franchise_names'):
+        if extra.get(key):
+            fda[key] = extra[key]
+    if extra.get('therapeutic_areas'):
+        fda.setdefault('therapeutic_areas', {}).update(extra['therapeutic_areas'])
+    print(f"   Second pass found {extra['total_products']} products → total {fda['total_products']}")
 
 
 def generate_company_swot_analysis(
@@ -211,96 +289,17 @@ def generate_company_swot_analysis(
     progress.start_step('financial', "Retrieving financial data from SEC EDGAR...")
     financial_data = get_financial_data(company_name, mcp_funcs=mcp_funcs)
 
-    # Get marketed drugs from XBRL segment revenue for FDA lookup
-    segment_revenue = financial_data.get('segment_revenue', {})
-    segment_drug_names = list(segment_revenue.keys())
-    print(f"   Found {len(segment_drug_names)} segments from XBRL")
-
-    # Extract clean drug names from compound segment names for FDA lookup
-    # e.g., "HIVProducts Biktarvy" -> ["HIVProducts Biktarvy", "Biktarvy"]
-    def extract_drug_names_from_segments(segment_names):
-        """Extract potential drug names from XBRL segment names.
-
-        XBRL segments often have compound names like:
-        - "HIVProducts Biktarvy" -> also search "Biktarvy"
-        - "Oncology Trodelvy" -> also search "Trodelvy"
-        - "Mounjaro" -> just search "Mounjaro"
-        """
-        drug_names = set(segment_names)  # Start with original names
-
-        for seg_name in segment_names:
-            # Split on spaces and look for capitalized words that could be drug names
-            words = seg_name.split()
-            if len(words) >= 2:
-                # The last word is often the drug name in compound names
-                last_word = words[-1]
-                # Drug names are usually capitalized, 4+ chars, not common words
-                if (len(last_word) >= 4 and
-                    last_word[0].isupper() and
-                    last_word.lower() not in ('sales', 'revenue', 'products', 'total', 'other')):
-                    drug_names.add(last_word)
-
-                # Also try combinations of last 2 words (e.g., "Hepatitis C" drugs)
-                if len(words) >= 3:
-                    last_two = ' '.join(words[-2:])
-                    drug_names.add(last_two)
-
-        return list(drug_names)
-
-    # Get both raw segment names and extracted drug names for FDA lookup
-    fda_search_names = extract_drug_names_from_segments(segment_drug_names)
+    segments = financial_data.get('segment_revenue', {})
+    print(f"   Found {len(segments)} segments from XBRL")
+    fda_search_names = _search_names(segments)
     print(f"   Extracted {len(fda_search_names)} drug names for FDA lookup")
-
-    # Get FDA approved products early (needed for pipeline reason detection AND segment filtering)
     progress.start_step('fda', "Checking FDA approved products...")
     fda_data = get_approved_products(company_name, drug_names=fda_search_names, mcp_funcs=mcp_funcs)
-
-    # Extract approved product names AND generic names
     fda_product_names = fda_data.get('product_names', [])
     fda_generic_names = fda_data.get('generic_names', [])
-
-    # Filter segment revenue to keep only FDA-matched products (removes categories)
-    # This is data-driven: if a segment name matches an FDA product, it's a real product
-    if segment_revenue and fda_product_names:
-        # Normalize names for matching (handle format differences between XBRL and FDA)
-        def normalize_for_match(name):
-            """Normalize a name for fuzzy matching."""
-            import re
-            # Lowercase, remove special chars, collapse spaces
-            n = name.lower()
-            n = re.sub(r'[^a-z0-9\s]', '', n)
-            n = re.sub(r'\s+', ' ', n).strip()
-            return n
-
-        # Build lookup from FDA products + generic names
-        fda_names = fda_product_names + fda_generic_names
-        fda_normalized = {normalize_for_match(name): name for name in fda_names}
-
-        filtered_segments = {}
-        for seg_name, seg_value in segment_revenue.items():
-            seg_norm = normalize_for_match(seg_name)
-
-            # Check if segment matches any FDA product
-            # 1. Exact normalized match
-            # 2. FDA name contained in segment (e.g., "HIVProducts Biktarvy" contains "biktarvy")
-            # 3. Segment contained in FDA name (unlikely but check anyway)
-            is_fda_product = (
-                seg_norm in fda_normalized or
-                any(fda_norm in seg_norm for fda_norm in fda_normalized) or
-                any(seg_norm in fda_norm for fda_norm in fda_normalized if len(seg_norm) > 3)
-            )
-            if is_fda_product:
-                filtered_segments[seg_name] = seg_value
-
-        if filtered_segments:
-            removed_count = len(segment_revenue) - len(filtered_segments)
-            if removed_count > 0:
-                print(f"   Filtered {removed_count} category segments using FDA cross-reference")
-                # Update financial_data with filtered segments
-                financial_data['segment_revenue'] = filtered_segments
-                segment_revenue = filtered_segments
-                segment_drug_names = list(segment_revenue.keys())
-            print(f"   Keeping {len(filtered_segments)} FDA-verified products")
+    filtered = _product_segments(segments, fda_data)
+    if len(filtered) < len(segments):
+        financial_data['segment_revenue'] = filtered
     print(f"   Found {len(fda_product_names)} FDA products, {len(fda_generic_names)} generic names")
     if fda_generic_names:
         print(f"   Generic names: {fda_generic_names[:5]}...")
@@ -326,126 +325,15 @@ def generate_company_swot_analysis(
         mcp_funcs=mcp_funcs
     )
 
-    # Adapt comprehensive pipeline output to SWOT expected format
-    clinical_data = {
-        'total_trials': raw_pipeline.get('total_active_trials', 0),
-        'phase_distribution': _extract_phase_counts(raw_pipeline.get('phase_summary', {})),
-        'status_distribution': {'Recruiting': raw_pipeline.get('total_active_trials', 0)},  # Active trials only
-        'therapeutic_areas': _extract_ta_conditions(raw_pipeline.get('therapeutic_areas', {})),
-        'lead_drugs': _extract_lead_drugs(raw_pipeline.get('drugs', {})),
-        'drugs_by_phase': _extract_drugs_by_phase(raw_pipeline.get('phase_summary', {})),
-        'notable_trials': [],  # Not needed for SWOT
-        'all_drugs': list(raw_pipeline.get('drugs', {}).keys()),
-        'total_enrollment': raw_pipeline.get('total_enrollment', 0),
-        'success': raw_pipeline.get('total_active_trials', 0) > 0
-    }
-
-    # Enrich FDA data with therapeutic areas from pipeline (when FDA pharm_class is empty)
-    # This uses actual clinical trial data instead of hardcoded patterns
-    if not fda_data.get('therapeutic_areas') and clinical_data.get('therapeutic_areas'):
-        pipeline_tas = clinical_data['therapeutic_areas']
-        # Use top therapeutic areas from pipeline as proxy for approved products
-        # This is data-driven: if company focuses on Oncology trials, their approved products likely are too
-        fda_data['therapeutic_areas'] = dict(list(pipeline_tas.items())[:3])  # Top 3 TAs
+    clinical_data = _clinical_data(raw_pipeline)
+    if not fda_data.get('therapeutic_areas') and clinical_data['therapeutic_areas']:
+        fda_data['therapeutic_areas'] = dict(list(clinical_data['therapeutic_areas'].items())[:3])
         print(f"   Enriched FDA data with {len(fda_data['therapeutic_areas'])} therapeutic areas from pipeline")
 
-    # Extract drug names from clinical pipeline for additional FDA/EMA lookups
-    drug_names = list(segment_drug_names)  # Start with segment drugs
-    lead_drugs = clinical_data.get('lead_drugs', [])
-    for drug in lead_drugs:
-        if isinstance(drug, dict) and drug.get('name'):
-            if drug['name'] not in drug_names:
-                drug_names.append(drug['name'])
-        elif isinstance(drug, str) and drug not in drug_names:
-            drug_names.append(drug)
-    # Also add all unique drugs (already cleaned + NON_DRUG_ITEMS filter)
-    for drug in clinical_data.get('all_drugs', []):
-        if drug and drug not in drug_names and drug.lower() not in NON_DRUG_ITEMS and len(drug) >= 3:
-            drug_names.append(drug)
-    print(f"   Total {len(drug_names)} drug names for EMA lookup: {drug_names[:10]}...")
-
-    # Resolve internal research codes to brand/trade names via CT.gov study details.
-    # Internal codes (BNT162b2, MEDI4736) often appear alongside their brand names
-    # in trial descriptions, e.g. "BNT162b2 [Comirnaty]". Resolving these enables
-    # FDA and EMA lookups that otherwise fail on alphanumeric codes.
-    INTERNAL_CODE_RE = re.compile(r'^[A-Z]{2,5}[-]?\d{3,}', re.IGNORECASE)
-    ctgov_search_fn = mcp_funcs.get('ctgov_search')
-    ctgov_get_study_fn = mcp_funcs.get('ctgov_get_study')
-    if ctgov_search_fn and ctgov_get_study_fn:
-        internal_codes = [
-            name for name in drug_names
-            if name and INTERNAL_CODE_RE.match(name) and len(name) >= 5
-        ]
-        if internal_codes:
-            print(f"   Resolving {len(internal_codes)} internal codes via CT.gov study details...")
-            for code in internal_codes[:3]:  # Limit to 3 codes to control API calls
-                try:
-                    # Find 1 trial for this code
-                    search_result = ctgov_search_fn(intervention=code, pageSize=1)
-                    search_text = str(search_result) if isinstance(search_result, str) else search_result.get('text', str(search_result))
-                    nct_ids = re.findall(r'NCT\d{8}', search_text)
-                    if not nct_ids:
-                        continue
-
-                    # Get study details (contains full text with brand name mentions)
-                    study_result = ctgov_get_study_fn(nctId=nct_ids[0])
-                    study_text = str(study_result) if isinstance(study_result, str) else study_result.get('text', str(study_result))
-
-                    # Pattern: CODE [BrandName] or CODE \[BrandName\] or CODE (BrandName)
-                    escaped_code = re.escape(code)
-                    brand_patterns = [
-                        re.compile(escaped_code + r'\s*(?:\\\[|\[|\()([A-Z][a-z]{2,}[a-z]*)(?:\\\]|\]|\))', re.IGNORECASE),
-                        re.compile(r'([A-Z][a-z]{2,}[a-z]*)\s*(?:\\\[|\[|\()' + escaped_code + r'(?:\\\]|\]|\))', re.IGNORECASE),
-                    ]
-                    for pat in brand_patterns:
-                        matches = pat.findall(study_text)
-                        for brand in matches:
-                            brand = brand.strip()
-                            # Validate: must be a plausible drug name (not common words)
-                            if (brand and len(brand) >= 4
-                                    and brand.lower() not in {'also', 'with', 'from', 'that', 'this', 'were', 'been', 'have', 'will', 'dose', 'each', 'after', 'prior'}
-                                    and brand not in drug_names):
-                                drug_names.insert(0, brand)
-                                print(f"   Resolved {code} → {brand}")
-                                break
-                        else:
-                            continue
-                        break  # Found a match from one pattern, move to next code
-                except Exception as e:
-                    print(f"   Warning: Failed to resolve {code}: {e}")
-                    continue
-
-    # Second-pass FDA lookup: if initial FDA search found few products (e.g., foreign filers
-    # with no XBRL segments), retry with pipeline-discovered drug names.
-    # This handles BioNTech-style companies where internal codes (BNT162b2) are only
-    # discoverable from CT.gov pipeline, not from SEC filings.
-    pipeline_new_names = [n for n in drug_names if n not in fda_search_names]
-    if fda_data.get('total_products', 0) < 2 and pipeline_new_names:
-        print(f"\n   Second-pass FDA lookup with {len(pipeline_new_names)} pipeline drug names...")
-        fda_data_2 = get_approved_products(company_name, drug_names=pipeline_new_names, mcp_funcs=mcp_funcs)
-        if fda_data_2.get('total_products', 0) > fda_data.get('total_products', 0):
-            # Merge new products into existing FDA data
-            existing_brands = {p.upper() for p in fda_data.get('product_names', [])}
-            for prod_name in fda_data_2.get('product_names', []):
-                if prod_name.upper() not in existing_brands:
-                    fda_data.setdefault('product_names', []).append(prod_name)
-            for gn in fda_data_2.get('generic_names', []):
-                if gn not in fda_data.get('generic_names', []):
-                    fda_data.setdefault('generic_names', []).append(gn)
-            for prod in fda_data_2.get('products', []):
-                fda_data.setdefault('products', []).append(prod)
-            # Update counts
-            fda_data['total_products'] = fda_data_2['total_products']
-            fda_data['total_brands'] = fda_data_2.get('total_brands', fda_data_2['total_products'])
-            if fda_data_2.get('drug_franchises'):
-                fda_data['drug_franchises'] = fda_data_2['drug_franchises']
-            if fda_data_2.get('franchise_names'):
-                fda_data['franchise_names'] = fda_data_2['franchise_names']
-            # Merge therapeutic areas
-            for ta, count in fda_data_2.get('therapeutic_areas', {}).items():
-                fda_data.setdefault('therapeutic_areas', {})[ta] = count
-            fda_product_names = fda_data.get('product_names', [])
-            print(f"   Second pass found {fda_data_2['total_products']} products → total {fda_data['total_products']}")
+    drug_names = _pipeline_names(filtered, clinical_data, mcp_funcs or {})
+    new_names = [name for name in drug_names if name not in fda_search_names]
+    _supplement_products(fda_data, company_name, new_names, mcp_funcs)
+    fda_product_names = fda_data.get('product_names', [])
 
     # Get Orange Book patent data for FDA products (small molecules only)
     if skip_patents:
@@ -556,12 +444,7 @@ def _build_bioclaw_mcp_funcs():
             clients[srv_name] = client
 
             for func_key, defaults in funcs.items():
-                def make_fn(c, t, d):
-                    def fn(**kw):
-                        merged = {**d, **kw}
-                        return c.call(t, **merged)
-                    return fn
-                mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
+                mcp_funcs[func_key] = partial(client.call, tool_name, **defaults)
         except Exception as e:
             print(f"  Warning: {srv_name} MCP not available: {e}")
 
@@ -574,11 +457,11 @@ if __name__ == "__main__":
 
     _cli_mcp_funcs, _cli_clients = _build_bioclaw_mcp_funcs()
 
-    result = generate_company_swot_analysis(company, mcp_funcs=_cli_mcp_funcs)
-
-    # Cleanup
-    for c in _cli_clients.values():
-        c.close()
+    try:
+        result = generate_company_swot_analysis(company, mcp_funcs=_cli_mcp_funcs)
+    finally:
+        for client in _cli_clients.values():
+            client.close()
 
     print(f"\n{'='*80}")
     print(f"SWOT Analysis Complete: {result['company_name']}")

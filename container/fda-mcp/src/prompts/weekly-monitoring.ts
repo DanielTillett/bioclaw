@@ -243,16 +243,9 @@ Format as readable bullet points and paragraphs, not as JSON or structured data.
 
 Execute each query sequentially and generate a comprehensive weekly pharmaceutical regulatory intelligence report.`;
 
-    // Build enhanced prompt with AI assistant guidance
-    const enhancedPrompt = this.buildEnhancedPrompt(
-      basePrompt,
-      this.getPrimarySearchType(),
-      this.getPromptSpecificExamples()
-    );
-
-    return this.createPromptResult(
+    return this.withExamples(
       `Enhanced Weekly Pharmaceutical Regulatory Intelligence Report for ${monitoringTarget}`,
-      enhancedPrompt
+      basePrompt
     );
   }
 

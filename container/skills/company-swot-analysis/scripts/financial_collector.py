@@ -53,109 +53,56 @@ def detect_company_region(company_name: str, mcp_funcs: dict[str, Any] | None = 
     if not mcp_funcs:
         return (None, None)
 
-    # Extract MCP functions
-    search_swiss_companies = mcp_funcs.get('eu_search_swiss')
-    search_uk_companies = mcp_funcs.get('eu_search_uk')
-    eu_search_companies = mcp_funcs.get('eu_search_companies')
-    search_japan_companies = mcp_funcs.get('asia_search_japan')
-    search_korea_companies = mcp_funcs.get('asia_search_korea')
-
-    # Try Swiss companies first (big pharma like Novartis, Roche)
-    try:
-        if search_swiss_companies:
-            swiss_result = search_swiss_companies(query=company_name, limit=5)
-        else:
-            swiss_result = None
-
-        if swiss_result and isinstance(swiss_result, dict) and swiss_result.get('data'):
-            companies = swiss_result['data']
-            name_lower = company_name.lower()
-            for company in companies:
-                company_name_result = company.get('legal_name', '') or company.get('name', '')
-                if name_lower in company_name_result.lower() or company_name_result.lower().startswith(name_lower.split()[0].lower()):
-                    print(f"   Found Swiss company: {company_name_result}")
-                    return ('CH', {'lei': company.get('lei'), 'name': company_name_result})
-    except LOOKUP_ERRORS as e:
-        print(f"   Swiss search failed: {e}")
-
-    # Try UK companies (AstraZeneca, GSK)
-    try:
-        if search_uk_companies:
-            uk_result = search_uk_companies(query=company_name, limit=5)
-        else:
-            uk_result = None
-
-        if uk_result and isinstance(uk_result, dict) and uk_result.get('data'):
-            companies = uk_result['data']
-            name_lower = company_name.lower()
-            for company in companies:
-                company_name_result = company.get('company_name', '') or company.get('name', '')
-                if name_lower in company_name_result.lower() or company_name_result.lower().startswith(name_lower.split()[0].lower()):
-                    print(f"   Found UK company: {company_name_result}")
-                    return ('UK', {'company_number': company.get('company_number'), 'name': company_name_result})
-    except LOOKUP_ERRORS as e:
-        print(f"   UK search failed: {e}")
-
-    # Try EU companies via GLEIF
-    try:
-        if eu_search_companies:
-            eu_result = eu_search_companies(query=company_name, limit=5)
-        else:
-            eu_result = None
-
-        if eu_result and isinstance(eu_result, dict) and eu_result.get('data'):
-            companies = eu_result['data']
-            name_lower = company_name.lower()
-            for company in companies:
-                company_name_result = company.get('legal_name', '') or company.get('name', '')
+    query = company_name.lower()
+    # Priority matters when a company appears in several registries.
+    for region, source, label, name_field, id_field in [
+        ('CH', 'eu_search_swiss', 'Swiss', 'legal_name', 'lei'),
+        ('UK', 'eu_search_uk', 'UK', 'company_name', 'company_number'),
+        ('EU', 'eu_search_companies', 'EU', 'legal_name', 'lei'),
+    ]:
+        search = mcp_funcs.get(source)
+        if not search:
+            continue
+        try:
+            result = search(query=company_name, limit=5)
+            if not isinstance(result, dict):
+                continue
+            for company in result.get('data') or []:
+                name = company.get(name_field) or company.get('name', '')
                 country = company.get('country', '')
-                # Skip US companies from GLEIF results
-                if (
-                    (country and country.upper() not in ('US', 'USA'))
-                    and (name_lower in company_name_result.lower() or company_name_result.lower().startswith(name_lower.split()[0].lower()))
-                ):
-                    print(f"   Found EU company: {company_name_result} ({country})")
-                    return ('EU', {'lei': company.get('lei'), 'name': company_name_result, 'country': country})
-    except LOOKUP_ERRORS as e:
-        print(f"   EU search failed: {e}")
+                if region == 'EU' and (not country or country.upper() in ('US', 'USA')):
+                    continue
+                if query in name.lower() or name.lower().startswith(query.split()[0]):
+                    details = {id_field: company.get(id_field), 'name': name}
+                    suffix = ''
+                    if region == 'EU':
+                        details['country'] = country
+                        suffix = f" ({country})"
+                    print(f"   Found {label} company: {name}{suffix}")
+                    return region, details
+        except LOOKUP_ERRORS as exc:
+            print(f"   {label} search failed: {exc}")
 
-    # Try Japan (Takeda, Astellas, Daiichi Sankyo)
-    try:
-        if search_japan_companies:
-            japan_result = search_japan_companies(query=company_name, limit=5)
-        else:
-            japan_result = None
-
-        if japan_result and isinstance(japan_result, dict) and japan_result.get('data'):
-            companies = japan_result['data']
-            name_lower = company_name.lower()
-            for company in companies:
-                company_name_en = company.get('company_name_en', '') or ''
-                company_name_jp = company.get('company_name', '') or ''
-                if name_lower in company_name_en.lower() or name_lower in company_name_jp.lower():
-                    print(f"   Found Japanese company: {company_name_en or company_name_jp}")
-                    return ('JP', {'edinet_code': company.get('edinet_code'), 'name': company_name_en or company_name_jp, 'ticker': company.get('securities_code')})
-    except LOOKUP_ERRORS as e:
-        print(f"   Japan search failed: {e}")
-
-    # Try Korea (Samsung Biologics, Celltrion)
-    try:
-        if search_korea_companies:
-            korea_result = search_korea_companies(query=company_name, limit=5)
-        else:
-            korea_result = None
-
-        if korea_result and isinstance(korea_result, dict) and korea_result.get('data'):
-            companies = korea_result['data']
-            name_lower = company_name.lower()
-            for company in companies:
-                company_name_en = company.get('corp_name_eng', '') or ''
-                company_name_kr = company.get('corp_name', '') or ''
-                if name_lower in company_name_en.lower() or name_lower in company_name_kr.lower():
-                    print(f"   Found Korean company: {company_name_en or company_name_kr}")
-                    return ('KR', {'corp_code': company.get('corp_code'), 'name': company_name_en or company_name_kr, 'ticker': company.get('stock_code')})
-    except LOOKUP_ERRORS as e:
-        print(f"   Korea search failed: {e}")
+    for region, source, country, label, english, local, identifier, ticker in [
+        ('JP', 'asia_search_japan', 'Japan', 'Japanese', 'company_name_en', 'company_name', 'edinet_code', 'securities_code'),
+        ('KR', 'asia_search_korea', 'Korea', 'Korean', 'corp_name_eng', 'corp_name', 'corp_code', 'stock_code'),
+    ]:
+        search = mcp_funcs.get(source)
+        if not search:
+            continue
+        try:
+            result = search(query=company_name, limit=5)
+            if not isinstance(result, dict):
+                continue
+            for company in result.get('data') or []:
+                english_name = company.get(english) or ''
+                local_name = company.get(local) or ''
+                if query in english_name.lower() or query in local_name.lower():
+                    name = english_name or local_name
+                    print(f"   Found {label} company: {name}")
+                    return region, {identifier: company.get(identifier), 'name': name, 'ticker': company.get(ticker)}
+        except LOOKUP_ERRORS as exc:
+            print(f"   {country} search failed: {exc}")
 
     return (None, None)
 

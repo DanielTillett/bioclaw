@@ -10,6 +10,7 @@ resolving D-codes to tree numbers, and mapping tree prefixes to therapeutic area
 
 import json
 import os
+from collections import Counter
 import re
 from typing import Tuple, Optional
 
@@ -257,84 +258,29 @@ _TA_SUBTYPES = {
 # =============================================================================
 
 def classify_therapeutic_area(condition: str) -> Tuple[str, Optional[str]]:
-    """
-    Map a condition string to a therapeutic area and optional subtype.
-
-    Uses keyword-stem matching (Tier 2 fallback). For MeSH-based classification
-    of entire trials, use classify_trial_therapeutic_area() instead.
-
-    Args:
-        condition: Condition string (e.g., "Type 2 Diabetes Mellitus")
-
-    Returns:
-        Tuple of (therapeutic_area, subtype)
-    """
-    if not condition:
-        return ('Other', None)
-
-    condition_lower = condition.lower().strip()
-
-    for ta_name, stems in _TA_KEYWORD_STEMS:
-        for stem in stems:
-            if stem in condition_lower:
-                subtype = _classify_subtype(condition_lower, ta_name)
-                return (ta_name, subtype)
-
-    return ('Other', None)
+    text = (condition or '').strip().lower()
+    for area, stems in _TA_KEYWORD_STEMS:
+        if any(stem in text for stem in stems):
+            return area, _classify_subtype(text, area)
+    return 'Other', None
 
 
 def classify_trial_therapeutic_area(trial_text: str) -> str:
-    """
-    Classify a trial's primary therapeutic area using MeSH codes first,
-    keyword-stem fallback second.
-
-    This is the preferred classification method — it uses structured MeSH D-codes
-    from CT.gov's MeSH Terms section, which are more reliable than keyword matching.
-
-    Args:
-        trial_text: Full trial markdown from CT.gov get_study()
-
-    Returns:
-        Primary therapeutic area string (e.g., "Oncology")
-    """
-    # TIER 1: Extract MeSH D-codes and look them up
-    d_codes = _extract_mesh_codes(trial_text)
-    ta_votes = {}
-    for code in d_codes:
-        ta = _MESH_TO_TA.get(code)
-        if ta:
-            ta_votes[ta] = ta_votes.get(ta, 0) + 1
-
-    if ta_votes:
-        # Return the TA with the most MeSH term votes
-        return max(ta_votes, key=ta_votes.get)
-
-    # TIER 2: Fallback to keyword-stem matching on condition strings
-    conditions = extract_conditions_from_trial(trial_text)
-    return get_primary_therapeutic_area(conditions)
+    votes = Counter(_MESH_TO_TA.get(code) for code in _extract_mesh_codes(trial_text))
+    votes.pop(None, None)
+    if votes:
+        return votes.most_common(1)[0][0]
+    return get_primary_therapeutic_area(extract_conditions_from_trial(trial_text))
 
 
 def classify_conditions(conditions: list) -> dict:
-    """Classify multiple conditions and aggregate by therapeutic area."""
-    ta_counts = {}
-    for condition in conditions:
-        ta, _ = classify_therapeutic_area(condition)
-        ta_counts[ta] = ta_counts.get(ta, 0) + 1
-    return ta_counts
+    return dict(Counter(classify_therapeutic_area(item)[0] for item in conditions))
 
 
 def get_primary_therapeutic_area(conditions: list) -> str:
-    """Get the primary (most common) therapeutic area from a list of conditions."""
-    if not conditions:
-        return 'Other'
-
-    ta_counts = classify_conditions(conditions)
-    sorted_tas = sorted(ta_counts.items(), key=lambda x: x[1], reverse=True)
-
-    for ta, count in sorted_tas:
-        if ta != 'Other':
-            return ta
-    return 'Other'
+    counts = classify_conditions(conditions or [])
+    counts.pop('Other', None)
+    return max(counts, key=counts.get, default='Other')
 
 
 def extract_conditions_from_trial(trial_markdown: str) -> list:
@@ -407,17 +353,9 @@ def _extract_mesh_codes(trial_text: str) -> list:
 
 
 def _classify_subtype(condition_lower: str, ta_name: str) -> Optional[str]:
-    """Classify into a subtype within a therapeutic area."""
-    valid_subtypes = _TA_SUBTYPES.get(ta_name, [])
-    if not valid_subtypes:
-        return None
-
-    for subtype in valid_subtypes:
-        keywords = _SUBTYPE_KEYWORDS.get(subtype)
-        if keywords:
-            for keyword in keywords:
-                if keyword in condition_lower:
-                    return subtype
+    for subtype in _TA_SUBTYPES.get(ta_name, []):
+        if any(word in condition_lower for word in _SUBTYPE_KEYWORDS.get(subtype, [])):
+            return subtype
     return None
 
 

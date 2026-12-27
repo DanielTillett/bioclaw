@@ -1,288 +1,145 @@
-"""
-Company analysis utilities for competitive positioning.
+"""Attribute drugs and active trials to companies for the landscape report."""
 
-Provides functions to:
-- Aggregate drugs by company
-- Track company pipeline depth
-- Attribute acquisitions and partnerships
-- Generate company competitive positioning
-"""
-
-from typing import Dict, Any, List
+import re
 from collections import defaultdict
+from typing import Any, Dict, List
+
+_ACTIVE = {'recruiting', 'active_not_recruiting', 'not_yet_recruiting'}
+_PORTFOLIO_STATUSES = _ACTIVE | {'enrolling_by_invitation'}
+_SPONSOR = re.compile(r'\*\*Lead Sponsor:\*\*\s*(.+?)(?:\s*\([^)]+\))?(?:\n|$)')
+_SUFFIXES = (
+    ' Inc.',
+    ' Inc',
+    ' LLC',
+    ' Ltd.',
+    ' Ltd',
+    ' GmbH',
+    ' S.A.',
+    ' plc',
+    ' (UK)',
+    ' (US)',
+    ' Corporation',
+    ' Corp.',
+    ' Corp',
+    ' Co.',
+    ' Co',
+    ' Limited',
+    ' Pharmaceuticals',
+    ' Pharma',
+)
 
 
-def extract_company_from_drug(drug: Dict, regulatory_data: Dict = None, trial_data: Dict = None, get_study_func=None) -> str:
-    """
-    Extract company name from drug data, with multiple fallbacks.
+def _sponsors(trials, get_study, *, identify=False):
+    statuses = _ACTIVE if identify else _PORTFOLIO_STATUSES
+    for trial in trials:
+        identifier = trial.get('nct_id')
+        if trial.get('status', '').lower() not in statuses or (identify and not identifier):
+            continue
+        try:
+            sponsor = extract_sponsor_from_study(get_study(nctId=identifier))
+        except Exception:
+            continue
+        if sponsor and (not identify or sponsor != 'Unknown'):
+            yield clean_company_name(sponsor), trial.get('phase', 'Unknown')
 
-    Priority order:
-    1. EMA regulatory data (has company field)
-    2. FDA regulatory data (manufacturer)
-    3. Trial sponsor (lead sponsor from clinical trials - requires get_study_func)
-    4. "Unknown"
 
-    Args:
-        drug: Drug dict with drug_name, drugbank_id
-        regulatory_data: Optional regulatory data for company attribution
-        trial_data: Optional trial data dict with trials list
-        get_study_func: Optional get_study function to fetch detailed trial info for sponsor
-
-    Returns:
-        Company name or "Unknown"
-    """
-    # Try EMA first (most complete company data)
-    if regulatory_data:
-        ema_status = regulatory_data.get('ema_status', {})
-        company = ema_status.get('company')
-        if company and company != 'Unknown' and company is not None:
-            return clean_company_name(company)
-
-        # Try FDA manufacturer
-        fda_status = regulatory_data.get('fda_status', {})
-        manufacturer = fda_status.get('manufacturer')
-        if manufacturer and manufacturer != 'Unknown' and manufacturer is not None:
-            return clean_company_name(manufacturer)
-
-    # Try trial sponsor as fallback (requires get_study API call)
-    # OPTIMIZED: Only fetch first active trial, not 3
-    if trial_data and 'trials' in trial_data and get_study_func:
-        # Find first active trial (recruiting or active_not_recruiting)
-        active_statuses = ['recruiting', 'active_not_recruiting', 'not_yet_recruiting']
-
-        for trial in trial_data['trials'][:10]:  # Check up to 10 to find 1 active
-            nct_id = trial.get('nct_id')
-            status = trial.get('status', '').lower()
-
-            if not nct_id or status not in active_statuses:
-                continue
-
-            try:
-                # Fetch detailed trial info to get sponsor
-                study_data = get_study_func(nctId=nct_id)
-                sponsor = extract_sponsor_from_study(study_data)
-
-                if sponsor and sponsor not in ['Unknown', None, '']:
-                    return clean_company_name(sponsor)
-            except:
-                continue  # Skip if API call fails, try next trial
-
-    # Fallback to "Unknown" if no company found
-    return "Unknown"
+def extract_company_from_drug(
+    drug: Dict, regulatory_data: Dict = None, trial_data: Dict = None, get_study_func=None
+) -> str:
+    for source, field in (('ema_status', 'company'), ('fda_status', 'manufacturer')):
+        value = (regulatory_data or {}).get(source, {}).get(field)
+        if value and value != 'Unknown':
+            return clean_company_name(value)
+    if trial_data and get_study_func:
+        sponsors = _sponsors(trial_data.get('trials', [])[:10], get_study_func, identify=True)
+        return next((company for company, _ in sponsors), 'Unknown')
+    return 'Unknown'
 
 
 def extract_sponsor_from_study(study_data: str) -> str:
-    """
-    Extract lead sponsor from get_study() markdown output.
-
-    Args:
-        study_data: Markdown string from get_study()
-
-    Returns:
-        Lead sponsor name or None
-    """
-    import re
-
-    if not isinstance(study_data, str):
-        return None
-
-    # Pattern: **Lead Sponsor:** Eli Lilly and Company (Industry)
-    sponsor_match = re.search(r'\*\*Lead Sponsor:\*\*\s*(.+?)(?:\s*\([^)]+\))?(?:\n|$)', study_data)
-    if sponsor_match:
-        return sponsor_match.group(1).strip()
-
-    return None
+    match = _SPONSOR.search(study_data) if isinstance(study_data, str) else None
+    return match[1].strip() if match else None
 
 
 def clean_company_name(company: str) -> str:
-    """
-    Clean and standardize company names by removing common suffixes.
-
-    Args:
-        company: Raw company name
-
-    Returns:
-        Cleaned company name
-    """
     if not company or company.lower() == 'unknown':
-        return "Unknown"
-
-    # Remove common suffixes
-    company = company.strip()
-    suffixes = [
-        ' Inc.', ' Inc', ' LLC', ' Ltd.', ' Ltd', ' GmbH', ' S.A.', ' plc',
-        ' (UK)', ' (US)', ' Corporation', ' Corp.', ' Corp', ' Co.', ' Co',
-        ' Limited', ' Pharmaceuticals', ' Pharma'
-    ]
-
-    for suffix in suffixes:
-        if company.endswith(suffix):
-            company = company[:-len(suffix)].strip()
-            break  # Only remove one suffix
-
-    return company
+        return 'Unknown'
+    name = company.strip()
+    suffix = next((s for s in _SUFFIXES if name.endswith(s)), '')
+    return name.removesuffix(suffix).strip()
 
 
-def aggregate_by_company(
-    drugs: List[Dict],
-    regulatory_batch: Dict = None,
-    trials_by_drug: Dict = None,
-    get_study_func=None
-) -> Dict[str, Any]:
-    """
-    Aggregate drugs by company/sponsor.
-
-    Args:
-        drugs: List of drug dicts
-        regulatory_batch: Optional regulatory data for company attribution
-        trials_by_drug: Optional trials data for pipeline depth
-        get_study_func: Optional get_study function for fetching detailed trial info
-
-    Returns:
-        dict with company_portfolios, summary statistics
-    """
-    company_portfolios = defaultdict(lambda: {
+def _portfolio():
+    return {
         'drugs': [],
         'total_drugs': 0,
         'approved_drugs': 0,
         'investigational_drugs': 0,
         'total_trials': 0,
-        'phase_distribution': defaultdict(int)
-    })
-
-    # Build regulatory lookup
-    regulatory_lookup = {}
-    if regulatory_batch and 'regulatory_data' in regulatory_batch:
-        for reg_data in regulatory_batch['regulatory_data']:
-            drug_name = reg_data.get('drug_name')
-            if drug_name:
-                regulatory_lookup[drug_name] = reg_data
-
-    # Aggregate drugs by company
-    for drug in drugs:
-        drug_name = drug.get('drug_name', '')
-        reg_data = regulatory_lookup.get(drug_name)
-        trial_data = trials_by_drug.get(drug_name) if trials_by_drug else None
-
-        company = extract_company_from_drug(drug, reg_data, trial_data, get_study_func)
-
-        # Add drug to company portfolio
-        company_portfolios[company]['drugs'].append({
-            'drug_name': drug_name,
-            'drugbank_id': drug.get('drugbank_id'),
-            'groups': drug.get('groups', []),
-            'indication': drug.get('indication', 'Not specified')
-        })
-
-        company_portfolios[company]['total_drugs'] += 1
-
-        # Count approved vs investigational
-        groups = [g.lower() for g in drug.get('groups', [])]
-        if 'approved' in groups:
-            company_portfolios[company]['approved_drugs'] += 1
-        elif 'investigational' in groups:
-            company_portfolios[company]['investigational_drugs'] += 1
-
-        # Add trial data if available - ONLY count trials where company is lead sponsor
-        if trials_by_drug and drug_name in trials_by_drug and get_study_func:
-            trial_info = trials_by_drug[drug_name]
-
-            # Filter trials: only count active trials where this company is the lead sponsor
-            active_statuses = ['recruiting', 'active_not_recruiting', 'not_yet_recruiting', 'enrolling_by_invitation']
-
-            for trial in trial_info.get('trials', []):
-                nct_id = trial.get('nct_id')
-                status = trial.get('status', '').lower()
-
-                # Skip inactive trials
-                if status not in active_statuses:
-                    continue
-
-                # Fetch detailed trial info to verify sponsor
-                try:
-                    study_data = get_study_func(nctId=nct_id)
-                    trial_sponsor = extract_sponsor_from_study(study_data)
-
-                    # Clean sponsor name for comparison
-                    trial_sponsor_clean = clean_company_name(trial_sponsor) if trial_sponsor else None
-
-                    # Only count if this company is the lead sponsor
-                    if trial_sponsor_clean == company:
-                        company_portfolios[company]['total_trials'] += 1
-                        phase = trial.get('phase', 'Unknown')
-                        company_portfolios[company]['phase_distribution'][phase] += 1
-                except:
-                    continue  # Skip if API call fails
-
-    # Convert to regular dict and sort by total drugs
-    company_portfolios_dict = dict(company_portfolios)
-
-    # Sort companies by pipeline depth (total drugs + trials)
-    sorted_companies = sorted(
-        company_portfolios_dict.items(),
-        key=lambda x: (x[1]['total_drugs'], x[1]['total_trials']),
-        reverse=True
-    )
-
-    return {
-        'company_portfolios': dict(sorted_companies),
-        'summary': {
-            'total_companies': len(company_portfolios_dict),
-            'companies_with_approved': sum(
-                1 for p in company_portfolios_dict.values() if p['approved_drugs'] > 0
-            ),
-            'companies_with_investigational': sum(
-                1 for p in company_portfolios_dict.values() if p['investigational_drugs'] > 0
-            )
-        }
+        'phase_distribution': defaultdict(int),
     }
 
 
+def aggregate_by_company(
+    drugs: List[Dict], regulatory_batch: Dict = None, trials_by_drug: Dict = None, get_study_func=None
+) -> Dict[str, Any]:
+    records = (regulatory_batch or {}).get('regulatory_data', [])
+    approvals = {row['drug_name']: row for row in records if row.get('drug_name')}
+    portfolios = defaultdict(_portfolio)
+    for drug in drugs:
+        name = drug.get('drug_name', '')
+        trials = (trials_by_drug or {}).get(name)
+        company = extract_company_from_drug(drug, approvals.get(name), trials, get_study_func)
+        entry = portfolios[company]
+        groups = drug.get('groups', [])
+        entry['drugs'].append(
+            {
+                'drug_name': name,
+                'drugbank_id': drug.get('drugbank_id'),
+                'groups': groups,
+                'indication': drug.get('indication', 'Not specified'),
+            }
+        )
+        entry['total_drugs'] += 1
+        labels = {g.lower() for g in groups}
+        for status in ('approved', 'investigational'):
+            if status in labels:
+                entry[status + '_drugs'] += 1
+                break
+        if trials and get_study_func:
+            for sponsor, phase in _sponsors(trials.get('trials', []), get_study_func):
+                if sponsor == company:
+                    entry['total_trials'] += 1
+                    entry['phase_distribution'][phase] += 1
+
+    def rank(company):
+        row = portfolios[company]
+        return row['total_drugs'], row['total_trials']
+
+    ordered = {c: portfolios[c] for c in sorted(portfolios, key=rank, reverse=True)}
+    summary = {'total_companies': len(ordered)}
+    for status in ('approved', 'investigational'):
+        summary['companies_with_' + status] = sum(p[status + '_drugs'] > 0 for p in ordered.values())
+    return {'company_portfolios': ordered, 'summary': summary}
+
+
 def get_top_companies(company_aggregation: Dict, top_n: int = 10) -> List[Dict[str, Any]]:
-    """
-    Get top companies by pipeline depth.
-
-    Args:
-        company_aggregation: Output from aggregate_by_company
-        top_n: Number of top companies to return
-
-    Returns:
-        List of top company portfolios
-    """
-    company_portfolios = company_aggregation['company_portfolios']
-
-    top_companies = []
-    for company, portfolio in list(company_portfolios.items())[:top_n]:
-        top_companies.append({
-            'company': company,
-            'total_drugs': portfolio['total_drugs'],
-            'approved': portfolio['approved_drugs'],
-            'investigational': portfolio['investigational_drugs'],
-            'total_trials': portfolio['total_trials'],
-            'leading_phase': get_leading_phase(portfolio['phase_distribution'])
-        })
-
-    return top_companies
+    entries = company_aggregation['company_portfolios'].items()
+    return [
+        {
+            'company': name,
+            'total_drugs': row['total_drugs'],
+            'approved': row['approved_drugs'],
+            'investigational': row['investigational_drugs'],
+            'total_trials': row['total_trials'],
+            'leading_phase': get_leading_phase(row['phase_distribution']),
+        }
+        for name, row in list(entries)[:top_n]
+    ]
 
 
 def get_leading_phase(phase_distribution: Dict[str, int]) -> str:
-    """
-    Get the most advanced phase in a company's pipeline.
-
-    Args:
-        phase_distribution: Dict of phase -> count
-
-    Returns:
-        Leading phase name
-    """
     if not phase_distribution:
-        return "Unknown"
-
-    # Priority order for phases
-    phase_priority = ['Phase 4', 'Phase 3', 'Phase 2', 'Phase 1', 'Early Phase 1']
-
-    for phase in phase_priority:
-        if phase_distribution.get(phase, 0) > 0:
-            return phase
-
-    return "Not Applicable"
+        return 'Unknown'
+    phases = ('Phase 4', 'Phase 3', 'Phase 2', 'Phase 1', 'Early Phase 1')
+    return next((p for p in phases if phase_distribution.get(p, 0) > 0), 'Not Applicable')

@@ -2,12 +2,12 @@ import fs from 'fs';
 import path from 'path';
 
 import { DATA_DIR, IPC_POLL_INTERVAL } from './config.js';
-import { AvailableGroup } from './container-runner.js';
+import type { AvailableGroup } from './container-runner.js';
 import { createTask, deleteTask, getTaskById, updateTask } from './db.js';
 import { isValidGroupFolder } from './group-folder.js';
 import { logger } from './logger.js';
 import { nextScheduledTime } from './schedule.js';
-import { RegisteredGroup } from './types.js';
+import type { RegisteredGroup, ScheduledTask } from './types.js';
 
 export interface IpcDeps {
   sendMessage: (jid: string, text: string) => Promise<void>;
@@ -23,401 +23,270 @@ export interface IpcDeps {
   ) => void;
 }
 
-let ipcWatcherRunning = false;
+interface TaskRequest {
+  type: string;
+  taskId?: string;
+  prompt?: string;
+  schedule_type?: string;
+  schedule_value?: string;
+  context_mode?: string;
+  groupFolder?: string;
+  chatJid?: string;
+  targetJid?: string;
+  jid?: string;
+  name?: string;
+  folder?: string;
+  trigger?: string;
+  requiresTrigger?: boolean;
+  containerConfig?: RegisteredGroup['containerConfig'];
+}
 
-export function startIpcWatcher(deps: IpcDeps): void {
-  if (ipcWatcherRunning) {
-    logger.debug('IPC watcher already running, skipping duplicate start');
-    return;
-  }
-  ipcWatcherRunning = true;
+interface MessageRequest {
+  type: string;
+  chatJid: string;
+  text: string;
+  sender?: string;
+}
 
-  const ipcBaseDir = path.join(DATA_DIR, 'ipc');
-  fs.mkdirSync(ipcBaseDir, { recursive: true });
-
-  const processIpcFiles = async () => {
-    // Scan all group IPC directories (identity determined by directory)
-    let groupFolders: string[];
-    try {
-      groupFolders = fs.readdirSync(ipcBaseDir).filter((f) => {
-        const stat = fs.statSync(path.join(ipcBaseDir, f));
-        return stat.isDirectory() && f !== 'errors';
-      });
-    } catch (err) {
-      logger.error({ err }, 'Error reading IPC base directory');
-      setTimeout(processIpcFiles, IPC_POLL_INTERVAL);
-      return;
-    }
-
-    const registeredGroups = deps.registeredGroups();
-
-    // Build folder→isMain lookup from registered groups
-    const folderIsMain = new Map<string, boolean>();
-    for (const group of Object.values(registeredGroups)) {
-      if (group.isMain) folderIsMain.set(group.folder, true);
-    }
-
-    for (const sourceGroup of groupFolders) {
-      const isMain = folderIsMain.get(sourceGroup) === true;
-      const messagesDir = path.join(ipcBaseDir, sourceGroup, 'messages');
-      const tasksDir = path.join(ipcBaseDir, sourceGroup, 'tasks');
-
-      // Process messages from this group's IPC directory
+async function drain<T>(
+  root: string,
+  sourceGroup: string,
+  kind: 'messages' | 'tasks',
+  handle: (data: T) => Promise<void>,
+): Promise<void> {
+  const directory = path.join(root, sourceGroup, kind);
+  try {
+    if (!fs.existsSync(directory)) return;
+    for (const file of fs.readdirSync(directory)) {
+      if (!file.endsWith('.json')) continue;
+      const filename = path.join(directory, file);
       try {
-        if (fs.existsSync(messagesDir)) {
-          const messageFiles = fs
-            .readdirSync(messagesDir)
-            .filter((f) => f.endsWith('.json'));
-          for (const file of messageFiles) {
-            const filePath = path.join(messagesDir, file);
-            try {
-              const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-              if (data.type === 'message' && data.chatJid && data.text) {
-                // Authorization: verify this group can send to this chatJid
-                const targetGroup = registeredGroups[data.chatJid];
-                if (
-                  isMain ||
-                  (targetGroup && targetGroup.folder === sourceGroup)
-                ) {
-                  // Prefix sender identity for non-Telegram channels
-                  const text =
-                    data.sender && !data.chatJid.startsWith('tg:')
-                      ? `[${data.sender}] ${data.text}`
-                      : data.text;
-                  await deps.sendMessage(data.chatJid, text);
-                  logger.info(
-                    { chatJid: data.chatJid, sourceGroup, sender: data.sender },
-                    'IPC message accepted by channel',
-                  );
-                } else {
-                  logger.warn(
-                    { chatJid: data.chatJid, sourceGroup },
-                    'Unauthorized IPC message attempt blocked',
-                  );
-                }
-              }
-              fs.unlinkSync(filePath);
-            } catch (err) {
-              logger.error(
-                { file, sourceGroup, err },
-                'Error processing IPC message',
-              );
-              const errorDir = path.join(ipcBaseDir, 'errors');
-              fs.mkdirSync(errorDir, { recursive: true });
-              fs.renameSync(
-                filePath,
-                path.join(errorDir, `${sourceGroup}-${file}`),
-              );
-            }
-          }
-        }
+        await handle(JSON.parse(fs.readFileSync(filename, 'utf8')));
+        fs.unlinkSync(filename);
       } catch (err) {
         logger.error(
-          { err, sourceGroup },
-          'Error reading IPC messages directory',
+          { file, sourceGroup, kind, err },
+          'Error processing IPC file',
         );
-      }
-
-      // Process tasks from this group's IPC directory
-      try {
-        if (fs.existsSync(tasksDir)) {
-          const taskFiles = fs
-            .readdirSync(tasksDir)
-            .filter((f) => f.endsWith('.json'));
-          for (const file of taskFiles) {
-            const filePath = path.join(tasksDir, file);
-            try {
-              const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-              // Pass source group identity to processTaskIpc for authorization
-              await processTaskIpc(data, sourceGroup, isMain, deps);
-              fs.unlinkSync(filePath);
-            } catch (err) {
-              logger.error(
-                { file, sourceGroup, err },
-                'Error processing IPC task',
-              );
-              const errorDir = path.join(ipcBaseDir, 'errors');
-              fs.mkdirSync(errorDir, { recursive: true });
-              fs.renameSync(
-                filePath,
-                path.join(errorDir, `${sourceGroup}-${file}`),
-              );
-            }
-          }
-        }
-      } catch (err) {
-        logger.error({ err, sourceGroup }, 'Error reading IPC tasks directory');
+        const errors = path.join(root, 'errors');
+        fs.mkdirSync(errors, { recursive: true });
+        fs.renameSync(filename, path.join(errors, `${sourceGroup}-${file}`));
       }
     }
+  } catch (err) {
+    logger.error({ sourceGroup, kind, err }, 'Error reading IPC directory');
+  }
+}
 
-    setTimeout(processIpcFiles, IPC_POLL_INTERVAL);
+async function scan(root: string, deps: IpcDeps): Promise<void> {
+  const folders = fs
+    .readdirSync(root)
+    .filter(
+      (name) =>
+        name !== 'errors' && fs.statSync(path.join(root, name)).isDirectory(),
+    );
+  const groups = deps.registeredGroups();
+  // Only the source directory and host registrations establish authority.
+  const mainFolders = new Set(
+    Object.values(groups)
+      .filter((g) => g.isMain)
+      .map((g) => g.folder),
+  );
+  for (const source of folders) {
+    const main = mainFolders.has(source);
+    await drain<MessageRequest>(
+      root,
+      source,
+      'messages',
+      async ({ type, chatJid, text, sender }) => {
+        if (type !== 'message' || !chatJid || !text) return;
+        if (!main && groups[chatJid]?.folder !== source) {
+          logger.warn(
+            { chatJid, sourceGroup: source },
+            'Unauthorized IPC message attempt blocked',
+          );
+          return;
+        }
+        const prefix =
+          sender && !chatJid.startsWith('tg:') ? `[${sender}] ` : '';
+        await deps.sendMessage(chatJid, prefix ? prefix + text : text);
+        logger.info(
+          { chatJid, sourceGroup: source, sender },
+          'IPC message accepted by channel',
+        );
+      },
+    );
+    await drain<TaskRequest>(root, source, 'tasks', (data) =>
+      processTaskIpc(data, source, main, deps),
+    );
+  }
+}
+
+let watching = false;
+
+export function startIpcWatcher(deps: IpcDeps): void {
+  if (watching) return;
+  const root = path.join(DATA_DIR, 'ipc');
+  fs.mkdirSync(root, { recursive: true });
+  watching = true;
+  const poll = async () => {
+    try {
+      await scan(root, deps);
+    } catch (err) {
+      logger.error({ err }, 'Error reading IPC base directory');
+    } finally {
+      setTimeout(poll, IPC_POLL_INTERVAL);
+    }
   };
-
-  processIpcFiles();
+  void poll();
   logger.info('IPC watcher started (per-group namespaces)');
 }
 
+function schedule(
+  data: TaskRequest,
+  sourceGroup: string,
+  isMain: boolean,
+  groups: Record<string, RegisteredGroup>,
+): void {
+  const { prompt, targetJid, schedule_type, schedule_value } = data;
+  if (!prompt || !targetJid || !schedule_type || !schedule_value) return;
+  const target = groups[targetJid];
+  if (!target || (!isMain && target.folder !== sourceGroup)) {
+    logger.warn(
+      { sourceGroup, targetJid },
+      'Cannot schedule task for this group',
+    );
+    return;
+  }
+  let next_run: string;
+  try {
+    next_run = nextScheduledTime(schedule_type, schedule_value);
+  } catch (err) {
+    logger.warn({ err, scheduleType: schedule_type }, 'Invalid task schedule');
+    return;
+  }
+  const id =
+    data.taskId ||
+    `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  createTask({
+    id,
+    group_folder: target.folder,
+    chat_jid: targetJid,
+    prompt,
+    schedule_type: schedule_type as ScheduledTask['schedule_type'],
+    schedule_value,
+    context_mode: data.context_mode === 'group' ? 'group' : 'isolated',
+    next_run,
+    status: 'active',
+    created_at: new Date().toISOString(),
+  });
+  logger.info(
+    { taskId: id, sourceGroup, targetFolder: target.folder },
+    'Task created via IPC',
+  );
+}
+
+function revise(task: ScheduledTask, data: TaskRequest): void {
+  const changes: Parameters<typeof updateTask>[1] = {};
+  if (data.prompt !== undefined) changes.prompt = data.prompt;
+  if (data.schedule_type !== undefined || data.schedule_value !== undefined) {
+    const {
+      schedule_type = task.schedule_type,
+      schedule_value = task.schedule_value,
+    } = data;
+    try {
+      changes.next_run = nextScheduledTime(schedule_type, schedule_value);
+    } catch (err) {
+      logger.warn({ taskId: task.id, err }, 'Invalid task schedule update');
+      return;
+    }
+    changes.schedule_type = schedule_type as ScheduledTask['schedule_type'];
+    changes.schedule_value = schedule_value;
+    if (task.status === 'completed') changes.status = 'active';
+  }
+  updateTask(task.id, changes);
+}
+
+function modify(data: TaskRequest, sourceGroup: string, isMain: boolean): void {
+  const { taskId, type } = data;
+  if (!taskId) return;
+  const task = getTaskById(taskId);
+  if (!task || (!isMain && task.group_folder !== sourceGroup)) {
+    logger.warn({ taskId, sourceGroup, type }, 'IPC task unavailable to group');
+    return;
+  }
+
+  switch (type) {
+    case 'cancel_task':
+      deleteTask(taskId);
+      break;
+    case 'update_task':
+      return revise(task, data);
+    case 'pause_task':
+      if (task.status !== 'active' || !task.next_run) return;
+      updateTask(taskId, { status: 'paused' });
+      break;
+    case 'resume_task':
+      if (task.status !== 'paused' || !task.next_run) return;
+      updateTask(taskId, { status: 'active' });
+      break;
+  }
+  logger.info({ taskId, sourceGroup, type }, 'Task changed via IPC');
+}
+
 export async function processTaskIpc(
-  data: {
-    type: string;
-    taskId?: string;
-    prompt?: string;
-    schedule_type?: string;
-    schedule_value?: string;
-    context_mode?: string;
-    groupFolder?: string;
-    chatJid?: string;
-    targetJid?: string;
-    // For register_group
-    jid?: string;
-    name?: string;
-    folder?: string;
-    trigger?: string;
-    requiresTrigger?: boolean;
-    containerConfig?: RegisteredGroup['containerConfig'];
-  },
-  sourceGroup: string, // Verified identity from IPC directory
-  isMain: boolean, // Verified from directory path
+  data: TaskRequest,
+  sourceGroup: string,
+  isMain: boolean,
   deps: IpcDeps,
 ): Promise<void> {
-  const registeredGroups = deps.registeredGroups();
-
+  const groups = deps.registeredGroups();
   switch (data.type) {
     case 'schedule_task':
-      if (
-        data.prompt &&
-        data.schedule_type &&
-        data.schedule_value &&
-        data.targetJid
-      ) {
-        // Resolve the target group from JID
-        const targetJid = data.targetJid as string;
-        const targetGroupEntry = registeredGroups[targetJid];
-
-        if (!targetGroupEntry) {
-          logger.warn(
-            { targetJid },
-            'Cannot schedule task: target group not registered',
-          );
-          break;
-        }
-
-        const targetFolder = targetGroupEntry.folder;
-
-        // Authorization: non-main groups can only schedule for themselves
-        if (!isMain && targetFolder !== sourceGroup) {
-          logger.warn(
-            { sourceGroup, targetFolder },
-            'Unauthorized schedule_task attempt blocked',
-          );
-          break;
-        }
-
-        const scheduleType = data.schedule_type as 'cron' | 'interval' | 'once';
-
-        let nextRun: string;
-        try {
-          nextRun = nextScheduledTime(scheduleType, data.schedule_value);
-        } catch (err) {
-          logger.warn({ err, scheduleType }, 'Invalid task schedule');
-          break;
-        }
-
-        const taskId =
-          data.taskId ||
-          `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        const contextMode =
-          data.context_mode === 'group' || data.context_mode === 'isolated'
-            ? data.context_mode
-            : 'isolated';
-        createTask({
-          id: taskId,
-          group_folder: targetFolder,
-          chat_jid: targetJid,
-          prompt: data.prompt,
-          schedule_type: scheduleType,
-          schedule_value: data.schedule_value,
-          context_mode: contextMode,
-          next_run: nextRun,
-          status: 'active',
-          created_at: new Date().toISOString(),
-        });
-        logger.info(
-          { taskId, sourceGroup, targetFolder, contextMode },
-          'Task created via IPC',
-        );
-      }
-      break;
-
-    case 'pause_task':
-      if (data.taskId) {
-        const task = getTaskById(data.taskId);
-        if (task && (isMain || task.group_folder === sourceGroup)) {
-          if (task.status !== 'active' || !task.next_run) break;
-          updateTask(data.taskId, { status: 'paused' });
-          logger.info(
-            { taskId: data.taskId, sourceGroup },
-            'Task paused via IPC',
-          );
-        } else {
-          logger.warn(
-            { taskId: data.taskId, sourceGroup },
-            'Unauthorized task pause attempt',
-          );
-        }
-      }
-      break;
-
-    case 'resume_task':
-      if (data.taskId) {
-        const task = getTaskById(data.taskId);
-        if (task && (isMain || task.group_folder === sourceGroup)) {
-          if (task.status !== 'paused' || !task.next_run) break;
-          updateTask(data.taskId, { status: 'active' });
-          logger.info(
-            { taskId: data.taskId, sourceGroup },
-            'Task resumed via IPC',
-          );
-        } else {
-          logger.warn(
-            { taskId: data.taskId, sourceGroup },
-            'Unauthorized task resume attempt',
-          );
-        }
-      }
-      break;
-
-    case 'cancel_task':
-      if (data.taskId) {
-        const task = getTaskById(data.taskId);
-        if (task && (isMain || task.group_folder === sourceGroup)) {
-          deleteTask(data.taskId);
-          logger.info(
-            { taskId: data.taskId, sourceGroup },
-            'Task cancelled via IPC',
-          );
-        } else {
-          logger.warn(
-            { taskId: data.taskId, sourceGroup },
-            'Unauthorized task cancel attempt',
-          );
-        }
-      }
-      break;
-
+      return schedule(data, sourceGroup, isMain, groups);
     case 'update_task':
-      if (data.taskId) {
-        const task = getTaskById(data.taskId);
-        if (!task) {
-          logger.warn(
-            { taskId: data.taskId, sourceGroup },
-            'Task not found for update',
-          );
-          break;
-        }
-        if (!isMain && task.group_folder !== sourceGroup) {
-          logger.warn(
-            { taskId: data.taskId, sourceGroup },
-            'Unauthorized task update attempt',
-          );
-          break;
-        }
-
-        const updates: Parameters<typeof updateTask>[1] = {};
-        if (data.prompt !== undefined) updates.prompt = data.prompt;
-        if (data.schedule_type !== undefined)
-          updates.schedule_type = data.schedule_type as
-            'cron' | 'interval' | 'once';
-        if (data.schedule_value !== undefined)
-          updates.schedule_value = data.schedule_value;
-
-        if (
-          data.schedule_type !== undefined ||
-          data.schedule_value !== undefined
-        ) {
-          const updated = { ...task, ...updates };
-          try {
-            if (task.status === 'completed') updates.status = 'active';
-            updates.next_run = nextScheduledTime(
-              updated.schedule_type,
-              updated.schedule_value,
-            );
-          } catch (err) {
-            logger.warn(
-              { err, taskId: task.id },
-              'Invalid task schedule update',
-            );
-            break;
-          }
-        }
-
-        updateTask(data.taskId, updates);
-        logger.info(
-          { taskId: data.taskId, sourceGroup, updates },
-          'Task updated via IPC',
-        );
-      }
-      break;
-
-    case 'refresh_groups':
-      // Only main group can request a refresh
-      if (isMain) {
-        logger.info(
-          { sourceGroup },
-          'Group metadata refresh requested via IPC',
-        );
-        await deps.syncGroups(true);
-        // Write updated snapshot immediately
-        const availableGroups = deps.getAvailableGroups();
-        deps.writeGroupsSnapshot(
-          sourceGroup,
-          true,
-          availableGroups,
-          new Set(Object.keys(registeredGroups)),
-        );
-      } else {
-        logger.warn(
-          { sourceGroup },
-          'Unauthorized refresh_groups attempt blocked',
-        );
-      }
-      break;
-
+    case 'pause_task':
+    case 'resume_task':
+    case 'cancel_task':
+      return modify(data, sourceGroup, isMain);
     case 'register_group':
-      // Only main group can register new groups
+    case 'refresh_groups':
       if (!isMain) {
         logger.warn(
-          { sourceGroup },
-          'Unauthorized register_group attempt blocked',
+          { sourceGroup, type: data.type },
+          'Unauthorized group operation blocked',
         );
-        break;
-      }
-      if (data.jid && data.name && data.folder && data.trigger) {
-        if (!isValidGroupFolder(data.folder)) {
-          logger.warn(
-            { sourceGroup, folder: data.folder },
-            'Invalid register_group request - unsafe folder name',
-          );
-          break;
-        }
-        // Defense in depth: agent cannot set isMain via IPC
-        deps.registerGroup(data.jid, {
-          name: data.name,
-          folder: data.folder,
-          trigger: data.trigger,
-          added_at: new Date().toISOString(),
-          containerConfig: data.containerConfig,
-          requiresTrigger: data.requiresTrigger,
-        });
-      } else {
-        logger.warn(
-          { data },
-          'Invalid register_group request - missing required fields',
-        );
+        return;
       }
       break;
-
     default:
       logger.warn({ type: data.type }, 'Unknown IPC task type');
+      return;
   }
+
+  if (data.type === 'refresh_groups') {
+    await deps.syncGroups(true);
+    deps.writeGroupsSnapshot(
+      sourceGroup,
+      true,
+      deps.getAvailableGroups(),
+      new Set(Object.keys(groups)),
+    );
+    return;
+  }
+
+  const { jid, name, folder, trigger, containerConfig, requiresTrigger } = data;
+  if (!jid || !name || !folder || !trigger || !isValidGroupFolder(folder)) {
+    logger.warn({ sourceGroup, folder }, 'Invalid register_group request');
+    return;
+  }
+  // Registration cannot grant main group privileges.
+  deps.registerGroup(jid, {
+    name,
+    folder,
+    trigger,
+    added_at: new Date().toISOString(),
+    containerConfig,
+    requiresTrigger,
+  });
 }

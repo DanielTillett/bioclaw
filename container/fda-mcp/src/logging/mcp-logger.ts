@@ -1,8 +1,3 @@
-/**
- * MCP 2025-06-18 compliant logging service
- * Implements logging utilities as per the specification
- */
-
 import { McpLogLevel } from '../types/index.js';
 
 export interface McpLogMessage {
@@ -21,191 +16,50 @@ export interface McpLoggerConfig {
  * MCP-compliant logging service that sends log notifications
  * following the 2025-06-18 specification
  */
+const levels: McpLogLevel[] = ['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug'];
+const sensitive = /^(password|token|secret|key|credential|authorization|cookie|session|api_?key|private_key|access_token|refresh_token)$/i;
+
+function redact(data: unknown): unknown {
+  if (!data || typeof data !== 'object') return data;
+  if (Array.isArray(data)) return data.map(redact);
+  return Object.fromEntries(Object.entries(data).map(([key, value]) =>
+    [key, sensitive.test(key) ? '[REDACTED]' : redact(value)]));
+}
+
 export class McpLogger {
-  private minimumLevel: McpLogLevel = 'info';
-  private loggerName?: string;
-  private rateLimitPerSecond = 10;
-  private lastSecond = 0;
+  private second = 0;
   private messagesThisSecond = 0;
-  private notificationCallback?: (message: McpLogMessage) => void;
+  private callback?: (message: McpLogMessage) => void;
+  private readonly settings: McpLoggerConfig;
 
-  // Syslog severity level mapping (RFC 5424)
-  private readonly levelPriority: Record<McpLogLevel, number> = {
-    emergency: 0,
-    alert: 1,
-    critical: 2,
-    error: 3,
-    warning: 4,
-    notice: 5,
-    info: 6,
-    debug: 7
-  };
+  constructor(config: McpLoggerConfig = { minimumLevel: 'info' }) { this.settings = { ...config }; }
+  setLevel(level: McpLogLevel) { this.settings.minimumLevel = level; }
+  setNotificationCallback(callback: (message: McpLogMessage) => void) { this.callback = callback; }
 
-  constructor(config?: McpLoggerConfig) {
-    if (config) {
-      this.minimumLevel = config.minimumLevel;
-      this.loggerName = config.loggerName;
-      this.rateLimitPerSecond = config.rateLimitPerSecond ?? 10;
-    }
-  }
-
-  /**
-   * Set the notification callback for sending log messages to MCP client
-   */
-  public setNotificationCallback(callback: (message: McpLogMessage) => void): void {
-    this.notificationCallback = callback;
-  }
-
-  /**
-   * Set minimum log level as per MCP specification
-   */
-  public setLevel(level: McpLogLevel): void {
-    this.minimumLevel = level;
-  }
-
-  /**
-   * Check if message should be logged based on level
-   */
-  private shouldLog(level: McpLogLevel): boolean {
-    return this.levelPriority[level] <= this.levelPriority[this.minimumLevel];
-  }
-
-  /**
-   * Rate limiting for log messages
-   */
-  private isRateLimited(): boolean {
-    const currentSecond = Math.floor(Date.now() / 1000);
-
-    if (currentSecond !== this.lastSecond) {
-      this.lastSecond = currentSecond;
+  private log(level: McpLogLevel, message: string, data?: unknown) {
+    const { minimumLevel, loggerName, rateLimitPerSecond = 10 } = this.settings;
+    if (levels.indexOf(level) > levels.indexOf(minimumLevel)) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (now !== this.second) {
       this.messagesThisSecond = 0;
+      this.second = now;
     }
-
-    if (this.messagesThisSecond >= this.rateLimitPerSecond) {
-      return true;
-    }
-
+    if (this.messagesThisSecond >= rateLimitPerSecond) return;
     this.messagesThisSecond++;
-    return false;
-  }
-
-  /**
-   * Send log message following MCP 2025-06-18 specification
-   */
-  private sendLogMessage(level: McpLogLevel, data: unknown): void {
-    if (!this.shouldLog(level)) {
-      return;
-    }
-
-    if (this.isRateLimited()) {
-      return;
-    }
-
-    const message: McpLogMessage = {
-      level,
-      data: this.sanitizeData(data)
-    };
-
-    if (this.loggerName) {
-      message.logger = this.loggerName;
-    }
-
-    if (this.notificationCallback) {
-      try {
-        this.notificationCallback(message);
-      } catch (error) {
-        // Avoid recursive logging errors
-        process.stderr.write(`Failed to send MCP log notification: ${String(error)}\n`);
-      }
+    try {
+      this.callback?.({ level, logger: loggerName, data: redact({ message, timestamp: new Date().toISOString(), ...data as object }) });
+    } catch (error) {
+      process.stderr.write(`Failed to send MCP log notification: ${error}\n`);
     }
   }
 
-  /**
-   * Sanitize data to remove sensitive information
-   */
-  private sanitizeData(data: unknown): unknown {
-    if (typeof data === 'object' && data !== null) {
-      const sanitized = { ...data as Record<string, unknown> };
-
-      // Remove common sensitive fields
-      const sensitiveFields = [
-        'password', 'token', 'secret', 'key', 'credential',
-        'authorization', 'cookie', 'session', 'apikey',
-        'private_key', 'access_token', 'refresh_token'
-      ];
-
-      for (const field of sensitiveFields) {
-        if (field in sanitized) {
-          sanitized[field] = '[REDACTED]';
-        }
-      }
-
-      // Recursively sanitize nested objects
-      for (const [key, value] of Object.entries(sanitized)) {
-        if (typeof value === 'object' && value !== null) {
-          sanitized[key] = this.sanitizeData(value);
-        }
-      }
-
-      return sanitized;
-    }
-
-    return data;
-  }
-
-  /**
-   * Error: Error conditions
-   */
-  public error(message: string, data?: unknown): void {
-    this.sendLogMessage('error', {
-      message,
-      timestamp: new Date().toISOString(),
-      ...data as object
-    });
-  }
-
-  /**
-   * Info: General informational messages
-   */
-  public info(message: string, data?: unknown): void {
-    this.sendLogMessage('info', {
-      message,
-      timestamp: new Date().toISOString(),
-      ...data as object
-    });
-  }
-
-  /**
-   * Debug: Detailed debugging information
-   */
-  public debug(message: string, data?: unknown): void {
-    this.sendLogMessage('debug', {
-      message,
-      timestamp: new Date().toISOString(),
-      ...data as object
-    });
-  }
-
-  /**
-   * Get logging statistics
-   */
-  public getStats(): {
-    minimumLevel: McpLogLevel;
-    rateLimitPerSecond: number;
-    messagesThisSecond: number;
-    loggerName?: string;
-  } {
-    return {
-      minimumLevel: this.minimumLevel,
-      rateLimitPerSecond: this.rateLimitPerSecond,
-      messagesThisSecond: this.messagesThisSecond,
-      loggerName: this.loggerName
-    };
+  info(message: string, data?: unknown) { this.log('info', message, data); }
+  error(message: string, data?: unknown) { this.log('error', message, data); }
+  debug(message: string, data?: unknown) { this.log('debug', message, data); }
+  getStats() {
+    const { minimumLevel, loggerName, rateLimitPerSecond = 10 } = this.settings;
+    return { minimumLevel, loggerName, rateLimitPerSecond, messagesThisSecond: this.messagesThisSecond };
   }
 }
 
-// Global MCP logger instance
-export const mcpLogger = new McpLogger({
-  minimumLevel: 'info',
-  loggerName: 'fda-mcp-server'
-});
+export const mcpLogger = new McpLogger({ minimumLevel: 'info', loggerName: 'fda-mcp-server' });

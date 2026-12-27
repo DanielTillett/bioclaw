@@ -4,6 +4,7 @@ Searches PubMed for safety-related publications and bioRxiv for recent preprints
 Classifies publications by type (case report, meta-analysis, review, etc.).
 """
 
+from collections import Counter
 from typing import Dict, Any, List
 import re
 from datetime import datetime, timedelta
@@ -23,160 +24,82 @@ PUB_TYPE_PATTERNS = {
 
 
 def _classify_publication_type(title: str, abstract: str = '') -> str:
-    """Classify publication type from title and abstract."""
-    text = (title + ' ' + abstract).lower()
-
-    # Check in priority order
-    for pub_type, patterns in PUB_TYPE_PATTERNS.items():
-        for pattern in patterns:
-            if pattern in text:
-                return pub_type
-
+    text = f'{title} {abstract}'.lower()
+    for category, phrases in PUB_TYPE_PATTERNS.items():
+        if any(phrase in text for phrase in phrases):
+            return category
     return 'other'
 
 
+def _markdown_records(text, preprint=False):
+    line = r'(.+?)(?:\n|$)'
+    fields = {'title': ('Title', line), 'authors': ('Authors?', line)}
+    if preprint:
+        fields.update(doi=('DOI', line), date=('Date', r'(\d{4}-\d{2}-\d{2})'), category=('Category', line))
+    else:
+        fields.update(journal=('Journal', line), year=('(?:Year|Date|Published?)', r'(\d{4})'))
+    for section in re.split(r'\n### \d+\.', text)[1:]:
+        record = {}
+        for key, (heading, pattern) in fields.items():
+            match = re.search(rf'\*\*{heading}:\*\*\s*{pattern}', section)
+            if match:
+                record[key] = int(match[1]) if key == 'year' else match[1].strip()
+        if not record.get('title'):
+            continue
+        if not preprint:
+            pmid = re.search(r'(?:PMID|PubMed ID)[:\s]*(\d+)', section)
+            if pmid:
+                record['pmid'] = pmid[1]
+        abstract = re.search(r'\*\*Abstract:\*\*\s*(.+?)(?:\n\n|\n\*\*|$)', section, re.DOTALL)
+        if abstract:
+            record['abstract'] = abstract[1].strip()[:500]
+        yield record
+
+
+def _rows(response, key):
+    if isinstance(response, dict):
+        response = response.get('results', response.get(key))
+    if isinstance(response, list):
+        yield from (item for item in response if isinstance(item, dict))
+
+
+def _article(item):
+    authors = item.get('authors', '')
+    if isinstance(authors, list):
+        authors = ', '.join(author.get('name', str(author)) if isinstance(author, dict) else str(author)
+                            for author in authors[:5])
+    year = item.get('year', '')
+    date = item.get('publication_date', item.get('pubdate', ''))
+    if not year and isinstance(date, str) and len(date) >= 4:
+        year = date[:4]
+    return {
+        'title': item.get('title', ''), 'pmid': str(item.get('pmid', item.get('uid', ''))),
+        'authors': authors, 'journal': item.get('journal', item.get('source', '')),
+        'year': year, 'abstract': (item.get('abstract') or '')[:500],
+        'doi': item.get('doi', ''), 'url': item.get('url', ''),
+    }
+
+
 def _parse_pubmed_results(pubmed_response) -> List[Dict[str, Any]]:
-    """Parse PubMed response into structured articles."""
-    articles = []
-
     if isinstance(pubmed_response, str):
-        # Parse markdown text
-        article_sections = re.split(r'\n### \d+\.', pubmed_response)
-        for section in article_sections[1:] if len(article_sections) > 1 else []:
-            article = {}
-
-            title_match = re.search(r'\*\*Title:\*\*\s*(.+?)(?:\n|$)', section)
-            if title_match:
-                article['title'] = title_match.group(1).strip()
-
-            pmid_match = re.search(r'(?:PMID|PubMed ID)[:\s]*(\d+)', section)
-            if pmid_match:
-                article['pmid'] = pmid_match.group(1)
-
-            authors_match = re.search(r'\*\*Authors?:\*\*\s*(.+?)(?:\n|$)', section)
-            if authors_match:
-                article['authors'] = authors_match.group(1).strip()
-
-            journal_match = re.search(r'\*\*Journal:\*\*\s*(.+?)(?:\n|$)', section)
-            if journal_match:
-                article['journal'] = journal_match.group(1).strip()
-
-            year_match = re.search(r'\*\*(?:Year|Date|Published?):\*\*\s*(\d{4})', section)
-            if year_match:
-                article['year'] = int(year_match.group(1))
-
-            abstract_match = re.search(r'\*\*Abstract:\*\*\s*(.+?)(?:\n\n|\n\*\*|$)', section, re.DOTALL)
-            if abstract_match:
-                article['abstract'] = abstract_match.group(1).strip()[:500]
-
-            if article.get('title'):
-                article['pub_type'] = _classify_publication_type(
-                    article.get('title', ''),
-                    article.get('abstract', '')
-                )
-                articles.append(article)
-
-    elif isinstance(pubmed_response, (dict, list)):
-        # Handle both dict with 'results' key and direct list of articles
-        if isinstance(pubmed_response, list):
-            results = pubmed_response
-        else:
-            results = pubmed_response.get('results', pubmed_response.get('articles', []))
-        if isinstance(results, list):
-            for item in results:
-                if isinstance(item, dict):
-                    # Handle authors as list of dicts or string
-                    authors = item.get('authors', '')
-                    if isinstance(authors, list):
-                        author_names = []
-                        for a in authors[:5]:
-                            if isinstance(a, dict):
-                                author_names.append(a.get('name', str(a)))
-                            else:
-                                author_names.append(str(a))
-                        authors = ', '.join(author_names)
-
-                    # Handle publication_date field
-                    year = item.get('year', '')
-                    if not year:
-                        pub_date = item.get('publication_date', item.get('pubdate', ''))
-                        if isinstance(pub_date, str) and len(pub_date) >= 4:
-                            year = pub_date[:4]
-
-                    article = {
-                        'title': item.get('title', ''),
-                        'pmid': str(item.get('pmid', item.get('uid', ''))),
-                        'authors': authors,
-                        'journal': item.get('journal', item.get('source', '')),
-                        'year': year,
-                        'abstract': (item.get('abstract', '') or '')[:500],
-                        'doi': item.get('doi', ''),
-                        'url': item.get('url', ''),
-                    }
-                    article['pub_type'] = _classify_publication_type(
-                        article['title'],
-                        article.get('abstract', '')
-                    )
-                    articles.append(article)
-
+        articles = list(_markdown_records(pubmed_response))
+    else:
+        articles = [_article(item) for item in _rows(pubmed_response, 'articles')]
+    for article in articles:
+        article['pub_type'] = _classify_publication_type(article['title'], article.get('abstract', ''))
     return articles
 
 
 def _parse_biorxiv_results(biorxiv_response) -> List[Dict[str, Any]]:
-    """Parse bioRxiv response into structured preprints."""
     preprints = []
-
     if isinstance(biorxiv_response, str):
-        sections = re.split(r'\n### \d+\.', biorxiv_response)
-        for section in sections[1:] if len(sections) > 1 else []:
-            preprint = {}
-
-            title_match = re.search(r'\*\*Title:\*\*\s*(.+?)(?:\n|$)', section)
-            if title_match:
-                preprint['title'] = title_match.group(1).strip()
-
-            doi_match = re.search(r'\*\*DOI:\*\*\s*(.+?)(?:\n|$)', section)
-            if doi_match:
-                preprint['doi'] = doi_match.group(1).strip()
-
-            authors_match = re.search(r'\*\*Authors?:\*\*\s*(.+?)(?:\n|$)', section)
-            if authors_match:
-                preprint['authors'] = authors_match.group(1).strip()
-
-            date_match = re.search(r'\*\*Date:\*\*\s*(\d{4}-\d{2}-\d{2})', section)
-            if date_match:
-                preprint['date'] = date_match.group(1)
-
-            category_match = re.search(r'\*\*Category:\*\*\s*(.+?)(?:\n|$)', section)
-            if category_match:
-                preprint['category'] = category_match.group(1).strip()
-
-            abstract_match = re.search(r'\*\*Abstract:\*\*\s*(.+?)(?:\n\n|\n\*\*|$)', section, re.DOTALL)
-            if abstract_match:
-                preprint['abstract'] = abstract_match.group(1).strip()[:500]
-
-            if preprint.get('title'):
-                preprint['source'] = 'bioRxiv/medRxiv'
-                preprint['is_preprint'] = True
-                preprints.append(preprint)
-
+        preprints.extend(_markdown_records(biorxiv_response, preprint=True))
     elif isinstance(biorxiv_response, dict):
-        results = biorxiv_response.get('results', biorxiv_response.get('preprints', []))
-        if isinstance(results, list):
-            for item in results:
-                if isinstance(item, dict):
-                    preprints.append({
-                        'title': item.get('title', ''),
-                        'doi': item.get('doi', ''),
-                        'authors': item.get('authors', ''),
-                        'date': item.get('date', ''),
-                        'category': item.get('category', ''),
-                        'abstract': (item.get('abstract', '') or '')[:500],
-                        'source': 'bioRxiv/medRxiv',
-                        'is_preprint': True,
-                    })
-
-    return preprints
+        for item in _rows(biorxiv_response, 'preprints'):
+            record = {key: item.get(key, '') for key in ('title', 'doi', 'authors', 'date', 'category')}
+            record['abstract'] = (item.get('abstract') or '')[:500]
+            preprints.append(record)
+    return [dict(row, source='bioRxiv/medRxiv', is_preprint=True) for row in preprints]
 
 
 def synthesize_literature(
@@ -279,11 +202,7 @@ def synthesize_literature(
     if tracker:
         tracker.update_step(0.8, f"Found {len(preprints)} preprints. Classifying...")
 
-    # Publication type breakdown
-    pub_type_counts = {}
-    for article in articles:
-        pt = article.get('pub_type', 'other')
-        pub_type_counts[pt] = pub_type_counts.get(pt, 0) + 1
+    pub_type_counts = dict(Counter(article.get('pub_type', 'other') for article in articles))
 
     if tracker:
         tracker.complete_step(

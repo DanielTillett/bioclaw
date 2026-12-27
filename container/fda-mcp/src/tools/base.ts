@@ -1,16 +1,10 @@
-/**
- * Base tool class for FDA MCP Server
- */
-
 import { z } from 'zod';
 import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ToolExecutionResult } from '../types/index.js';
 import { createRequestId, sanitizeError } from '../types/schemas.js';
 
-/**
- * Progress tracking for long-running tool operations
- */
+
 export interface ToolProgress {
   requestId: string;
   stage: string;
@@ -20,9 +14,7 @@ export interface ToolProgress {
   details?: Record<string, unknown>;
 }
 
-/**
- * Cancellation token for tool operations
- */
+
 export interface CancellationToken {
   isCancelled: boolean;
   reason?: string;
@@ -30,324 +22,95 @@ export interface CancellationToken {
   cancel(reason?: string): void;
 }
 
-/**
- * Implementation of cancellation token backed by AbortController
- */
 export class ToolCancellationToken implements CancellationToken {
-  private _cancelled = false;
-  private _reason?: string;
-  private _controller = new AbortController();
-
-  constructor(parentSignal?: AbortSignal) {
-    if (parentSignal) {
-      if (parentSignal.aborted) {
-        this.cancel('Client cancelled request');
-      } else {
-        parentSignal.addEventListener('abort', () => {
-          this.cancel('Client cancelled request');
-        }, { once: true });
-      }
-    }
+  private readonly controller = new AbortController();
+  readonly signal: AbortSignal;
+  constructor(parent?: AbortSignal) {
+    this.signal = parent ? AbortSignal.any([parent, this.controller.signal]) : this.controller.signal;
   }
-
-  get isCancelled(): boolean {
-    return this._cancelled;
+  get isCancelled() { return this.signal.aborted; }
+  get reason() {
+    if (!this.isCancelled) return undefined;
+    if (!this.controller.signal.aborted) return 'Client cancelled request';
+    return typeof this.signal.reason === 'string' ? this.signal.reason : undefined;
   }
-
-  get reason(): string | undefined {
-    return this._reason;
-  }
-
-  get signal(): AbortSignal {
-    return this._controller.signal;
-  }
-
-  cancel(reason?: string): void {
-    if (this._cancelled) return;
-
-    this._cancelled = true;
-    this._reason = reason;
-    this._controller.abort(reason);
-  }
+  cancel(reason?: string) { if (!this.isCancelled) this.controller.abort(reason); }
 }
 
-/**
- * Abstract base class for all FDA MCP tools
- */
+export function checkCancellation(token?: CancellationToken) {
+  if (token?.isCancelled) throw new Error(`Operation cancelled: ${token.reason || 'No reason provided'}`);
+}
+
 export abstract class BaseTool<TParams = unknown> {
-  protected toolName: string;
-  protected description: string;
-  protected schema: z.ZodSchema;
+  constructor(protected toolName: string, protected description: string, protected schema: z.ZodSchema) {}
 
-  constructor(toolName: string, description: string, schema: z.ZodSchema) {
-    this.toolName = toolName;
-    this.description = description;
-    this.schema = schema;
+  getName() { return this.toolName; }
+  getDescription() { return this.description; }
+
+  register(server: McpServer) {
+    // Expose the object fields to MCP and apply refinements on execution.
+    let schema = this.schema;
+    while (schema instanceof z.ZodEffects) schema = schema.innerType();
+    server.tool(this.toolName, this.description, schema instanceof z.ZodObject ? schema.shape : {}, {
+      readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true
+    }, (args: unknown, extra?: { signal?: AbortSignal }) => this.safeExecute(args, extra?.signal));
   }
 
-  /**
-   * Register this tool with the MCP server
-   */
-  register(server: McpServer): void {
-    // Unwrap ZodEffects (e.g. from .superRefine()) so MCP registration publishes the full parameter shape
-    let base: z.ZodTypeAny = this.schema;
-    while (base instanceof z.ZodEffects) {
-      base = base.innerType();
-    }
-    const schemaShape = base instanceof z.ZodObject ? base.shape : {};
-
-    server.tool(
-      this.toolName,
-      this.description,
-      schemaShape,
-      {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      },
-      async (args: unknown, extra?: { signal?: AbortSignal }) => {
-        return this.safeExecute(args, extra?.signal);
-      }
-    );
-  }
-
-  /**
-   * Safely execute the tool with error handling and validation
-   */
-  private async safeExecute(params: unknown, parentSignal?: AbortSignal): Promise<CallToolResult> {
-    const requestId = createRequestId();
-    const startTime = Date.now();
-    const cancellationToken = new ToolCancellationToken(parentSignal);
-
-    try {
-      // Validate parameters
-      const validatedParams = this.validateParams(params);
-
-      // Report initial progress
-      this.reportProgress(requestId, {
-        requestId,
-        stage: 'validation',
-        progress: 10,
-        message: 'Parameters validated',
-        timestamp: new Date().toISOString()
-      });
-
-      // Check for cancellation before execution
-      if (cancellationToken.isCancelled) {
-        throw new Error(`Operation cancelled: ${cancellationToken.reason || 'No reason provided'}`);
-      }
-
-      // Execute the tool with cancellation support
-      const result = await this.executeWithCancellation(validatedParams, requestId, cancellationToken);
-
-      // Final cancellation guard: never return success if the caller aborted during execution
-      if (cancellationToken.isCancelled) {
-        throw new Error(`Operation cancelled: ${cancellationToken.reason || 'Client cancelled request'}`);
-      }
-
-      // Add execution metadata
-      const executionTime = Date.now() - startTime;
-
-      // Report completion
-      this.reportProgress(requestId, {
-        requestId,
-        stage: 'completed',
-        progress: 100,
-        message: 'Tool execution completed',
-        timestamp: new Date().toISOString(),
-        details: { executionTime }
-      });
-
-      if (result.success && result.data) {
-        return this.formatSuccessResponse(result.data, {
-          executionTime,
-          requestId,
-          cancelled: false
-        });
-      } else {
-        return this.formatErrorResponse(
-          result.error?.error || 'Tool execution failed',
-          result.error?.code,
-          requestId
-        );
-      }
-
-    } catch (error) {
-      const sanitized = sanitizeError(error);
-
-      // Check if this was a cancellation
-      const wasCancelled = cancellationToken.isCancelled ||
-                          sanitized.message.includes('cancelled') ||
-                          sanitized.message.includes('aborted');
-
-      if (wasCancelled) {
-        this.reportProgress(requestId, {
-          requestId,
-          stage: 'cancelled',
-          progress: -1,
-          message: 'Operation cancelled',
-          timestamp: new Date().toISOString(),
-          details: { reason: cancellationToken.reason }
-        });
-      }
-
-      return this.formatErrorResponse(
-        sanitized.message,
-        sanitized.code || (wasCancelled ? 'OPERATION_CANCELLED' : 'EXECUTION_ERROR'),
-        requestId
-      );
-    }
-  }
-
-  /**
-   * Validate tool parameters using the schema with MCP compliance
-   */
   protected validateParams(params: unknown): TParams {
-    const result = this.schema.safeParse(params);
-
-    if (!result.success) {
-      const errors = result.error.errors.map(err => {
-        const path = err.path.length > 0 ? `${err.path.join('.')}: ` : '';
-        return `${path}${err.message}`;
-      });
-
-      // Create MCP-compliant validation error
-      const mcpError = new Error(`MCP schema validation failed: ${errors.join(', ')}`);
-      throw Object.assign(mcpError, {
-        code: 'INVALID_PARAMS',
-        data: { validationErrors: errors, receivedParams: params, toolName: this.toolName }
-      });
-    }
-
-    return result.data;
-  }
-
-  /**
-   * Execute tool with cancellation support - wrapper around execute
-   */
-  private async executeWithCancellation(
-    params: TParams,
-    requestId: string,
-    cancellationToken: CancellationToken
-  ): Promise<ToolExecutionResult> {
-    // Report execution start
-    this.reportProgress(requestId, {
-      requestId,
-      stage: 'executing',
-      progress: 20,
-      message: 'Starting tool execution',
-      timestamp: new Date().toISOString()
-    });
-
-    // Check for cancellation before starting
-    if (cancellationToken.isCancelled) {
-      throw new Error(`Operation cancelled before execution: ${cancellationToken.reason || 'No reason provided'}`);
-    }
-
-    // Execute the tool - tools can check cancellationToken.isCancelled during execution
-    return await this.execute(params, requestId, cancellationToken);
-  }
-
-  /**
-   * Abstract method to be implemented by concrete tools
-   */
-  protected abstract execute(
-    params: TParams,
-    requestId: string,
-    cancellationToken?: CancellationToken
-  ): Promise<ToolExecutionResult>;
-
-  /**
-   * Report progress for long-running operations
-   */
-  protected reportProgress(requestId: string, progress: ToolProgress): void {
-    this.log('debug', 'Tool progress update', {
-      requestId,
-      stage: progress.stage,
-      progress: progress.progress,
-      message: progress.message
+    const parsed = this.schema.safeParse(params);
+    if (parsed.success) return parsed.data;
+    const validationErrors = parsed.error.issues.map(issue =>
+      [issue.path.join('.'), issue.message].filter(Boolean).join(': '));
+    throw Object.assign(new Error(`MCP schema validation failed: ${validationErrors.join(', ')}`), {
+      code: 'INVALID_PARAMS', data: { validationErrors, receivedParams: params, toolName: this.toolName }
     });
   }
 
-  /**
-   * Format successful tool response
-   */
-  protected formatSuccessResponse(
-    data: Record<string, unknown>,
-    metadata?: { executionTime: number; requestId: string; cancelled?: boolean }
-  ): CallToolResult {
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            success: true,
-            data,
-            metadata: {
-              ...metadata,
-              tool: this.toolName,
-              timestamp: new Date().toISOString(),
-              mcpSpecVersion: '2025-06-18'
-            }
-          })
-        }
-      ]
-    };
+  protected abstract execute(params: TParams, requestId: string, token?: CancellationToken): Promise<ToolExecutionResult>;
+
+  private async safeExecute(params: unknown, parent?: AbortSignal): Promise<CallToolResult> {
+    const requestId = createRequestId();
+    const started = Date.now();
+    const token = new ToolCancellationToken(parent);
+    const report = (stage: string, progress: number, message: string, details?: Record<string, unknown>) =>
+      this.reportProgress(requestId, { requestId, stage, progress, message, details, timestamp: new Date().toISOString() });
+    try {
+      const validated = this.validateParams(params);
+      report('validation', 10, 'Parameters validated');
+      checkCancellation(token);
+      report('executing', 20, 'Starting tool execution');
+      const result = await this.execute(validated, requestId, token);
+      checkCancellation(token);
+      const executionTime = Date.now() - started;
+      report('completed', 100, 'Tool execution completed', { executionTime });
+      if (result.success && result.data) return this.formatSuccessResponse(result.data, { executionTime, requestId, cancelled: false });
+      return this.formatErrorResponse(result.error?.error || 'Tool execution failed', result.error?.code, requestId);
+    } catch (error) {
+      const { message, code } = sanitizeError(error);
+      const cancelled = token.isCancelled || /cancelled|aborted/i.test(message);
+      if (cancelled) report('cancelled', -1, 'Operation cancelled', { reason: token.reason });
+      return this.formatErrorResponse(message, code || (cancelled ? 'OPERATION_CANCELLED' : 'EXECUTION_ERROR'), requestId);
+    }
   }
 
-  /**
-   * Format error response
-   */
-  protected formatErrorResponse(
-    error: string,
-    code?: string,
-    requestId?: string
-  ): CallToolResult {
-    return {
-      isError: true,
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            success: false,
-            error,
-            code,
-            requestId
-          })
-        }
-      ]
-    };
+  protected reportProgress(requestId: string, { stage, progress, message }: ToolProgress) {
+    this.log('debug', 'Tool progress update', { requestId, stage, progress, message });
   }
 
-  /**
-   * Log tool execution for debugging
-   */
-  protected log(level: 'info' | 'error' | 'warn' | 'debug', message: string, data?: Record<string, unknown>): void {
-    const timestamp = new Date().toISOString();
-    const logEntry = {
-      timestamp,
-      level,
-      tool: this.toolName,
-      message,
-      data
-    };
-
-    // Use stderr for all logging to avoid interfering with JSON-RPC
-    process.stderr.write(JSON.stringify(logEntry) + '\n');
+  protected log(level: 'info' | 'error' | 'warn' | 'debug', message: string, data?: Record<string, unknown>) {
+    process.stderr.write(JSON.stringify({ timestamp: new Date().toISOString(), level, tool: this.toolName, message, data }) + '\n');
   }
 
-  /**
-   * Get tool name
-   */
-  getName(): string {
-    return this.toolName;
+  protected formatSuccessResponse(data: Record<string, unknown>,
+    metadata?: { executionTime: number; requestId: string; cancelled?: boolean }): CallToolResult {
+    const text = JSON.stringify({ success: true, data, metadata: {
+      ...metadata, tool: this.toolName, timestamp: new Date().toISOString(), mcpSpecVersion: '2025-06-18'
+    } });
+    return { content: [{ type: 'text', text }] };
   }
 
-  /**
-   * Get tool description
-   */
-  getDescription(): string {
-    return this.description;
+  protected formatErrorResponse(error: string, code?: string, requestId?: string): CallToolResult {
+    const text = JSON.stringify({ success: false, error, code, requestId });
+    return { isError: true, content: [{ type: 'text', text }] };
   }
 }

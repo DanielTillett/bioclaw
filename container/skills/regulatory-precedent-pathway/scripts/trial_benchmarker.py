@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
-"""
-Trial Benchmarker - No-Precedent Mode.
-
-When fewer than 2 approved drugs exist for an indication, builds a benchmark
-matrix from active Phase 2/3 trials with endpoints, comparators, and design
-patterns for clinical discussion.
-
-All MCP functions accessed via mcp_funcs parameter.
-"""
+"""Collect trial benchmarks for indications with few approved drugs."""
 
 import re
-from typing import Dict, Any, List, Optional, Callable
+from collections import Counter
+from typing import Any, Callable, Dict, List
 
 
 def build_trial_benchmarks(
@@ -18,183 +11,77 @@ def build_trial_benchmarks(
     mcp_funcs: Dict[str, Callable] = None,
     progress_callback=None,
 ) -> Dict[str, Any]:
-    """
-    Build a benchmark matrix from active Phase 2/3 trials.
-
-    Args:
-        indication: Disease/condition to search
-        mcp_funcs: Dict of MCP functions
-        progress_callback: Callback(progress, message)
-
-    Returns:
-        Dict with trial_benchmarks list and summary
-    """
-    if mcp_funcs is None:
-        mcp_funcs = {}
-
-    ctgov_search = mcp_funcs.get('ctgov_search')
-    if not ctgov_search:
+    search = (mcp_funcs or {}).get('ctgov_search')
+    if not search:
         return {'trial_benchmarks': [], 'summary': 'No CT.gov access available'}
 
-    benchmarks = []
-    sources = []
-
-    # Search for Phase 2 and Phase 3 active trials
-    for phase, phase_label in [("PHASE3", "Phase 3"), ("PHASE2", "Phase 2")]:
-        if progress_callback:
-            pct = 0.0 if phase == "PHASE3" else 0.5
-            progress_callback(pct, f"Searching active {phase_label} trials for {indication}...")
-
+    by_id = {}
+    for phase, status in [(3, 'RECRUITING'), (2, 'RECRUITING'), (3, 'ACTIVE_NOT_RECRUITING')]:
+        label = f'Phase {phase}'
+        if progress_callback and status == 'RECRUITING':
+            progress_callback((3 - phase) / 2, f"Searching active {label} trials for {indication}...")
         try:
-            result = ctgov_search(
-                method="search",
-                condition=indication,
-                phase=phase,
-                status="RECRUITING",
-                pageSize=50,
-            )
+            response = search(method='search', condition=indication, phase=f'PHASE{phase}',
+                              status=status, pageSize=50)
+            text = response.get('text') if isinstance(response, dict) else response
+            for trial in _parse_benchmark_trials(text, label):
+                by_id.setdefault(trial['nct_id'], trial)
+        except Exception as error:
+            print(f"  [Benchmarker] Error searching {label}: {error}")
 
-            text = result if isinstance(result, str) else result.get('text', '') if isinstance(result, dict) else ''
-            trials = _parse_benchmark_trials(text, phase_label)
-            benchmarks.extend(trials)
-
-        except Exception as e:
-            print(f"  [Benchmarker] Error searching {phase_label}: {e}")
-
-    # Also search active_not_recruiting for near-completion trials
-    try:
-        result = ctgov_search(
-            method="search",
-            condition=indication,
-            phase="PHASE3",
-            status="ACTIVE_NOT_RECRUITING",
-            pageSize=50,
-        )
-        text = result if isinstance(result, str) else result.get('text', '') if isinstance(result, dict) else ''
-        trials = _parse_benchmark_trials(text, "Phase 3")
-        benchmarks.extend(trials)
-    except Exception:
-        pass
-
-    sources.append("ClinicalTrials.gov (active Phase 2/3 trials)")
-
-    # Deduplicate by NCT ID
-    seen = set()
-    unique_benchmarks = []
-    for b in benchmarks:
-        nct = b.get('nct_id', '')
-        if nct and nct not in seen:
-            seen.add(nct)
-            unique_benchmarks.append(b)
-
-    # Sort by enrollment (largest first)
-    unique_benchmarks.sort(key=lambda x: x.get('enrollment', 0), reverse=True)
-
-    # Extract common design patterns
-    design_patterns = _extract_design_patterns(unique_benchmarks)
-
+    trials = sorted(by_id.values(), key=lambda trial: trial['enrollment'], reverse=True)
     if progress_callback:
-        progress_callback(1.0, f"Found {len(unique_benchmarks)} active trial benchmarks")
-
+        progress_callback(1.0, f"Found {len(trials)} active trial benchmarks")
     return {
-        'trial_benchmarks': unique_benchmarks,
-        'total_found': len(unique_benchmarks),
-        'design_patterns': design_patterns,
-        'sources': sources,
+        'trial_benchmarks': trials, 'total_found': len(trials),
+        'design_patterns': _extract_design_patterns(trials),
+        'sources': ['ClinicalTrials.gov (active Phase 2/3 trials)'],
     }
 
 
 def _parse_benchmark_trials(text: str, phase_label: str) -> List[Dict[str, Any]]:
-    """Parse CT.gov markdown response into benchmark trial dicts."""
+    fields = {
+        'title': r'\*\*Title:\*\*\s*(.+)',
+        'status': r'\*\*Status:\*\*\s*(.+)',
+        'sponsor': r'\*\*(?:Lead\s+)?Sponsor:\*\*\s*(.+)',
+        'primary_endpoints': r'\*\*Primary\s+Outcomes?:\*\*\s*([\s\S]+?)(?:\n\*\*|\n###|\Z)',
+        'estimated_completion': r'\*\*(?:Estimated\s+)?Completion[:\s]+(.+)',
+    }
     trials = []
-    if not text:
-        return trials
-
-    entries = re.split(r'###\s+\d+\.', text)
-    for entry in entries:
-        if not entry.strip():
+    for entry in re.split(r'###\s+\d+\.', text or ''):
+        identifier = re.search(r'NCT\d{8}', entry)
+        if not identifier:
             continue
-
-        trial = {'phase': phase_label}
-
-        nct_match = re.search(r'(NCT\d{8})', entry)
-        if nct_match:
-            trial['nct_id'] = nct_match.group(1)
-
-        title_match = re.search(r'\*\*Title:\*\*\s*(.+?)(?:\n|$)', entry)
-        if title_match:
-            trial['title'] = title_match.group(1).strip()
-
-        status_match = re.search(r'\*\*Status:\*\*\s*(.+?)(?:\n|$)', entry)
-        if status_match:
-            trial['status'] = status_match.group(1).strip()
-
-        enroll_match = re.search(r'\*\*Enrollment:\*\*\s*(\d+)', entry)
-        if enroll_match:
-            trial['enrollment'] = int(enroll_match.group(1))
-        else:
-            trial['enrollment'] = 0
-
-        sponsor_match = re.search(r'\*\*(?:Lead\s+)?Sponsor:\*\*\s*(.+?)(?:\n|$)', entry)
-        if sponsor_match:
-            trial['sponsor'] = sponsor_match.group(1).strip()
-
-        # Extract interventions
-        interventions = re.findall(r'###\s+(?:Drug|Biological):\s*(.+?)(?:\n|$)', entry)
-        if interventions:
-            trial['interventions'] = interventions
-
-        # Primary outcome
-        outcome_match = re.search(r'\*\*Primary\s+Outcome[s]?:\*\*\s*(.+?)(?:\n\*\*|\n###|\Z)', entry, re.DOTALL)
-        if outcome_match:
-            trial['primary_endpoints'] = outcome_match.group(1).strip()
-
-        # Completion date
-        completion_match = re.search(r'\*\*(?:Estimated\s+)?Completion[:\s]+(.+?)(?:\n|$)', entry)
-        if completion_match:
-            trial['estimated_completion'] = completion_match.group(1).strip()
-
-        if trial.get('nct_id'):
-            trials.append(trial)
-
+        size = re.search(r'\*\*Enrollment:\*\*\s*(\d+)', entry)
+        trial = dict(phase=phase_label, nct_id=identifier[0], enrollment=int(size[1]) if size else 0)
+        for key, pattern in fields.items():
+            match = re.search(pattern, entry)
+            if match:
+                trial[key] = match[1].strip()
+        drugs = re.findall(r'###\s+(?:Drug|Biological):\s*(.+)', entry)
+        if drugs:
+            trial['interventions'] = drugs
+        trials.append(trial)
     return trials
 
 
 def _extract_design_patterns(benchmarks: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Extract common design patterns across benchmark trials."""
     if not benchmarks:
         return {}
-
-    total = len(benchmarks)
-    phase_counts = {}
-    sponsor_types = {'industry': 0, 'academic': 0, 'other': 0}
-    avg_enrollment = 0
-    endpoints_seen = []
-
-    academic_keywords = ['university', 'hospital', 'institute', 'medical center', 'clinic']
-
-    for b in benchmarks:
-        phase = b.get('phase', 'Unknown')
-        phase_counts[phase] = phase_counts.get(phase, 0) + 1
-
-        avg_enrollment += b.get('enrollment', 0)
-
-        sponsor = (b.get('sponsor') or '').lower()
-        if any(kw in sponsor for kw in academic_keywords):
-            sponsor_types['academic'] += 1
-        elif sponsor:
-            sponsor_types['industry'] += 1
-
-        ep = b.get('primary_endpoints', '')
-        if ep:
-            endpoints_seen.append(ep[:200])
-
-    avg_enrollment = avg_enrollment // max(total, 1)
-
+    institutions = ('university', 'hospital', 'institute', 'medical center', 'clinic')
+    sponsors = {'industry': 0, 'academic': 0, 'other': 0}
+    endpoints = []
+    for trial in benchmarks:
+        sponsor = (trial.get('sponsor') or '').lower()
+        if sponsor:
+            academic = any(word in sponsor for word in institutions)
+            sponsors['academic' if academic else 'industry'] += 1
+        if trial.get('primary_endpoints') and len(endpoints) < 5:
+            endpoints.append(trial['primary_endpoints'][:200])
     return {
-        'total_benchmarks': total,
-        'phase_distribution': phase_counts,
-        'sponsor_types': sponsor_types,
-        'average_enrollment': avg_enrollment,
-        'sample_endpoints': endpoints_seen[:5],
+        'total_benchmarks': len(benchmarks),
+        'phase_distribution': dict(Counter(t.get('phase', 'Unknown') for t in benchmarks)),
+        'sponsor_types': sponsors,
+        'average_enrollment': sum(t.get('enrollment', 0) for t in benchmarks) // len(benchmarks),
+        'sample_endpoints': endpoints,
     }

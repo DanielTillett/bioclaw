@@ -1,6 +1,4 @@
-// Channel self-registration barrel file.
-// Each import triggers the channel module's registerChannel() call.
-
+// Keep the import slots used by the channel installation patches.
 // discord
 
 // gmail
@@ -11,3 +9,4 @@ import './gmail.js';
 // telegram
 
 // whatsapp
+import './whatsapp.js';

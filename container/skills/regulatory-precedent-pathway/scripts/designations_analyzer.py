@@ -27,197 +27,91 @@ def analyze_designations(
     progress_callback=None,
     search_terms: List[str] = None,
 ) -> Dict[str, Any]:
-    """
-    Analyze designation eligibility and special considerations.
+    regions = ['US', 'EU'] if target_regions is None else target_regions
+    records = precedents or []
+    providers = mcp_funcs or {}
 
-    Args:
-        indication: Disease/condition
-        modality: Drug modality
-        target_regions: Regions to analyze
-        precedents: Precedent drug data
-        mcp_funcs: MCP functions for data lookup
-        progress_callback: Callback(progress, message)
-        search_terms: Expanded indication synonyms for EMA queries
+    def report(progress, message):
+        if progress_callback:
+            progress_callback(progress, message)
 
-    Returns:
-        Dict with designations, pediatric, companion_diagnostic
-    """
-    if target_regions is None:
-        target_regions = ["US", "EU"]
-    if precedents is None:
-        precedents = []
-    if mcp_funcs is None:
-        mcp_funcs = {}
-    if search_terms is None:
-        search_terms = [indication]
-
-    result = {
-        'designations': {},
-        'pediatric': {},
-        'companion_diagnostic': {},
-        'sources': [],
+    report(0.0, 'Analyzing designation eligibility...')
+    evidence = _extract_precedent_designations(records)
+    total = _get_ctgov_trial_count(indication, providers)
+    assessments = {
+        'US': {
+            'breakthrough_therapy': _assess_breakthrough,
+            'fast_track': _assess_fast_track,
+            'orphan_drug': _assess_orphan_us,
+            'priority_review': _assess_priority_review,
+            'accelerated_approval': _assess_accelerated,
+        },
+        'EU': {'prime': _assess_prime, 'orphan_eu': _assess_orphan_eu, 'conditional_ma': _assess_conditional_ma},
     }
+    designations = {}
+    for region, checks in assessments.items():
+        if region not in regions:
+            continue
+        for key, assess in checks.items():
+            context = (providers, search_terms, total) if key in ('orphan_drug', 'orphan_eu') else ()
+            designations[key] = assess(indication, records, evidence, *context)
 
-    # Analyze designation eligibility
-    if progress_callback:
-        progress_callback(0.0, "Analyzing designation eligibility...")
-
-    # Extract designations from precedent drugs
-    precedent_designations = _extract_precedent_designations(precedents)
-
-    # Cache CT.gov trial count once — reused by orphan US, orphan EU, and pediatric
-    _cached_trial_count = _get_ctgov_trial_count(indication, mcp_funcs)
-
-    # US Designations
-    if "US" in target_regions:
-        result['designations']['breakthrough_therapy'] = _assess_breakthrough(
-            indication, precedents, precedent_designations
-        )
-        result['designations']['fast_track'] = _assess_fast_track(
-            indication, precedents, precedent_designations
-        )
-        result['designations']['orphan_drug'] = _assess_orphan_us(
-            indication, precedents, precedent_designations, mcp_funcs, search_terms,
-            cached_trial_count=_cached_trial_count,
-        )
-        result['designations']['priority_review'] = _assess_priority_review(
-            indication, precedents, precedent_designations
-        )
-        result['designations']['accelerated_approval'] = _assess_accelerated(
-            indication, precedents, precedent_designations
-        )
-
-    # EU Designations
-    if "EU" in target_regions:
-        result['designations']['prime'] = _assess_prime(
-            indication, precedents, precedent_designations
-        )
-        result['designations']['orphan_eu'] = _assess_orphan_eu(
-            indication, precedents, precedent_designations, mcp_funcs, search_terms,
-            cached_trial_count=_cached_trial_count,
-        )
-        result['designations']['conditional_ma'] = _assess_conditional_ma(
-            indication, precedents, precedent_designations
-        )
-
-    if progress_callback:
-        progress_callback(0.5, "Analyzing pediatric obligations...")
-
-    # Pediatric obligations (reuse cached trial count)
-    result['pediatric'] = _analyze_pediatric(
-        indication, target_regions, mcp_funcs,
-        cached_total_trial_count=_cached_trial_count,
-    )
-
-    if progress_callback:
-        progress_callback(0.8, "Checking companion diagnostic requirements...")
-
-    # Companion diagnostic (uses precedent data + OpenTargets genetic evidence)
-    result['companion_diagnostic'] = _analyze_companion_diagnostic(
-        indication, modality, precedents, mcp_funcs
-    )
-
-    result['sources'].append("Designation analysis based on precedent evidence and indication characteristics")
-
-    if progress_callback:
-        progress_callback(1.0, "Designation analysis complete")
-
-    return result
+    report(0.5, 'Analyzing pediatric obligations...')
+    pediatric = _analyze_pediatric(indication, regions, providers, total)
+    report(0.8, 'Checking companion diagnostic requirements...')
+    diagnostic = _analyze_companion_diagnostic(indication, modality, records, providers)
+    report(1.0, 'Designation analysis complete')
+    return {
+        'designations': designations,
+        'pediatric': pediatric,
+        'companion_diagnostic': diagnostic,
+        'sources': ['Designation analysis based on precedent evidence and indication characteristics'],
+    }
 
 
 def _extract_precedent_designations(precedents: List[Dict[str, Any]]) -> Dict[str, List[str]]:
-    """Extract designations granted to precedent drugs."""
-    designation_map = {}  # designation_type -> [drug_names]
-
-    for p in precedents:
-        drug_name = p.get('brand_name', p.get('drug_name', 'Unknown'))
-        designations = p.get('designations_granted', [])
-        for d in designations:
-            d_lower = d.lower()
-            if 'orphan' in d_lower:
-                designation_map.setdefault('orphan', []).append(drug_name)
-            if 'prime' in d_lower:
-                designation_map.setdefault('prime', []).append(drug_name)
-            if 'breakthrough' in d_lower:
-                designation_map.setdefault('breakthrough', []).append(drug_name)
-            if 'fast track' in d_lower:
-                designation_map.setdefault('fast_track', []).append(drug_name)
-            if 'priority' in d_lower:
-                designation_map.setdefault('priority_review', []).append(drug_name)
-            if 'accelerated' in d_lower:
-                designation_map.setdefault('accelerated', []).append(drug_name)
-
-    return designation_map
+    terms = {'orphan': 'orphan', 'prime': 'prime', 'breakthrough': 'breakthrough',
+             'fast track': 'fast_track', 'priority': 'priority_review', 'accelerated': 'accelerated'}
+    matches = {}
+    for record in precedents:
+        name = record.get('brand_name', record.get('drug_name', 'Unknown'))
+        for designation in record.get('designations_granted', []):
+            text = designation.lower()
+            for term, key in terms.items():
+                if term in text:
+                    matches.setdefault(key, []).append(name)
+    return matches
 
 
-# ============================================================================
-# Dynamic MCP Helpers (replace hardcoded disease lists)
-# ============================================================================
-
-def _get_ctgov_trial_count(indication: str, mcp_funcs: Dict) -> Optional[int]:
-    """Get total trial count from CT.gov as disease prevalence proxy.
-
-    High trial counts (>50) strongly correlate with high-prevalence diseases.
-    Low counts (<15) suggest potentially rare/orphan-eligible conditions.
-    """
-    ctgov = mcp_funcs.get('ctgov_search')
-    if not ctgov:
+def _trial_count(condition, mcp_funcs, pediatric=False):
+    search = mcp_funcs.get('ctgov_search')
+    if not search:
         return None
     try:
-        result = ctgov(condition=indication, pageSize=1, countTotal=True)
-        # Server wrapper returns dict with 'totalCount'; CLI returns raw markdown string
+        result = search(condition=condition, pageSize=1, countTotal=True)
         if isinstance(result, dict):
-            tc = result.get('totalCount')
-            if tc is not None:
-                return int(tc)
-            # Fall through to text parsing if dict has 'text' key
+            if result.get('totalCount') is not None:
+                return int(result['totalCount'])
             result = result.get('text', '')
-        if isinstance(result, str):
-            # Parse "N of M studies found" or "M studies found"
-            # Numbers may contain commas (e.g., "11,397") so match [\d,]+
-            match = re.search(r'([\d,]+)\s+of\s+([\d,]+)\s+stud', result)
-            if match:
-                return int(match.group(2).replace(',', ''))
-            match = re.search(r'([\d,]+)\s+stud(?:y|ies)\s+found', result)
+        if not isinstance(result, str):
+            return None
+        if pediatric and any(s in result.lower() for s in ('no studies', '0 studies')):
+            return 0
+        for pattern in (r'[\d,]+\s+of\s+([\d,]+)\s+stud', r'([\d,]+)\s+stud(?:y|ies)\s+found'):
+            match = re.search(pattern, result)
             if match:
                 return int(match.group(1).replace(',', ''))
-        return None
+        return int('nct' in result.lower()) if pediatric else None
     except Exception:
         return None
+
+
+def _get_ctgov_trial_count(indication: str, mcp_funcs: Dict) -> Optional[int]:
+    return _trial_count(indication, mcp_funcs)
 
 
 def _get_ctgov_pediatric_trial_count(indication: str, mcp_funcs: Dict) -> Optional[int]:
-    """Search CT.gov for pediatric trials in this indication.
-
-    Returns count of trials mentioning "pediatric" or "children" for the condition.
-    """
-    ctgov = mcp_funcs.get('ctgov_search')
-    if not ctgov:
-        return None
-    try:
-        result = ctgov(condition=f"pediatric {indication}", pageSize=1, countTotal=True)
-        # Server wrapper returns dict with 'totalCount'; CLI returns raw markdown string
-        if isinstance(result, dict):
-            tc = result.get('totalCount')
-            if tc is not None:
-                return int(tc)
-            result = result.get('text', '')
-        if isinstance(result, str):
-            if 'no studies' in result.lower() or '0 studies' in result.lower():
-                return 0
-            match = re.search(r'([\d,]+)\s+of\s+([\d,]+)\s+stud', result)
-            if match:
-                return int(match.group(2).replace(',', ''))
-            match = re.search(r'([\d,]+)\s+stud(?:y|ies)\s+found', result)
-            if match:
-                return int(match.group(1).replace(',', ''))
-            # If we got results but can't parse count, there are at least some
-            if 'nct' in result.lower():
-                return 1
-            return 0
-        return None
-    except Exception:
-        return None
+    return _trial_count(f'pediatric {indication}', mcp_funcs, pediatric=True)
 
 
 def _has_strong_genetic_associations(indication: str, mcp_funcs: Dict) -> bool:

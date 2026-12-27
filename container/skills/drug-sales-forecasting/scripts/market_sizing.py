@@ -7,13 +7,6 @@ Estimates market size using:
 """
 
 import sys
-import os
-
-# Add parent directories to path for imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-_claude_dir = os.path.dirname(os.path.dirname(os.path.dirname(_script_dir)))
-sys.path.insert(0, _claude_dir)
-
 from typing import Dict, Any, Optional, List, Tuple
 
 # Import segment revenue function from comparable_drugs
@@ -56,51 +49,19 @@ def _parse_dc_observations(result: Dict) -> Tuple[Any, str]:
 
 
 def get_us_adult_population(mcp_funcs: Dict[str, Any] = None) -> Tuple[int, str]:
-    """
-    Get current US adult population from Data Commons.
-
-    Returns:
-        tuple: (population_count, data_year) or (None, None) if unavailable
-    """
-    if not mcp_funcs:
+    lookup = (mcp_funcs or {}).get('datacommons_observations')
+    if not lookup:
         return None, None
-
-    dc_get_observations = mcp_funcs.get('datacommons_observations')
-    if not dc_get_observations:
-        return None, None
-
-    try:
-        # Use Data Commons to get US adult population (18+)
-        result = dc_get_observations(
-            variable_dcid='Count_Person_18OrMoreYears',
-            place_dcid='country/USA',
-            date='latest'
-        )
-
-        pop, year = _parse_dc_observations(result)
-        if pop:
-            return int(float(pop)), year
-
-    except Exception as e:
-        print(f"    Note: Data Commons adult population lookup failed: {e}")
-
-    # Fallback: try total population
-    try:
-        result = dc_get_observations(
-            variable_dcid='Count_Person',
-            place_dcid='country/USA',
-            date='latest'
-        )
-
-        pop, year = _parse_dc_observations(result)
-        if pop:
-            # Estimate adult population as ~77% of total (US demographics)
-            adult_pop = int(float(pop) * 0.77)
-            return adult_pop, f"{year} (est. adult)"
-
-    except Exception as e:
-        print(f"    Note: Data Commons total population lookup failed: {e}")
-
+    for group, code in [('adult', 'Count_Person_18OrMoreYears'), ('total', 'Count_Person')]:
+        try:
+            reply = lookup(variable_dcid=code, place_dcid='country/USA', date='latest')
+            count, year = _parse_dc_observations(reply)
+            if count and group == 'adult':
+                return int(float(count)), year
+            if count:
+                return int(float(count) * 0.77), f'{year} (est. adult)'
+        except Exception as error:
+            print(f'    Note: Data Commons {group} population lookup failed: {error}')
     return None, None
 
 
@@ -415,6 +376,36 @@ def calculate_dynamic_addressable_market_pct(
     return 0.10, None
 
 
+def _totals(row):
+    return {
+        'total_spending': float(row.get('total_spending', 0)),
+        'total_claims': int(float(row.get('total_claims', 0))),
+        'total_beneficiaries': int(float(row.get('total_beneficiaries', 0))),
+    }
+
+
+def _combined_totals(retail, infusion):
+    return {key: retail.get(key, 0) + infusion.get(key, 0)
+            for key in ('total_spending', 'total_claims', 'total_beneficiaries')}
+
+
+def _medicare_parts(lookup, names):
+    """Prefer brand matches but fill any missing part from the generic name."""
+    parts = {}
+    for name in names:
+        for part in ('part_d', 'part_b'):
+            if part in parts:
+                continue
+            try:
+                reply = lookup(spending_drug_name=name, spending_type=part, size=10)
+                records = reply.get('drugs', [])
+                if records and records[0].get('spending_by_year'):
+                    parts[part] = records[0]
+            except Exception:
+                continue
+    return parts
+
+
 def get_drug_spending_data(drug_name: str, brand_name: str = None, mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
     """
     Get Medicare spending data for a drug (Part D + Part B combined).
@@ -455,149 +446,42 @@ def get_drug_spending_data(drug_name: str, brand_name: str = None, mcp_funcs: Di
     if not mcp_funcs:
         return result
 
-    medicare_spending = mcp_funcs.get('medicare_spending')
-    if not medicare_spending:
+    lookup = mcp_funcs.get('medicare_spending')
+    if not lookup:
+        return result
+    parts = _medicare_parts(lookup, [brand_name, drug_name] if brand_name else [drug_name])
+    histories = {part: row['spending_by_year'] for part, row in parts.items()}
+    latest = {part: years[max(years)] for part, years in histories.items()}
+    retail = _totals(latest.get('part_d', {}))
+    infusion = _totals(latest.get('part_b', {}))
+    d, b = retail['total_spending'], infusion['total_spending']
+    result.update(part_d_spending=d if 'part_d' in parts else 0,
+                  part_b_spending=b if 'part_b' in parts else 0)
+    if b > d:
+        primary = 'part_b'
+        source = 'Medicare Part B (infusion)' + (' + Part D' if d > 0 else '')
+    elif 'part_d' in parts:
+        primary = 'part_d'
+        source = 'Medicare Part D (retail)' + (' + Part B' if b > 0 else '')
+    else:
         return result
 
-    # Try brand name first (more reliable), then drug name
-    search_names = []
-    if brand_name:
-        search_names.append(brand_name)
-    search_names.append(drug_name)
+    result.update(_combined_totals(retail, infusion))
+    result.update(data_source=source, latest_year=max(histories[primary]),
+                  brand_name=parts[primary].get('brand_name'), generic_name=parts[primary].get('generic_name'))
+    for unit in ('claim', 'beneficiary'):
+        average = latest[primary].get('avg_spending_per_' + unit)
+        result['avg_cost_per_' + unit] = float(average) if average else None
 
-    def _fetch_spending(search_name: str, spending_type: str) -> Dict:
-        """Fetch spending data for a specific part type."""
-        try:
-            spending = medicare_spending(
-                spending_drug_name=search_name,
-                spending_type=spending_type,
-                size=10
-            )
-            drugs = spending.get('drugs', [])
-            if drugs and len(drugs) > 0:
-                return drugs[0]
-        except Exception as e:
-            pass
-        return None
-
-    def _parse_spending_data(drug_data: Dict, part_type: str) -> Dict:
-        """Parse spending data from Medicare response."""
-        parsed = {
-            'brand_name': drug_data.get('brand_name'),
-            'generic_name': drug_data.get('generic_name'),
-            'total_spending': None,
-            'total_claims': None,
-            'total_beneficiaries': None,
-            'latest_year': None,
-            'historical_spending': {},
-            'data_source': f'Medicare {part_type}'
-        }
-
-        spending_by_year = drug_data.get('spending_by_year', {})
-        if spending_by_year:
-            years = sorted(spending_by_year.keys(), reverse=True)
-            latest_year = years[0] if years else None
-
-            if latest_year:
-                latest = spending_by_year[latest_year]
-                parsed['latest_year'] = latest_year
-                parsed['total_spending'] = float(latest.get('total_spending', 0))
-                parsed['total_claims'] = int(float(latest.get('total_claims', 0)))
-                parsed['total_beneficiaries'] = int(float(latest.get('total_beneficiaries', 0)))
-                # Part B doesn't always have avg_spending fields
-                parsed['avg_cost_per_claim'] = float(latest.get('avg_spending_per_claim', 0)) if latest.get('avg_spending_per_claim') else None
-                parsed['avg_cost_per_beneficiary'] = float(latest.get('avg_spending_per_beneficiary', 0)) if latest.get('avg_spending_per_beneficiary') else None
-
-            for year, year_data in spending_by_year.items():
-                parsed['historical_spending'][year] = {
-                    'total_spending': float(year_data.get('total_spending', 0)),
-                    'total_claims': int(float(year_data.get('total_claims', 0))),
-                    'total_beneficiaries': int(float(year_data.get('total_beneficiaries', 0)))
-                }
-
-        return parsed
-
-    # Try both Part D and Part B for each search name
-    part_d_data = None
-    part_b_data = None
-
-    for search_name in search_names:
-        # Fetch Part D (retail)
-        if not part_d_data:
-            drug_data = _fetch_spending(search_name, 'part_d')
-            if drug_data:
-                part_d_data = _parse_spending_data(drug_data, 'Part D')
-
-        # Fetch Part B (infusion/injectable)
-        if not part_b_data:
-            drug_data = _fetch_spending(search_name, 'part_b')
-            if drug_data:
-                part_b_data = _parse_spending_data(drug_data, 'Part B')
-
-        # If we have both, stop searching
-        if part_d_data and part_b_data:
-            break
-
-    # Determine which source to use (or combine)
-    part_d_spend = part_d_data.get('total_spending', 0) if part_d_data else 0
-    part_b_spend = part_b_data.get('total_spending', 0) if part_b_data else 0
-
-    result['part_d_spending'] = part_d_spend
-    result['part_b_spending'] = part_b_spend
-
-    # Use the larger source as primary, note both in data_source
-    if part_b_spend > part_d_spend and part_b_data:
-        # Part B is primary (infusion drugs like Keytruda, Opdivo)
-        primary = part_b_data
-        result['data_source'] = 'Medicare Part B (infusion)'
-        if part_d_spend > 0:
-            result['data_source'] += f' + Part D'
-    elif part_d_data:
-        # Part D is primary (retail drugs)
-        primary = part_d_data
-        result['data_source'] = 'Medicare Part D (retail)'
-        if part_b_spend > 0:
-            result['data_source'] += f' + Part B'
-    else:
-        return result  # No data found
-
-    # Copy primary data
-    result['brand_name'] = primary.get('brand_name')
-    result['generic_name'] = primary.get('generic_name')
-    result['latest_year'] = primary.get('latest_year')
-    result['avg_cost_per_claim'] = primary.get('avg_cost_per_claim')
-    result['avg_cost_per_beneficiary'] = primary.get('avg_cost_per_beneficiary')
-
-    # Combine spending from both sources
-    result['total_spending'] = part_d_spend + part_b_spend
-    result['total_claims'] = (
-        (part_d_data.get('total_claims', 0) if part_d_data else 0) +
-        (part_b_data.get('total_claims', 0) if part_b_data else 0)
-    )
-    result['total_beneficiaries'] = (
-        (part_d_data.get('total_beneficiaries', 0) if part_d_data else 0) +
-        (part_b_data.get('total_beneficiaries', 0) if part_b_data else 0)
-    )
-
-    # Combine historical spending
-    all_years = set()
-    if part_d_data:
-        all_years.update(part_d_data.get('historical_spending', {}).keys())
-    if part_b_data:
-        all_years.update(part_b_data.get('historical_spending', {}).keys())
-
-    for year in all_years:
-        d_data = part_d_data.get('historical_spending', {}).get(year, {}) if part_d_data else {}
-        b_data = part_b_data.get('historical_spending', {}).get(year, {}) if part_b_data else {}
-
+    d_history = histories.get('part_d', {})
+    b_history = histories.get('part_b', {})
+    for year in d_history.keys() | b_history.keys():
+        d_row, b_row = _totals(d_history.get(year, {})), _totals(b_history.get(year, {}))
         result['historical_spending'][year] = {
-            'total_spending': d_data.get('total_spending', 0) + b_data.get('total_spending', 0),
-            'total_claims': d_data.get('total_claims', 0) + b_data.get('total_claims', 0),
-            'total_beneficiaries': d_data.get('total_beneficiaries', 0) + b_data.get('total_beneficiaries', 0),
-            'part_d': d_data.get('total_spending', 0),
-            'part_b': b_data.get('total_spending', 0)
+            **_combined_totals(d_row, b_row),
+            'part_d': d_row['total_spending'] if year in d_history else 0,
+            'part_b': b_row['total_spending'] if year in b_history else 0,
         }
-
     return result
 
 
@@ -879,6 +763,27 @@ def refine_indication_from_drugbank(indication: str, drug_indication_text: str =
     return indication
 
 
+def _cdc_prevalence(lookup, measure):
+    try:
+        reply = lookup(method='get_places_data', measure_id=measure, geography_level='county',
+                       year='2023', limit=100)
+        values = []
+        for row in reply.get('data', reply).get('results', []):
+            if not isinstance(row, dict):
+                continue
+            value = row.get('data_value', row.get('Data_Value'))
+            if value:
+                try:
+                    values.append(float(value))
+                except (TypeError, ValueError):
+                    continue
+        if values:
+            return sum(values) / len(values)
+    except Exception as error:
+        print(f'    Warning: CDC PLACES lookup failed: {error}')
+    return None
+
+
 def get_disease_prevalence(indication: str, drug_indication_text: str = None, mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
     """
     Get disease prevalence data using multiple sources (Data Commons → CDC → WHO).
@@ -915,105 +820,51 @@ def get_disease_prevalence(indication: str, drug_indication_text: str = None, mc
     if not mcp_funcs:
         return result
 
-    cdc_health = mcp_funcs.get('cdc_health_data')
-
-    # Step 1: Get US adult population from Data Commons (dynamic, not hardcoded)
-    print(f"    Fetching US population from Data Commons...")
-    us_adult_pop, pop_year = get_us_adult_population(mcp_funcs)
-
-    if us_adult_pop:
-        result['us_adult_population'] = us_adult_pop
-        result['population_source'] = f'Data Commons ({pop_year})'
-        print(f"    ✓ US adult population: {us_adult_pop:,} ({pop_year})")
+    print('    Fetching US population from Data Commons...')
+    population, year = get_us_adult_population(mcp_funcs)
+    if population:
+        result['population_source'] = f'Data Commons ({year})'
+        print(f'    ✓ US adult population: {population:,} ({year})')
     else:
-        # Fallback to reasonable estimate (will be logged)
-        us_adult_pop = 261_000_000  # 2023 estimate
-        result['us_adult_population'] = us_adult_pop
+        population = 261_000_000
         result['population_source'] = 'Fallback estimate (2023)'
-        print(f"    ⚠ Using fallback US adult population: {us_adult_pop:,}")
+        print(f'    ⚠ Using fallback US adult population: {population:,}')
+    result['us_adult_population'] = population
 
-    # Step 2: Try Data Commons for prevalence first (more direct API)
-    print(f"    Searching Data Commons for '{indication}' prevalence...")
-    dc_prevalence, dc_year, dc_variable = get_disease_prevalence_datacommons(indication, mcp_funcs)
-
-    if dc_prevalence:
-        result['us_prevalence_pct'] = dc_prevalence
-        result['data_year'] = dc_year
-        result['data_source'] = f'Data Commons ({dc_variable})'
-        result['matched_measure'] = dc_variable
-        result['us_patient_population'] = int(us_adult_pop * (dc_prevalence / 100))
-        print(f"    ✓ Prevalence from Data Commons: {dc_prevalence:.1f}% ({dc_year})")
+    def record(pct, year, source):
+        result.update(us_prevalence_pct=pct, data_year=year, data_source=source,
+                      us_patient_population=int(population * (pct / 100)))
         return result
 
-    # Step 3: Fallback to CDC PLACES
+    print(f"    Searching Data Commons for '{indication}' prevalence...")
+    pct, year, variable = get_disease_prevalence_datacommons(indication, mcp_funcs)
+    if pct:
+        result['matched_measure'] = variable
+        print(f'    ✓ Prevalence from Data Commons: {pct:.1f}% ({year})')
+        return record(pct, year, f'Data Commons ({variable})')
+
     print(f"    Trying CDC PLACES for '{indication}'...")
-    measures = _get_cdc_measures(mcp_funcs)
+    measure = _fuzzy_match_measure(indication, _get_cdc_measures(mcp_funcs))
+    if measure:
+        result['matched_measure'] = measure
+        pct = _cdc_prevalence(mcp_funcs['cdc_health_data'], measure)
+        if pct is not None:
+            print(f'    ✓ Prevalence from CDC: {pct:.1f}%')
+            return record(pct, '2023', f'CDC PLACES ({measure})')
 
-    if measures:
-        measure_id = _fuzzy_match_measure(indication, measures)
-
-        if measure_id:
-            result['matched_measure'] = measure_id
-
-            if cdc_health:
-                try:
-                    cdc_data = cdc_health(
-                        method='get_places_data',
-                        measure_id=measure_id,
-                        geography_level='county',
-                        year='2023',
-                        limit=100
-                    )
-
-                    data = cdc_data.get('data', cdc_data)
-                    results = data.get('results', []) if isinstance(data, dict) else []
-
-                    if results:
-                        prevalences = []
-                        for item in results:
-                            if isinstance(item, dict):
-                                prev = item.get('data_value', item.get('Data_Value'))
-                                if prev:
-                                    try:
-                                        prevalences.append(float(prev))
-                                    except (ValueError, TypeError):
-                                        pass
-
-                        if prevalences:
-                            avg_prevalence = sum(prevalences) / len(prevalences)
-                            result['us_prevalence_pct'] = avg_prevalence
-                            result['us_patient_population'] = int(us_adult_pop * (avg_prevalence / 100))
-                            result['data_year'] = '2023'
-                            result['data_source'] = f'CDC PLACES ({measure_id})'
-                            print(f"    ✓ Prevalence from CDC: {avg_prevalence:.1f}%")
-                            return result
-
-                except Exception as e:
-                    print(f"    Warning: CDC PLACES lookup failed: {e}")
-
-    # Step 4: Try WHO for global data as final fallback
-    print(f"    Trying WHO for global prevalence...")
-    who_data = get_global_prevalence_who(indication, mcp_funcs)
-
-    if who_data.get('us_prevalence_pct'):
-        result['us_prevalence_pct'] = who_data['us_prevalence_pct']
-        result['us_patient_population'] = int(us_adult_pop * (who_data['us_prevalence_pct'] / 100))
-        result['data_source'] = f'WHO ({who_data.get("indicator_code", "unknown")})'
-        result['data_year'] = who_data.get('data_year')
-        print(f"    ✓ Prevalence from WHO: {who_data['us_prevalence_pct']:.1f}%")
-    elif who_data.get('global_prevalence_pct'):
-        # Use global average as estimate
-        result['us_prevalence_pct'] = who_data['global_prevalence_pct']
-        result['us_patient_population'] = int(us_adult_pop * (who_data['global_prevalence_pct'] / 100))
-        result['data_source'] = f'WHO Global Average ({who_data.get("indicator_code", "unknown")})'
-        result['data_year'] = who_data.get('data_year')
-        print(f"    ⚠ Using global average: {who_data['global_prevalence_pct']:.1f}%")
-
-    result['global_prevalence_pct'] = who_data.get('global_prevalence_pct')
-
-    if not result['us_prevalence_pct']:
-        print(f"    ⚠ No prevalence data found for '{indication}'")
-
+    print('    Trying WHO for global prevalence...')
+    who = get_global_prevalence_who(indication, mcp_funcs)
+    result['global_prevalence_pct'] = who.get('global_prevalence_pct')
+    code = who.get('indicator_code', 'unknown')
+    if who.get('us_prevalence_pct'):
+        pct = who['us_prevalence_pct']
+        print(f'    ✓ Prevalence from WHO: {pct:.1f}%')
+        return record(pct, who.get('data_year'), f'WHO ({code})')
+    if who.get('global_prevalence_pct'):
+        pct = who['global_prevalence_pct']
+        print(f'    ⚠ Using global average: {pct:.1f}%')
+        return record(pct, who.get('data_year'), f'WHO Global Average ({code})')
+    print(f"    ⚠ No prevalence data found for '{indication}'")
     return result
 
 
@@ -1114,40 +965,20 @@ def estimate_market_size(
     print(f"  Fetching pricing data (NADAC)...")
     pricing = get_nadac_pricing(drug_name, brand_name=brand_name, mcp_funcs=mcp_funcs)
 
-    # Optional: Get segment revenue for validation
-    segment_revenue = {}
-    if include_segment_validation:
-        segment_revenue = get_segment_revenue_validation(drug_name, indication, mcp_funcs)
-
-    # Calculate market estimates
+    segment_revenue = get_segment_revenue_validation(drug_name, indication, mcp_funcs) if include_segment_validation else {}
     patient_pop = prevalence.get('us_patient_population', 0)
-
-    # Estimate annual cost per patient
-    annual_cost = None
-    if spending.get('avg_cost_per_beneficiary'):
-        annual_cost = spending['avg_cost_per_beneficiary']
-    elif pricing.get('nadac_per_unit'):
-        # Rough estimate: assume 365 daily doses
+    annual_cost = spending.get('avg_cost_per_beneficiary')
+    if not annual_cost and pricing.get('nadac_per_unit'):
         annual_cost = pricing['nadac_per_unit'] * 365
 
-    # Get current sales for penetration calculation
-    if not current_sales and spending.get('total_spending'):
-        current_sales = spending['total_spending']
-
-    # Get segment revenue value
-    seg_rev_value = segment_revenue.get('segment_revenue') if segment_revenue else None
-
-    # Calculate dynamic addressable market percentage
     indication_mismatch_warning = None
     if addressable_market_pct is None:
         addressable_market_pct, indication_mismatch_warning = calculate_dynamic_addressable_market_pct(
-            indication=indication,
-            current_sales=current_sales,
-            segment_revenue=seg_rev_value,
-            patient_population=patient_pop,
-            annual_cost=annual_cost
+            indication=indication, current_sales=current_sales or spending.get('total_spending'),
+            segment_revenue=segment_revenue.get('segment_revenue'), patient_population=patient_pop,
+            annual_cost=annual_cost,
         )
-        print(f"  ✓ Addressable market: {addressable_market_pct*100:.1f}%")
+        print(f'  ✓ Addressable market: {addressable_market_pct * 100:.1f}%')
 
     addressable_patients = int(patient_pop * addressable_market_pct) if patient_pop else None
 

@@ -13,14 +13,14 @@ Replaced the OpenAI Whisper API backend with local whisper.cpp CLI execution. Au
 - Removed: `TranscriptionConfig` interface and `DEFAULT_CONFIG` (no model/enabled/fallback config)
 - Added: `WHISPER_BIN` constant (env `WHISPER_BIN` or `'whisper-cli'`)
 - Added: `WHISPER_MODEL` constant (env `WHISPER_MODEL` or `data/models/ggml-base.bin`)
-- Added: `FALLBACK_MESSAGE` constant
+- Added: `unavailable` constant
 
 ### transcribeWithWhisperCpp (replaces transcribeWithOpenAI)
-- Writes audio buffer to temp .ogg file
+- Creates a private directory per message and writes the audio buffer to a temporary .ogg file
 - Converts to 16kHz mono WAV via ffmpeg
 - Runs whisper-cpp CLI with `--no-timestamps -nt` flags
-- Cleans up temp files in finally block
-- Returns trimmed stdout or null on error
+- Removes the temporary files and directory in a finally block
+- Returns trimmed text or the fallback for empty output. Errors reach the caller after cleanup.
 
 ### transcribeAudioMessage
 - Same signature: `(msg: WAMessage, sock: WASocket) => Promise<string | null>`
@@ -36,4 +36,4 @@ Replaced the OpenAI Whisper API backend with local whisper.cpp CLI execution. Au
 - `isVoiceMessage` export unchanged
 - Fallback message strings unchanged: `[Voice Message - transcription unavailable]`
 - downloadMediaMessage call pattern unchanged
-- Error logging pattern unchanged
+- Keep provider errors, paths and transcripts out of logs

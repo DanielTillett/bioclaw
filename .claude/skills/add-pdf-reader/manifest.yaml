@@ -1,7 +1,10 @@
 skill: add-pdf-reader
 version: 1.1.0
-description: "Add PDF reading capability to container agents via pdftotext CLI"
-core_version: 1.2.8
+description: "Verify the built-in PDF reader and WhatsApp attachment handling"
+core_version: 1.2.10
+built_in: true
+# BioClaw supplies these files and dependencies. Keep the original NanoClaw
+# template inventory for reference. Only the local checks below run on apply.
 adds:
   - container/skills/pdf-reader/SKILL.md
   - container/skills/pdf-reader/pdf-reader
@@ -14,4 +17,9 @@ structured:
   env_additions: []
 conflicts: []
 depends: []
-test: "npx vitest run --config vitest.skills.config.ts .claude/skills/add-pdf-reader/tests/pdf-reader.test.ts"
+post_apply:
+  - grep -Fq poppler-utils container/Dockerfile
+  - grep -Fq /usr/local/bin/pdf-reader container/Dockerfile
+  - test -s container/skills/pdf-reader/pdf-reader && test -s container/skills/pdf-reader/SKILL.md
+  - node node_modules/vitest/vitest.mjs run src/channels/whatsapp.test.ts
+test: "node node_modules/vitest/vitest.mjs run --config vitest.skills.config.ts .claude/skills/add-pdf-reader/tests/pdf-reader.test.ts"

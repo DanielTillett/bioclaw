@@ -1,49 +1,64 @@
 #!/bin/bash
 set -eu
 
-# Recompile the host-mounted runner and resolve server imports inside Linux.
+# Compile the group's mounted sources with the image's Linux dependencies.
 cd /app
 npx tsc --outDir /tmp/dist >&2
 ln -s /app/node_modules /tmp/dist/node_modules
 chmod -R a-w /tmp/dist
 
-for srv in fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal bindingdb geo clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex ncbi financials sec; do
-  name="${srv}-mcp-server"
-  src="/opt/$name"
-  if [ ! -d "$src/build" ]; then
-    src="/opt/mcp-bundled/$name"
-  fi
-  if [ "$srv" = fda ] && [ ! -d "$src/build" ]; then
-    src=/opt/fda-default
-  fi
-  [ -d "$src/build" ] || continue
+servers=(
+  fda ctgov pubmed drugbank ema opentargets chembl nlm cdc pubchem
+  biorxiv medicare medicaid eu-filings ensembl uniprot stringdb reactome
+  kegg alphafold pdb hpo gtex geneontology depmap gnomad cbioportal
+  bindingdb geo ncbi financials sec clinpgx monarch jaspar clinvar cosmic gwas hmdb openalex
+)
 
-  dest="/tmp/$name"
-  mkdir -p "$dest"
-  cp -R "$src/build" "$dest/build"
-  if [ -f "$src/package.json" ]; then
-    cp "$src/package.json" "$dest/"
+server_source() {
+  local root
+  for root in "/opt/$1-mcp-server" "/opt/mcp-bundled/$1-mcp-server"; do
+    if [[ -d $root/build ]]; then
+      printf '%s\n' "$root"
+      return
+    fi
+  done
+  [[ $1 == fda && -d /opt/fda-default/build ]] || return 1
+  printf '%s\n' /opt/fda-default
+}
+
+prepare_fda() {
+  # FDA needs Zod 3 and a writable Orange/Purple Book cache.
+  ln -s /opt/fda-default/node_modules "$2/node_modules"
+  if [[ -f $1/fda-config.json ]]; then
+    cp "$1/fda-config.json" "$2/"
   fi
-  if [ "$srv" = fda ]; then
-    # The FDA server uses Zod 3 and a writable Orange/Purple Book cache.
-    ln -s /opt/fda-default/node_modules "$dest/node_modules"
-    if [ -f "$src/fda-config.json" ]; then
-      cp "$src/fda-config.json" "$dest/"
-    fi
-    mkdir -p "$dest/data"
-    if [ -d "$src/data" ]; then
-      cp -R "$src/data/." "$dest/data/"
-      chmod -R u+rwX "$dest/data"
-    fi
+  mkdir -p "$2/data"
+  if [[ -d $1/data ]]; then
+    cp -R "$1/data/." "$2/data/"
+    chmod -R u+rwX "$2/data"
+  fi
+}
+
+for server in "${servers[@]}"; do
+  source_dir=$(server_source "$server") || continue
+  runtime="/tmp/$server-mcp-server"
+  mkdir -p "$runtime"
+  cp -R "$source_dir/build" "$runtime/build"
+  if [[ -f $source_dir/package.json ]]; then
+    cp "$source_dir/package.json" "$runtime/"
+  fi
+  if [[ $server == fda ]]; then
+    prepare_fda "$source_dir" "$runtime"
+    continue
+  fi
+
+  ln -s /opt/mcp-deps/node_modules "$runtime/node_modules"
+  if [[ $server == drugbank ]]; then
+    /app/prepare-drugbank.sh "$source_dir/data" "$runtime" || continue
+  elif [[ -d $source_dir/data ]]; then
+    ln -s "$source_dir/data" "$runtime/data"
   else
-    ln -s /opt/mcp-deps/node_modules "$dest/node_modules"
-    if [ "$srv" = drugbank ]; then
-      /app/prepare-drugbank.sh "$src/data" "$dest" || continue
-    elif [ -d "$src/data" ]; then
-      ln -s "$src/data" "$dest/data"
-    else
-      mkdir -p "$dest/data"
-    fi
+    mkdir -p "$runtime/data"
   fi
 done
 

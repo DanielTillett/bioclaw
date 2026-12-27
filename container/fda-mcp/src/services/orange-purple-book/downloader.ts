@@ -1,212 +1,104 @@
-/**
- * Download Orange Book and Purple Book data from FDA
- */
-
 import axios from 'axios';
-import fs from 'fs';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import type { Readable } from 'node:stream';
 import type { DownloadProgress } from '../../types/orange-purple-book/index.js';
 import { logger } from '../../logging/index.js';
 
-const ORANGE_BOOK_URL = 'https://www.fda.gov/media/76860/download';
-const PURPLE_BOOK_DOWNLOADS_PAGE = 'https://purplebooksearch.fda.gov/downloads';
-const PURPLE_BOOK_CSV_TEMPLATE =
-  'https://www.accessdata.fda.gov/drugsatfda_docs/PurpleBook/{year}/purplebook-search-{month}-data-download.csv';
-
-const MONTHS = [
+type Progress = (progress: DownloadProgress) => void;
+const months = [
   'january', 'february', 'march', 'april', 'may', 'june',
   'july', 'august', 'september', 'october', 'november', 'december',
 ];
+const request = {
+  headers: { 'User-Agent': 'Mozilla/5.0 (compatible; fda-mcp-server/1.0)' },
+  maxRedirects: 5,
+  validateStatus: (status: number) => status === 200,
+};
 
-const USER_AGENT = 'Mozilla/5.0 (compatible; fda-mcp-server/1.0)';
-
-/**
- * Download file with progress tracking and safe stream cleanup
- */
-export async function downloadWithProgress(
-  url: string,
-  outputPath: string,
-  name: string,
-  onProgress?: (progress: DownloadProgress) => void
-): Promise<void> {
-  logger.info(`Downloading ${name}...`, { url });
-
-  const response = await axios.get(url, {
-    responseType: 'stream',
-    timeout: 60000,
-    maxRedirects: 5,
-    headers: { 'User-Agent': USER_AGENT },
-    validateStatus: (status) => status === 200,
-  });
-
-  const contentType = String(response.headers['content-type'] || '').toLowerCase();
-  if (name === 'Purple Book' && contentType.includes('text/html')) {
-    response.data.destroy();
-    throw new Error(`Invalid content type for Purple Book: ${contentType}`);
+export async function downloadWithProgress(url: string, output: string, name: string, report?: Progress) {
+  const { headers, data } = await axios.get<Readable>(url, { ...request, responseType: 'stream', timeout: 60_000 });
+  const type = String(headers['content-type'] ?? '').toLowerCase();
+  if ((name === 'Purple Book' || name === 'Orange Book') && type.includes('text/html')) {
+    data.destroy();
+    throw new Error(`Invalid content type for ${name}: ${type}`);
   }
-  if (name === 'Orange Book' && contentType.includes('text/html')) {
-    response.data.destroy();
-    throw new Error(`Invalid content type for Orange Book: ${contentType}`);
-  }
-
-  const totalSize = parseInt(String(response.headers['content-length'] || '0'), 10);
-  let downloadedSize = 0;
-  let lastLoggedBucket = -1;
-
-  response.data.on('data', (chunk: Buffer) => {
-    downloadedSize += chunk.length;
-    const percent = totalSize > 0 ? Math.min(100, Math.round((downloadedSize / totalSize) * 100)) : 0;
-
-    if (onProgress) {
-      onProgress({
-        name,
-        loaded: downloadedSize,
-        total: totalSize,
-        percent,
-      });
-    }
-
-    const bucket = Math.floor(percent / 20);
-    if (totalSize > 0 && bucket > lastLoggedBucket && bucket <= 5) {
-      lastLoggedBucket = bucket;
-      logger.info(`Downloading ${name}: ${percent}% (${(downloadedSize / 1024 / 1024).toFixed(1)} MB)`);
-    }
-  });
-
-  const writer = fs.createWriteStream(outputPath);
-
+  const total = Number(headers['content-length']) || 0;
+  let loaded = 0;
   try {
-    await pipeline(response.data, writer);
-    logger.info(`${name} downloaded successfully`, {
-      size: `${(downloadedSize / 1024 / 1024).toFixed(1)} MB`,
-    });
-  } catch (error) {
-    try {
-      if (fs.existsSync(outputPath)) {
-        fs.unlinkSync(outputPath);
+    await pipeline(data, async function* (source) {
+      for await (const chunk of source) {
+        loaded += chunk.length;
+        const percent = total ? Math.min(100, Math.round(100 * loaded / total)) : 0;
+        report?.({ name, loaded, total, percent });
+        yield chunk;
       }
-    } catch {
-      // Ignore cleanup error
-    }
+    }, fs.createWriteStream(output));
+  } catch (error) {
+    fs.rmSync(output, { force: true });
     throw error;
   }
 }
 
-/**
- * Download Orange Book ZIP file
- */
-export async function downloadOrangeBook(
-  outputPath: string,
-  onProgress?: (progress: DownloadProgress) => void
-): Promise<void> {
-  await downloadWithProgress(ORANGE_BOOK_URL, outputPath, 'Orange Book', onProgress);
+export function downloadOrangeBook(output: string, report?: Progress) {
+  return downloadWithProgress('https://www.fda.gov/media/76860/download', output, 'Orange Book', report);
 }
 
-/**
- * Discover candidate Purple Book CSV URLs from FDA's downloads page, sorted newest-first
- */
-export function extractPurpleBookCsvUrls(html: string): string[] {
-  const regex = /https:\/\/[^\s"'<>]+?\/(\d{4})\/purplebook-search-([a-zA-Z]+)-data-download\.csv/gi;
-  const seen = new Map<string, { url: string; year: number; month: number }>();
-
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(html)) !== null) {
-    const url = match[0];
-    const year = parseInt(match[1], 10);
-    const monthIdx = MONTHS.indexOf(match[2].toLowerCase());
-    if (monthIdx === -1) continue;
-    const key = `${year}-${monthIdx}`;
-    if (!seen.has(key)) {
-      seen.set(key, { url, year, month: monthIdx });
-    }
+export function extractPurpleBookCsvUrls(html: string) {
+  const links = /https:\/\/[^\s"'<>]+?\/(\d{4})\/purplebook-search-([a-z]+)-data-download\.csv/gi;
+  const editions = new Map<number, string>();
+  for (const [url, year, name] of html.matchAll(links)) {
+    const month = months.indexOf(name.toLowerCase());
+    const date = Number(year) * 12 + month;
+    if (month >= 0 && !editions.has(date)) editions.set(date, url);
   }
-
-  return Array.from(seen.values())
-    .sort((a, b) => (b.year - a.year) || (b.month - a.month))
-    .map((entry) => entry.url);
+  return [...editions].sort(([a], [b]) => b - a).map(([, url]) => url);
 }
 
-/**
- * Download Purple Book CSV file.
- * First discovers the newest CSV from FDA's downloads page; falls back to probing
- * recent months on accessdata.fda.gov with capitalized and lowercase month names.
- */
-export async function downloadPurpleBook(
-  outputPath: string,
-  onProgress?: (progress: DownloadProgress) => void
-): Promise<string> {
-  let candidateUrls: string[] = [];
-
+async function candidates() {
   try {
-    const pageResp = await axios.get<string>(PURPLE_BOOK_DOWNLOADS_PAGE, {
-      timeout: 20000,
-      headers: { 'User-Agent': USER_AGENT },
-      validateStatus: (status) => status === 200,
-    });
-    candidateUrls = extractPurpleBookCsvUrls(pageResp.data).slice(0, 6);
-  } catch (error) {
-    logger.warn('Could not scrape Purple Book downloads page; falling back to URL probe', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    const page = await axios.get<string>('https://purplebooksearch.fda.gov/downloads', { ...request, timeout: 20_000 });
+    const urls = extractPurpleBookCsvUrls(page.data);
+    if (urls.length) return urls.slice(0, 6);
+  } catch {
+    logger.warn('Could not read Purple Book downloads page, trying recent months');
   }
-
-  if (candidateUrls.length === 0) {
-    const now = new Date();
-    for (let offset = 0; offset < 6; offset++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
-      const year = String(d.getFullYear());
-      const lower = MONTHS[d.getMonth()];
-      const cap = lower.charAt(0).toUpperCase() + lower.slice(1);
-      candidateUrls.push(
-        PURPLE_BOOK_CSV_TEMPLATE.replace('{year}', year).replace('{month}', cap),
-        PURPLE_BOOK_CSV_TEMPLATE.replace('{year}', year).replace('{month}', lower)
-      );
+  const now = new Date();
+  const urls: string[] = [];
+  for (let offset = 0; offset < 6; offset++) {
+    const date = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    const month = months[date.getMonth()];
+    for (const spelling of [month[0].toUpperCase() + month.slice(1), month]) {
+      urls.push(`https://www.accessdata.fda.gov/drugsatfda_docs/PurpleBook/${date.getFullYear()}/purplebook-search-${spelling}-data-download.csv`);
     }
   }
+  return urls;
+}
 
-  let lastError: Error | null = null;
-  for (const url of candidateUrls) {
+export async function downloadPurpleBook(output: string, report?: Progress) {
+  let reason = 'unknown';
+  for (const url of await candidates()) {
     try {
-      await downloadWithProgress(url, outputPath, 'Purple Book', onProgress);
+      await downloadWithProgress(url, output, 'Purple Book', report);
       return url;
     } catch (error) {
-      lastError = error as Error;
+      reason = error instanceof Error ? error.message : String(error);
     }
   }
-
-  throw new Error(
-    `Failed to download Purple Book CSV from FDA. Last error: ${lastError?.message || 'unknown'}`
-  );
+  throw new Error(`Failed to download Purple Book CSV from FDA. Last error: ${reason}`);
 }
 
-/**
- * Download Orange Book (required) and Purple Book (best-effort) files
- */
-export async function downloadAll(
-  dataDir: string,
-  onProgress?: (progress: DownloadProgress) => void
-): Promise<{ orangeBookPath: string; purpleBookPath: string | null }> {
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-  }
-
-  const orangeBookPath = path.join(dataDir, 'orange-book.zip');
-  const purpleBookPath = path.join(dataDir, 'purple-book.csv');
-
-  logger.info('Downloading Orange/Purple Book data...');
-
-  await downloadOrangeBook(orangeBookPath, onProgress);
-
-  let resolvedPurplePath: string | null = null;
+export async function downloadAll(dir: string, report?: Progress) {
+  fs.mkdirSync(dir, { recursive: true });
+  const orangeBookPath = path.join(dir, 'orange-book.zip');
+  const purpleBookPath = path.join(dir, 'purple-book.csv');
+  await downloadOrangeBook(orangeBookPath, report);
   try {
-    await downloadPurpleBook(purpleBookPath, onProgress);
-    resolvedPurplePath = purpleBookPath;
+    await downloadPurpleBook(purpleBookPath, report);
+    return { orangeBookPath, purpleBookPath };
   } catch (error) {
-    logger.warn('Purple Book download failed; continuing with Orange Book only', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.warn('Purple Book download failed', { error: String(error) });
+    return { orangeBookPath, purpleBookPath: null };
   }
-
-  return { orangeBookPath, purpleBookPath: resolvedPurplePath };
 }

@@ -391,6 +391,130 @@ def should_prefer_fact(
     return new_value > existing_value
 
 
+def _visible_by_axis(series, displayed, latest):
+    """Keep legacy names with any positive observation in the display window."""
+    groups = defaultdict(dict)
+    for key, facts in series.items():
+        name, axis = key.rsplit('|', 1) if '|' in key else (key, '')
+        for period in displayed:
+            if period in facts and facts[period]['value'] > 0:
+                value = facts.get(latest, {}).get('value', 0)
+                groups[axis].setdefault(name, value if value > 0 else facts[period]['value'])
+                break
+    return groups
+
+
+def _report_axes(groups, subsegments):
+    business = ('StatementBusinessSegmentsAxis', 'SegmentsAxis')
+    priorities = {
+        **dict.fromkeys(business, 3 if subsegments else 1),
+        'ProductOrServiceAxis': 2,
+        'ProductsAndServicesAxis': 2,
+        'SubsegmentsAxis': 1 if subsegments else 3,
+    }
+
+    def rank(axis):
+        return priorities.get(axis.split(':')[-1], 99), -len(groups[axis])
+
+    # Prefer multi-segment axes. Keep a single business segment as a fallback
+    # if the preferred breakdown turns out to double-count product revenue.
+    candidates = [axis for axis, rows in groups.items() if len(rows) > 1]
+    primary = min(candidates, key=rank) if candidates else next(iter(groups), None)
+    single = None
+    if not subsegments:
+        single = next((axis for axis, rows in groups.items()
+                       if len(rows) == 1 and axis.split(':')[-1] in business), None)
+    return priorities, primary, single
+
+
+def _revenue_keys(series):
+    """For each name retain the first reported axis, as in the source filings."""
+    keys = {}
+    for key in series:
+        if '|' in key and not key.endswith('|OI'):
+            keys.setdefault(key.split('|', 1)[0], key)
+    return keys
+
+
+def _q3_value(periods, label, fiscal_year_end, *, allow_losses, preselected=False):
+    for period, fact in periods.items():
+        if get_quarter_label(period, fiscal_year_end) != label:
+            continue
+        value = fact.get('value', 0)
+        if preselected:
+            return value
+        if 250 <= (fact.get('duration') or 0) <= 290 and (value > 0 or allow_losses and value < 0):
+            return value
+    return 0
+
+
+def _derive_q4(annual, cumulative, series, fiscal_year_end, label, *, income=False, preselected=False):
+    """Prefer dedicated nine-month facts, then look for them in the displayed series."""
+    count = 0
+    for key, periods in annual.items():
+        for period, fact in periods.items():
+            total = fact.get('value', 0)
+            if not total or (total < 0 and not income):
+                continue
+            quarter = get_quarter_label(period, fiscal_year_end)
+            if not quarter or 'Q4' not in quarter:
+                continue
+            q3 = quarter.replace('Q4', 'Q3')
+            ytd = _q3_value(cumulative.get(key, {}), q3, fiscal_year_end,
+                            allow_losses=income, preselected=preselected)
+            if not ytd:
+                ytd = _q3_value(series.get(key, {}), q3, fiscal_year_end, allow_losses=income)
+            if not ytd:
+                continue
+            value = total - ytd
+            if income:
+                if abs(value) > abs(total) * 1.5:
+                    continue
+            elif ytd <= 0 or not 5 <= value / total * 100 <= 60:
+                continue
+            series[key][period] = {
+                'value': value, 'filing_date': fact.get('filing_date', ''),
+                'is_native': False, 'duration': 90, 'derived_from_annual': True,
+            }
+            count += 1
+    if count:
+        print(f"✓ Derived {count} Q4 {label} values from annual data")
+
+
+def _quarterly_cash_flow(facts, fiscal_year_end):
+    """Prefer direct quarterly amounts. Use annual cash flow if Q4 cannot be isolated."""
+    quarterly, annual, cumulative = {}, {}, {}
+    by_period = defaultdict(list)
+    for fact in facts:
+        if fact.get('end_date'):
+            by_period[fact['end_date']].append(fact)
+    for period, entries in by_period.items():
+        for fact in entries:
+            duration = fact.get('duration') or 0
+            value = fact.get('value', 0)
+            if not value:
+                continue
+            if 60 <= duration <= 120 and abs(value) > abs(quarterly.get(period, 0)):
+                quarterly[period] = value
+            elif duration > 300:
+                annual[period] = value
+            elif 150 <= duration <= 300 and duration > cumulative.get(period, {}).get('duration', 0):
+                cumulative[period] = fact
+
+    nine_months = {}
+    for period, fact in cumulative.items():
+        if fact['duration'] >= 250:
+            nine_months.setdefault(get_quarter_label(period, fiscal_year_end), fact['value'])
+    for period, total in annual.items():
+        if period in quarterly:
+            continue
+        label = get_quarter_label(period, fiscal_year_end)
+        if label and 'Q4' in label:
+            q4 = total - nine_months.get(label.replace('Q4', 'Q3'), 0)
+            quarterly[period] = q4 if abs(q4) <= abs(total) else total
+    return quarterly
+
+
 def get_company_us_earnings(
     ticker: str,
     quarters: int = 8,
@@ -464,14 +588,10 @@ def get_company_us_earnings(
                 ticker, quarters, use_subsegments, deep_dive_concepts, progress_callback, mcp_funcs
             )
 
-    # Normalize deep_dive_concepts parameter (handle string input from UI)
-    if deep_dive_concepts is not None:
-        if isinstance(deep_dive_concepts, str):
-            # UI passes comma-separated string, convert to list
-            deep_dive_concepts = [c.strip() for c in deep_dive_concepts.split(',') if c.strip()]
-        elif not isinstance(deep_dive_concepts, list):
-            # Ensure it's a list
-            deep_dive_concepts = [str(deep_dive_concepts)]
+    if isinstance(deep_dive_concepts, str):
+        deep_dive_concepts = [c.strip() for c in deep_dive_concepts.split(',') if c.strip()]
+    elif deep_dive_concepts is not None and not isinstance(deep_dive_concepts, list):
+        deep_dive_concepts = [str(deep_dive_concepts)]
 
     # Initialize progress tracker
     tracker = create_progress_tracker(callback=progress_callback)
@@ -706,28 +826,18 @@ def get_company_us_earnings(
         if sic_description and not peer_comparison.get('industry'):
             peer_comparison['industry'] = sic_description
 
-    # Get recent filings (10-Q, 10-K, and 20-F for international companies)
-    recent_filings = submissions.get('recentFilings', [])
-
-    # Fetch extra quarters for YoY calculation (need 4 quarters back for same quarter last year)
-    # User requests N quarters to display, we need N+4 quarters of actual data
-    # Example: To show 8 quarters with YoY for all, we need 8+4=12 unique quarterly periods
-    # SEC filings: ~3 10-Qs + 1 10-K per year = 4 filings per year covers 4 quarters
-    # To get 12 quarters = 3 years of filings = 12 filings minimum
-    # Add buffer for safety: fetch N+8 filings (ensures complete YoY coverage)
-    quarters_to_fetch = quarters + 8
-
-    # Filter for quarterly and annual reports (including foreign company annual reports)
+    # Fetch eight extra filings for year-on-year comparisons and reporting gaps.
     target_filings = []
-    for filing in recent_filings:
-        form = filing.get('form')
-        if form in ['10-Q', '10-K', '20-F'] and len(target_filings) < quarters_to_fetch:
+    for filing in submissions.get('recentFilings', []):
+        if len(target_filings) >= quarters + 8:
+            break
+        if filing.get('form') in ('10-Q', '10-K', '20-F'):
             target_filings.append({
-                'form': form,
+                'form': filing['form'],
                 'accession': filing.get('accessionNumber', '').replace('-', ''),
                 'filing_date': filing.get('filingDate', ''),
                 'primary_doc': filing.get('primaryDocument', ''),
-                'report_date': filing.get('reportDate', '')  # Primary period end date
+                'report_date': filing.get('reportDate', ''),
             })
 
     if not target_filings:
@@ -1371,265 +1481,14 @@ def get_company_us_earnings(
             'recommendation': 'This company may use Inline XBRL format which requires enhanced parsing. Consider using SEC EDGAR viewer or company investor relations site for financial data.'
         }
 
-    # Derive Q4 segment values from annual data where possible
-    # For each segment with annual data, try to find matching Q3 cumulative and calculate Q4
-    # This handles 10-K filings that only report annual segment totals (no quarterly breakdown)
-    q4_derived_count = 0
-    for segment_key, annual_periods in annual_segment_data.items():
-        for annual_period, annual_info in annual_periods.items():
-            annual_value = annual_info.get('value', 0)
-            if annual_value <= 0:
-                continue
-
-            # Annual period is the fiscal year end (Q4 end date)
-            # We need to find Q3's cumulative (YTD through Q3) for the same segment
-            # Q3 cumulative end date is typically ~3 months before annual end date
-            annual_quarter = get_quarter_label(annual_period, fiscal_year_end)
-            if not annual_quarter or 'Q4' not in annual_quarter:
-                continue  # Not a Q4 period
-
-            # Look for this segment's Q3 cumulative data (9-month YTD) in cumulative_segment_data
-            # First try the dedicated cumulative data store
-            cumulative_data = cumulative_segment_data.get(segment_key, {})
-            segment_data = all_segment_data.get(segment_key, {})
-
-            # Find Q3 period for the same fiscal year
-            q3_cumulative = 0
-            q3_period = None
-            fiscal_year_match = annual_quarter.replace('Q4', 'Q3')  # e.g., "FY2022 Q4" -> "FY2022 Q3"
-
-            # First, check the dedicated cumulative_segment_data store
-            for period, period_info in cumulative_data.items():
-                period_quarter = get_quarter_label(period, fiscal_year_end)
-                if period_quarter == fiscal_year_match:
-                    duration = period_info.get('duration')
-                    value = period_info.get('value', 0)
-                    # Should be ~270 days (9 months) cumulative
-                    if duration and 250 <= duration <= 290 and value > 0:
-                        q3_cumulative = value
-                        q3_period = period
-                        break
-
-            # Fallback: check all_segment_data for cumulative data (in case it wasn't filtered)
-            if q3_cumulative == 0:
-                for period, period_info in segment_data.items():
-                    period_quarter = get_quarter_label(period, fiscal_year_end)
-                    if period_quarter == fiscal_year_match:
-                        duration = period_info.get('duration')
-                        value = period_info.get('value', 0)
-                        if duration and 250 <= duration <= 290 and value > 0:
-                            q3_cumulative = value
-                            q3_period = period
-                            break
-
-            # If we found Q3 cumulative, calculate Q4
-            if q3_cumulative > 0 and annual_value > q3_cumulative:
-                q4_value = annual_value - q3_cumulative
-
-                # Verify the Q4 value is reasonable (between 5% and 60% of annual)
-                q4_pct = q4_value / annual_value * 100
-                if 5 <= q4_pct <= 60:  # Reasonable Q4 range
-                    # Add derived Q4 to all_segment_data
-                    all_segment_data[segment_key][annual_period] = {
-                        'value': q4_value,
-                        'filing_date': annual_info.get('filing_date', ''),
-                        'is_native': False,  # Derived, not directly reported
-                        'duration': 90,  # Approximate quarterly duration
-                        'derived_from_annual': True
-                    }
-                    q4_derived_count += 1
-
-    if q4_derived_count > 0:
-        print(f"✓ Derived {q4_derived_count} Q4 segment values from annual data")
-
-    # Derive Q4 operating income values from annual data where possible
-    # Same logic as revenue: Q4 OI = Annual OI - Q3_cumulative OI
-    q4_oi_derived_count = 0
-    for segment_key, annual_periods in annual_oi_data.items():
-        for annual_period, annual_info in annual_periods.items():
-            annual_value = annual_info.get('value', 0)
-            if annual_value == 0:  # OI can be negative, so check for exactly 0
-                continue
-
-            # Annual period is the fiscal year end (Q4 end date)
-            annual_quarter = get_quarter_label(annual_period, fiscal_year_end)
-            if not annual_quarter or 'Q4' not in annual_quarter:
-                continue  # Not a Q4 period
-
-            # Look for Q3 cumulative OI data (9-month YTD)
-            cumulative_data = cumulative_oi_data.get(segment_key, {})
-            oi_data = all_operating_income_data.get(segment_key, {})
-
-            # Find Q3 period for the same fiscal year
-            q3_cumulative = 0
-            q3_period = None
-
-            # Extract fiscal year from quarter label (e.g., "FY2024 Q4" -> "FY2024")
-            fiscal_year = annual_quarter.replace(' Q4', '')
-            fiscal_year_match = f"{fiscal_year} Q3"
-
-            # First check dedicated cumulative OI data
-            for period, period_info in cumulative_data.items():
-                period_quarter = get_quarter_label(period, fiscal_year_end)
-                if period_quarter == fiscal_year_match:
-                    q3_cumulative = period_info.get('value', 0)
-                    q3_period = period
-                    break
-
-            # If not found in cumulative, look for 9-month duration facts in all_operating_income_data
-            if q3_cumulative == 0:
-                for period, period_info in oi_data.items():
-                    period_quarter = get_quarter_label(period, fiscal_year_end)
-                    if period_quarter == fiscal_year_match:
-                        duration = period_info.get('duration')
-                        value = period_info.get('value', 0)
-                        if duration and 250 <= duration <= 290 and value != 0:
-                            q3_cumulative = value
-                            q3_period = period
-                            break
-
-            # If we found Q3 cumulative, calculate Q4
-            # OI can be negative, so we need different logic than revenue
-            if q3_cumulative != 0:
-                q4_value = annual_value - q3_cumulative
-
-                # Verify Q4 OI is reasonable (not more than annual in absolute terms)
-                if abs(q4_value) <= abs(annual_value) * 1.5:
-                    # Add derived Q4 to all_operating_income_data
-                    all_operating_income_data[segment_key][annual_period] = {
-                        'value': q4_value,
-                        'filing_date': annual_info.get('filing_date', ''),
-                        'is_native': False,  # Derived, not directly reported
-                        'duration': 90,  # Approximate quarterly duration
-                        'derived_from_annual': True
-                    }
-                    q4_oi_derived_count += 1
-
-    if q4_oi_derived_count > 0:
-        print(f"✓ Derived {q4_oi_derived_count} Q4 operating income values from annual data")
-
-    # Derive Q4 R&D expense values from annual data where possible
-    # Same logic as revenue: Q4 R&D = Annual R&D - Q3_cumulative R&D
-    q4_rd_derived_count = 0
-    for segment_key, annual_periods in annual_rd_data.items():
-        for annual_period, annual_info in annual_periods.items():
-            annual_value = annual_info.get('value', 0)
-            if annual_value <= 0:
-                continue
-
-            # Annual period is the fiscal year end (Q4 end date)
-            annual_quarter = get_quarter_label(annual_period, fiscal_year_end)
-            if not annual_quarter or 'Q4' not in annual_quarter:
-                continue  # Not a Q4 period
-
-            # Look for Q3 cumulative R&D data (9-month YTD)
-            cumulative_data = cumulative_rd_data.get(segment_key, {})
-            rd_data = all_rd_data.get(segment_key, {})
-
-            # Find Q3 period for the same fiscal year
-            q3_cumulative = 0
-            q3_period = None
-
-            # Extract fiscal year from quarter label (e.g., "FY2024 Q4" -> "FY2024")
-            fiscal_year = annual_quarter.replace(' Q4', '')
-            fiscal_year_match = f"{fiscal_year} Q3"
-
-            # First check dedicated cumulative R&D data
-            for period, period_info in cumulative_data.items():
-                period_quarter = get_quarter_label(period, fiscal_year_end)
-                if period_quarter == fiscal_year_match:
-                    q3_cumulative = period_info.get('value', 0)
-                    q3_period = period
-                    break
-
-            # If not found in cumulative, look for 9-month duration facts in all_rd_data
-            if q3_cumulative == 0:
-                for period, period_info in rd_data.items():
-                    period_quarter = get_quarter_label(period, fiscal_year_end)
-                    if period_quarter == fiscal_year_match:
-                        duration = period_info.get('duration')
-                        value = period_info.get('value', 0)
-                        if duration and 250 <= duration <= 290 and value > 0:
-                            q3_cumulative = value
-                            q3_period = period
-                            break
-
-            # If we found Q3 cumulative, calculate Q4
-            if q3_cumulative > 0 and annual_value > q3_cumulative:
-                q4_value = annual_value - q3_cumulative
-
-                # Verify Q4 R&D is reasonable (between 5% and 60% of annual)
-                q4_pct = q4_value / annual_value * 100
-                if 5 <= q4_pct <= 60:
-                    # Add derived Q4 to all_rd_data
-                    all_rd_data[segment_key][annual_period] = {
-                        'value': q4_value,
-                        'filing_date': annual_info.get('filing_date', ''),
-                        'is_native': False,
-                        'duration': 90,
-                        'derived_from_annual': True
-                    }
-                    q4_rd_derived_count += 1
-
-    if q4_rd_derived_count > 0:
-        print(f"✓ Derived {q4_rd_derived_count} Q4 R&D expense values from annual data")
-
-    # Derive Q4 geographic revenue values from annual data where possible
-    # Same logic as segment revenue: Q4 = Annual - Q3_cumulative
-    q4_geo_derived_count = 0
-    for geography_key, annual_periods in annual_geographic_data.items():
-        for annual_period, annual_info in annual_periods.items():
-            annual_value = annual_info.get('value', 0)
-            if annual_value <= 0:
-                continue
-
-            annual_quarter = get_quarter_label(annual_period, fiscal_year_end)
-            if not annual_quarter or 'Q4' not in annual_quarter:
-                continue
-
-            # Look for Q3 cumulative data
-            cumulative_data = cumulative_geographic_data.get(geography_key, {})
-            geo_data = all_geography_data.get(geography_key, {})
-
-            q3_cumulative = 0
-            fiscal_year_match = annual_quarter.replace('Q4', 'Q3')
-
-            # Check dedicated cumulative store first
-            for period, period_info in cumulative_data.items():
-                period_quarter = get_quarter_label(period, fiscal_year_end)
-                if period_quarter == fiscal_year_match:
-                    duration = period_info.get('duration')
-                    value = period_info.get('value', 0)
-                    if duration and 250 <= duration <= 290 and value > 0:
-                        q3_cumulative = value
-                        break
-
-            # Fallback: check all_geography_data for cumulative data
-            if q3_cumulative == 0:
-                for period, period_info in geo_data.items():
-                    period_quarter = get_quarter_label(period, fiscal_year_end)
-                    if period_quarter == fiscal_year_match:
-                        duration = period_info.get('duration')
-                        value = period_info.get('value', 0)
-                        if duration and 250 <= duration <= 290 and value > 0:
-                            q3_cumulative = value
-                            break
-
-            if q3_cumulative > 0 and annual_value > q3_cumulative:
-                q4_value = annual_value - q3_cumulative
-                q4_pct = q4_value / annual_value * 100
-                if 5 <= q4_pct <= 60:
-                    all_geography_data[geography_key][annual_period] = {
-                        'value': q4_value,
-                        'filing_date': annual_info.get('filing_date', ''),
-                        'is_native': False,
-                        'duration': 90,
-                        'derived_from_annual': True
-                    }
-                    q4_geo_derived_count += 1
-
-    if q4_geo_derived_count > 0:
-        print(f"✓ Derived {q4_geo_derived_count} Q4 geographic revenue values from annual data")
+    _derive_q4(annual_segment_data, cumulative_segment_data, all_segment_data,
+               fiscal_year_end, 'segment')
+    _derive_q4(annual_oi_data, cumulative_oi_data, all_operating_income_data,
+               fiscal_year_end, 'operating income', income=True, preselected=True)
+    _derive_q4(annual_rd_data, cumulative_rd_data, all_rd_data,
+               fiscal_year_end, 'R&D expense', preselected=True)
+    _derive_q4(annual_geographic_data, cumulative_geographic_data, all_geography_data,
+               fiscal_year_end, 'geographic revenue')
 
     # Step 4: Calculate reconciliation and identify correct segment axis
     tracker.start_step('reconciliation', "Calculating reconciliation...")
@@ -1659,106 +1518,21 @@ def get_company_us_earnings(
     # NOTE: consolidated_revenue_by_period may contain cumulative values (e.g., 6-month YTD)
     # We need to convert to quarterly BEFORE using for rollup detection
     # Otherwise we'd compare quarterly segment values to semi-annual consolidated
-    consolidated_revenue_quarterly_early = convert_cumulative_to_quarterly(
+    consolidated_revenue_quarterly = convert_cumulative_to_quarterly(
         consolidated_revenue_by_period, fiscal_year_end
     )
-    consolidated_total = consolidated_revenue_quarterly_early.get(latest_period, 0) if latest_period else 0
+    consolidated_total = consolidated_revenue_quarterly.get(latest_period, 0) if latest_period else 0
 
-    # Pre-compute periods to display (needed for including all segments with data in displayed range)
-    periods_by_quarter_early = defaultdict(list)
-    for period in all_periods:
-        quarter_label = get_quarter_label(period, fiscal_year_end)
-        periods_by_quarter_early[quarter_label].append(period)
-    unique_periods_early = [max(dates) for dates in periods_by_quarter_early.values()]
-    all_periods_sorted_early = sorted(unique_periods_early, reverse=True)
-    periods_to_display_set = set(all_periods_sorted_early[:quarters])
+    # Multiple reports can end in the same fiscal quarter. Keep the latest date.
+    quarter_label_to_period = {
+        get_quarter_label(period, fiscal_year_end): period for period in sorted(all_periods)
+    }
+    all_periods_sorted = sorted(quarter_label_to_period.values(), reverse=True)
+    periods_to_display = all_periods_sorted[:quarters]
+    periods_to_display_set = set(periods_to_display)
 
-    # Group segments by their dimension axis
-    # Include ALL segments that have data in ANY displayed period - show legacy and current as-is
-    # This allows users to see the full segment history including restructurings
-    # (e.g., JNJ: Consumer Health spun off, Pharmaceutical → Innovative Medicine)
-    segments_by_axis = defaultdict(dict)
-    for segment_key, periods_data in all_segment_data.items():
-        if '|' in segment_key:
-            segment_name, axis = segment_key.rsplit('|', 1)
-        else:
-            segment_name, axis = segment_key, ''
-
-        # Include segment if it has data in ANY displayed period
-        for period in periods_to_display_set:
-            if period in periods_data and periods_data[period]['value'] > 0:
-                if segment_name not in segments_by_axis[axis]:
-                    # Use latest available period value for this segment
-                    latest_val = periods_data.get(latest_period, {}).get('value', 0)
-                    if latest_val > 0:
-                        segments_by_axis[axis][segment_name] = latest_val
-                    else:
-                        segments_by_axis[axis][segment_name] = periods_data[period]['value']
-                break
-
-    # Find which axis to use for segment breakdown
-    # Axis priority order (lower number = higher priority)
-    if use_subsegments:
-        axis_priority_map = {
-            'SubsegmentsAxis': 1,
-            'ProductOrServiceAxis': 2,
-            'ProductsAndServicesAxis': 2,  # IFRS products (same priority)
-            'StatementBusinessSegmentsAxis': 3,
-            'SegmentsAxis': 3,  # IFRS business segments (same priority as US GAAP)
-        }
-    else:
-        axis_priority_map = {
-            'StatementBusinessSegmentsAxis': 1,
-            'SegmentsAxis': 1,  # IFRS business segments (same priority as US GAAP)
-            'ProductOrServiceAxis': 2,
-            'ProductsAndServicesAxis': 2,  # IFRS products (lower priority)
-            'SubsegmentsAxis': 3
-        }
-
-    def get_axis_priority(axis: str) -> int:
-        """Extract axis priority from full axis name.
-
-        Args:
-            axis: Full axis name (e.g., "us-gaap:StatementBusinessSegmentsAxis")
-
-        Returns:
-            Priority value (lower = higher priority), 99 if not in priority map
-        """
-        axis_name = axis.split(':')[-1] if ':' in axis else axis
-        return axis_priority_map.get(axis_name, 99)
-
-    # Select the best axis based on priority and segment count
-    best_axis = None
-    best_priority = 999
-    max_segments = 0
-
-    # In default mode, detect single-segment companies:
-    # If StatementBusinessSegmentsAxis has exactly 1 segment (e.g., PFE's "Biopharma"),
-    # the company is a single-reportable-segment filer. Remember it for potential fallback.
-    # Only apply this in default mode — in --subsegments mode, product detail is desired.
-    single_segment_business_axis = None
-    if not use_subsegments:
-        for axis, segments in segments_by_axis.items():
-            axis_name = axis.split(':')[-1] if ':' in axis else axis
-            if axis_name in ('StatementBusinessSegmentsAxis', 'SegmentsAxis') and len(segments) == 1:
-                single_segment_business_axis = axis
-                break
-
-    for axis, segments in segments_by_axis.items():
-        if len(segments) <= 1:
-            continue
-        priority = get_axis_priority(axis)
-        if priority < best_priority or (priority == best_priority and len(segments) > max_segments):
-            best_axis = axis
-            best_priority = priority
-            max_segments = len(segments)
-
-    # Fallback: if no axis has >1 segment, use the one with most segments
-    if best_axis is None and segments_by_axis:
-        best_axis = max(segments_by_axis.keys(), key=lambda k: len(segments_by_axis[k]))
-
-    # Use ALL segments from the best axis - no filtering, no reconciliation removal
-    # Show everything exactly as reported in SEC filings
+    segments_by_axis = _visible_by_axis(all_segment_data, periods_to_display_set, latest_period)
+    axis_priority_map, best_axis, single_segment_business_axis = _report_axes(segments_by_axis, use_subsegments)
     filtered_segments = segments_by_axis.get(best_axis, {})
 
     # Detect and remove only obvious rollup segments (e.g., "Total Products", "Net Revenue")
@@ -1981,26 +1755,8 @@ def get_company_us_earnings(
         if overlap:
             print(f"     Overlapping periods: {sorted(list(overlap)[:3])}")
 
-    geographies_by_axis = defaultdict(dict)
-    geo_filter_count = 0
-    for geography_key, periods_data in all_geography_data.items():
-        if '|' in geography_key:
-            geography_name, axis = geography_key.rsplit('|', 1)
-        else:
-            geography_name, axis = geography_key, ''
-
-        # Include geography if it has data in ANY displayed period
-        for period in periods_to_display_set:
-            if period in periods_data and periods_data[period]['value'] > 0:
-                if geography_name not in geographies_by_axis[axis]:
-                    latest_val = periods_data.get(latest_period, {}).get('value', 0)
-                    if latest_val > 0:
-                        geographies_by_axis[axis][geography_name] = latest_val
-                    else:
-                        geographies_by_axis[axis][geography_name] = periods_data[period]['value']
-                    geo_filter_count += 1
-                break
-
+    geographies_by_axis = _visible_by_axis(all_geography_data, periods_to_display_set, latest_period)
+    geo_filter_count = sum(map(len, geographies_by_axis.values()))
     print(f"   {geo_filter_count} geographies passed the period filter")
 
     # For geography, just use the axis with the most geographies
@@ -2037,39 +1793,6 @@ def get_company_us_earnings(
     print("\nStep 4: Formatting results...")
     print("-"*80)
 
-    # Get ALL periods for YoY calculation (includes extra quarters fetched)
-    # IMPORTANT: Deduplicate periods by quarter (same quarter can have multiple end dates)
-    # Group by quarter label and keep only the LATEST date for each quarter
-    periods_by_quarter = defaultdict(list)
-    for period in all_periods:
-        quarter_label = get_quarter_label(period, fiscal_year_end)
-        periods_by_quarter[quarter_label].append(period)
-
-    # For each quarter, keep only the latest (maximum) date
-    unique_periods = []
-    for quarter_label, dates in periods_by_quarter.items():
-        latest_date = max(dates)
-        unique_periods.append(latest_date)
-
-    # Sort by date (newest first)
-    all_periods_sorted = sorted(unique_periods, reverse=True)
-
-    # Display only the requested number of quarters (user's original request)
-    periods_to_display = all_periods_sorted[:quarters]
-
-    # Use all fetched periods for YoY calculation (includes +8 extra filings for YoY coverage)
-    periods_for_yoy = all_periods_sorted
-
-    # Build a mapping from quarter label to period date for YoY lookups
-    # This allows matching FY2024 Q1 -> FY2023 Q1 even if there are gaps in data
-    quarter_label_to_period = {}
-    for period in periods_for_yoy:
-        label = get_quarter_label(period, fiscal_year_end)
-        quarter_label_to_period[label] = period
-
-    # Convert consolidated revenue to quarterly (not cumulative)
-    consolidated_revenue_quarterly = convert_cumulative_to_quarterly(consolidated_revenue_by_period, fiscal_year_end)
-
     # Build segment fingerprints for smart matching across restructurings
     # Convert all segment data to quarterly first for fingerprinting
     all_segment_data_quarterly = {}
@@ -2080,7 +1803,7 @@ def get_company_us_earnings(
     segment_fingerprints = build_segment_fingerprints(
         all_segment_data_quarterly,
         consolidated_revenue_quarterly,
-        periods_for_yoy,
+        all_periods_sorted,
         fiscal_year_end
     )
 
@@ -2217,24 +1940,15 @@ def get_company_us_earnings(
             segment_totals_by_period[period] = sum(period_segments_filtered.values())
             axis_used_by_period[period] = period_best_axis
 
-    # Fallback: for periods with no per-period axis match, use the global best_axis
-    # This handles edge cases where per-period detection fails
-    for segment_name in filtered_segments:
-        segment_key_with_axis = None
-        for key in all_segment_data:
-            if key.startswith(f"{segment_name}|") and not key.endswith("|OI"):
-                segment_key_with_axis = key
-                break
-
-        if segment_key_with_axis:
-            revenue_series = convert_cumulative_to_quarterly(
-                all_segment_data[segment_key_with_axis], fiscal_year_end
-            )
-
-            for period, revenue in revenue_series.items():
-                # Only add if this period wasn't already handled by per-period detection
-                if period not in segment_totals_by_period and revenue > 0:
-                    segment_totals_by_period[period] = segment_totals_by_period.get(period, 0) + revenue
+    # Reuse the same quarterly series for missing periods, reconciliation and display.
+    segment_keys = _revenue_keys(all_segment_data)
+    displayed_series = {
+        name: all_segment_data_quarterly.get(segment_keys.get(name), {}) for name in filtered_segments
+    }
+    for series in displayed_series.values():
+        for period, revenue in series.items():
+            if revenue > 0:
+                segment_totals_by_period.setdefault(period, revenue)
 
     # Enhanced fallback: Use product revenue totals when segment data isn't available
     # This handles cases like post-spinoff where segments disappear but products continue
@@ -2283,19 +1997,7 @@ def get_company_us_earnings(
             if period_total <= 0:
                 continue
 
-            # Sum segments from filtered_segments (global best axis) for this period
-            displayed_segment_total = 0
-            for segment in filtered_segments:
-                segment_key_with_axis = None
-                for key in all_segment_data:
-                    if key.startswith(f"{segment}|") and not key.endswith("|OI"):
-                        segment_key_with_axis = key
-                        break
-                if segment_key_with_axis:
-                    revenue_series = convert_cumulative_to_quarterly(
-                        all_segment_data[segment_key_with_axis], fiscal_year_end
-                    )
-                    displayed_segment_total += revenue_series.get(period, 0)
+            displayed_segment_total = sum(series.get(period, 0) for series in displayed_series.values())
 
             # If displayed segments don't cover most of the period total, flag it
             # This happens when the global best axis doesn't have all segments for this period
@@ -2304,98 +2006,11 @@ def get_company_us_earnings(
                 quarter_label = get_quarter_label(period, fiscal_year_end)
                 quarters_with_bad_data.add(quarter_label)
 
-    def process_cf_facts(facts_list: list[dict[str, Any]], fiscal_year_end: str) -> dict[str, float]:
-        """Convert cumulative cash flow facts to quarterly values.
-
-        Processes XBRL cash flow facts by converting cumulative YTD values to
-        quarterly values. For annual (10-K) facts, derives Q4 = Annual - Q3 YTD.
-
-        Args:
-            facts_list: List of cash flow fact dictionaries with keys:
-                       'end_date', 'duration', 'value', 'start_date'
-            fiscal_year_end: Fiscal year end in MMDD format (e.g., "1231")
-
-        Returns:
-            Dictionary mapping period end dates to quarterly cash flow values
-        """
-        # Group all facts by period, keeping all durations for Q4 derivation
-        all_facts_by_period = defaultdict(list)
-        for fact in facts_list:
-            period = fact.get('end_date', '')
-            if not period:
-                continue
-            all_facts_by_period[period].append(fact)
-
-        # Separate facts into quarterly vs annual vs cumulative
-        quarterly_facts = {}   # period -> value (60-120 day duration)
-        annual_facts = {}      # period -> value (>300 day duration, from 10-K)
-        cumulative_facts = {}  # period -> {duration: value} (for YTD subtraction)
-
-        for period, facts in all_facts_by_period.items():
-            for fact in facts:
-                duration = fact.get('duration')
-                value = fact.get('value', 0)
-                if value == 0:
-                    continue
-
-                if duration and 60 <= duration <= 120:
-                    # Prefer quarterly facts (most granular)
-                    if period not in quarterly_facts or abs(value) > abs(quarterly_facts[period]):
-                        quarterly_facts[period] = value
-                elif duration and duration > 300:
-                    # Annual facts from 10-K
-                    annual_facts[period] = value
-                # Cumulative YTD facts (H1 or 9-month)
-                elif (
-                    (duration and 150 <= duration <= 300)
-                    and (period not in cumulative_facts or duration > cumulative_facts[period].get('duration', 0))
-                ):
-                    cumulative_facts[period] = {'value': value, 'duration': duration}
-
-        # Start with quarterly facts
-        quarterly_values = dict(quarterly_facts)
-
-        # For annual periods (Q4) without quarterly data, derive Q4 = Annual - Q3 YTD
-        for annual_period, annual_value in annual_facts.items():
-            if annual_period in quarterly_values:
-                continue  # Already have quarterly data
-
-            annual_quarter = get_quarter_label(annual_period, fiscal_year_end)
-            if not annual_quarter or 'Q4' not in annual_quarter:
-                continue
-
-            # Find Q3 cumulative (9-month YTD) for same fiscal year
-            fiscal_year_match = annual_quarter.replace('Q4', 'Q3')
-            q3_cumulative = 0
-
-            for cum_period, cum_info in cumulative_facts.items():
-                cum_quarter = get_quarter_label(cum_period, fiscal_year_end)
-                if cum_quarter == fiscal_year_match and cum_info.get('duration', 0) >= 250:
-                    q3_cumulative = cum_info['value']
-                    break
-
-            if q3_cumulative != 0:
-                q4_value = annual_value - q3_cumulative
-                # Verify Q4 is reasonable (same sign as annual, not larger)
-                if annual_value != 0 and abs(q4_value) <= abs(annual_value):
-                    quarterly_values[annual_period] = q4_value
-                else:
-                    quarterly_values[annual_period] = annual_value  # Fallback to annual
-            else:
-                quarterly_values[annual_period] = annual_value  # No cumulative data available
-
-        return quarterly_values
-
-    # Process each cash flow metric
     cf_quarterly = {
-        'operating_cash_flow': process_cf_facts(consolidated_cf_data.get('operating_cash_flow', []), fiscal_year_end),
-        'dividends': process_cf_facts(consolidated_cf_data.get('dividends', []), fiscal_year_end),
-        'share_buybacks': process_cf_facts(consolidated_cf_data.get('share_buybacks', []), fiscal_year_end),
-        'capex': process_cf_facts(consolidated_cf_data.get('capex', []), fiscal_year_end)
+        metric: _quarterly_cash_flow(consolidated_cf_data.get(metric, []), fiscal_year_end)
+        for metric in ('operating_cash_flow', 'dividends', 'share_buybacks', 'capex')
     }
-
-    # Check if we have any cash flow data
-    has_cf_data = any(len(v) > 0 for v in cf_quarterly.values())
+    has_cf_data = any(cf_quarterly.values())
 
     # Display consolidated quarterly totals (sum of segments)
     # Also build data structure for the view template
@@ -2409,21 +2024,11 @@ def get_company_us_earnings(
     )
     print("\n" + consolidated_table)
 
-    # Extract quarters_data_temp for capital allocation table
-    quarters_data_temp = [
-        {
-            'period': q['period'],
-            'quarter_label': q['quarter'],
-            'revenue': q['revenue']
-        }
-        for q in consolidated_quarters
-    ]
-
     # Display Capital Allocation section if we have cash flow data
     capital_allocation_quarters = []
     if has_cf_data:
         capital_allocation_table, capital_allocation_quarters = format_capital_allocation_table(
-            quarters_data_temp=quarters_data_temp,
+            quarters_data_temp=consolidated_quarters,
             cf_quarterly=cf_quarterly
         )
         print("\n" + capital_allocation_table)
@@ -2435,36 +2040,11 @@ def get_company_us_earnings(
         print("QUARTERLY TIME SERIES - BUSINESS SEGMENTS")
         print("="*120)
 
-        for segment in sorted(filtered_segments.keys()):
-            # Get revenue and operating income time series (cumulative)
-            revenue_series_cumulative = {}
-            oi_series_cumulative = {}
-
-            # Find the segment key in all_segment_data (with axis)
-            segment_key_with_axis = None
-            for key in all_segment_data:
-                if key.startswith(f"{segment}|") and not key.endswith("|OI"):
-                    segment_key_with_axis = key
-                    break
-
-            rd_series_cumulative = {}
-
-            if segment_key_with_axis:
-                revenue_series_cumulative = all_segment_data[segment_key_with_axis]
-
-                # Find corresponding operating income and R&D
-                axis_part = segment_key_with_axis.split('|')[1] if '|' in segment_key_with_axis else ''
-                oi_key = f"{segment}|{axis_part}|OI"
-                rd_key = f"{segment}|{axis_part}|RD"
-                if oi_key in all_operating_income_data:
-                    oi_series_cumulative = all_operating_income_data[oi_key]
-                if rd_key in all_rd_data:
-                    rd_series_cumulative = all_rd_data[rd_key]
-
-            # Convert cumulative to quarterly
-            revenue_series = convert_cumulative_to_quarterly(revenue_series_cumulative, fiscal_year_end)
-            oi_series = convert_cumulative_to_quarterly(oi_series_cumulative, fiscal_year_end)
-            rd_series = convert_cumulative_to_quarterly(rd_series_cumulative, fiscal_year_end)
+        for segment in sorted(filtered_segments):
+            key = segment_keys.get(segment)
+            revenue_series = displayed_series[segment]
+            oi_series = convert_cumulative_to_quarterly(all_operating_income_data.get(f"{key}|OI", {}), fiscal_year_end)
+            rd_series = convert_cumulative_to_quarterly(all_rd_data.get(f"{key}|RD", {}), fiscal_year_end)
 
             # Format and display segment revenue table
             segment_table, segment_summary = format_segment_revenue_table(
@@ -2505,17 +2085,11 @@ def get_company_us_earnings(
         print("QUARTERLY TIME SERIES - GEOGRAPHIC REGIONS")
         print("="*120)
 
-        for geography in sorted(filtered_geographies.keys()):
-            # Get revenue and operating income time series (cumulative)
-            revenue_series_cumulative = {}
-            oi_series_cumulative = {}
-
-            # Find the geography key in all_geography_data (with axis)
-            geography_key_with_axis = None
-            for key in all_geography_data:
-                if key.startswith(f"{geography}|") and not key.endswith("|OI"):
-                    geography_key_with_axis = key
-                    break
+        geography_keys = _revenue_keys(all_geography_data)
+        for geography in sorted(filtered_geographies):
+            geography_key_with_axis = geography_keys.get(geography)
+            revenue_series_cumulative = all_geography_data.get(geography_key_with_axis, {})
+            oi_series_cumulative = all_operating_income_data.get(f"{geography_key_with_axis}|OI", {})
 
             # Debug: Log geography key matching
             if not geography_key_with_axis:
@@ -2526,7 +2100,6 @@ def get_company_us_earnings(
                     print(f"      Potential matches: {matching_keys[:2]}")
 
             if geography_key_with_axis:
-                revenue_series_cumulative = all_geography_data[geography_key_with_axis]
                 print(f"   ✓ Geography '{geography}' mapped to key '{geography_key_with_axis}' with {len(revenue_series_cumulative)} periods")
                 # Debug: Show sample values
                 if revenue_series_cumulative:
@@ -2534,12 +2107,6 @@ def get_company_us_earnings(
                     sample_values = [revenue_series_cumulative[p]['value'] for p in sample_periods]
                     print(f"      Sample periods: {sample_periods}")
                     print(f"      Sample values: {[f'${v:,.0f}' for v in sample_values]}")
-
-                # Find corresponding operating income
-                axis_part = geography_key_with_axis.split('|')[1] if '|' in geography_key_with_axis else ''
-                oi_key = f"{geography}|{axis_part}|OI"
-                if oi_key in all_operating_income_data:
-                    oi_series_cumulative = all_operating_income_data[oi_key]
 
             # Convert cumulative to quarterly
             revenue_series = convert_cumulative_to_quarterly(revenue_series_cumulative, fiscal_year_end)
@@ -2632,16 +2199,12 @@ def get_company_us_earnings(
         print("\n" + deep_dive_summary)
         sys.stdout.flush()  # Ensure output is flushed to UI
 
-    # Determine segment axis type for display purposes
-    segment_axis_type = "business_segments"  # default
-    if best_axis and 'ProductsAndServicesAxis' in best_axis:
-        segment_axis_type = "products"
-    elif best_axis and ('CoreTherapeuticArea' in best_axis or 'TherapeuticArea' in best_axis):
-        segment_axis_type = "therapeutic_areas"
-    elif best_axis and 'BrandsAxis' in best_axis:
-        segment_axis_type = "brands"
-    elif best_axis and 'ProductPortfolioAxis' in best_axis:
-        segment_axis_type = "product_portfolio"
+    axis_types = {
+        'ProductsAndServicesAxis': 'products', 'TherapeuticArea': 'therapeutic_areas',
+        'BrandsAxis': 'brands', 'ProductPortfolioAxis': 'product_portfolio',
+    }
+    segment_axis_type = next((kind for name, kind in axis_types.items() if name in (best_axis or '')),
+                             'business_segments')
 
     # Build return dictionary
     result = {

@@ -1,8 +1,60 @@
-"""
-Visualization and output formatting utilities.
-"""
+"""Render landscape summaries and Plotly polar chart records."""
 
-from typing import Dict, Any
+from collections import Counter, defaultdict
+from typing import Any, Dict
+
+_RULE = '=' * 80
+_PHASES = ('Phase 1', 'Phase 2', 'Phase 3', 'Phase 4')
+_RINGS = {1.0: 'Approved', 1.5: 'Phase 4', 2.0: 'Phase 3', 2.5: 'Phase 2', 3.0: 'Phase 1'}
+_SYMBOLS = {'triangle': 'triangle-up', 'square': 'square', 'double-circle': 'circle-open'}
+
+
+def _score(target):
+    value = target['druggability_assessment']['score']
+    return 'Unavailable' if value is None else f'{value}/1.0'
+
+
+def _section(title, rows):
+    return ['', title, '-' * 80, *rows]
+
+
+def _bars(counts):
+    peak = max(counts.values())
+    for phase in (*_PHASES, 'Not Applicable'):
+        count = counts.get(phase, 0)
+        if count > 0:
+            filled = int(count / peak * 40)
+            yield f'{phase:<20} {count:>4}  ' + '█' * filled + '░' * (40 - filled)
+
+
+def _companies(report):
+    from company_utils import get_top_companies
+
+    stats = report['summary']
+    yield f'Total Companies: {stats["total_companies"]}'
+    yield f'Companies with Approved Drugs: {stats["companies_with_approved"]}'
+    leaders = get_top_companies(report, top_n=5)
+    if leaders:
+        yield ''
+        yield 'TOP 5 COMPANIES BY PIPELINE DEPTH:'
+        for index, row in enumerate(leaders, 1):
+            yield (
+                f'  {index}. {row["company"]:<25} Drugs: {row["total_drugs"]:<2} '
+                f'Approved: {row["approved"]:<2} Trials: {row["total_trials"]:<3}'
+            )
+
+
+def _safety(report):
+    from safety_utils import classify_by_safety_risk
+
+    stats = report['summary']
+    yield f'Drugs Analyzed: {stats["total_drugs_analyzed"]}'
+    yield f'With Adverse Event Data: {stats["drugs_with_adverse_event_data"]}'
+    yield f'With Boxed Warnings: {stats["drugs_with_boxed_warnings"]}'
+    yield ''
+    yield 'RISK CLASSIFICATION:'
+    for key, records in classify_by_safety_risk(report).items():
+        yield f'  {key.replace("_", " ").title()}: {len(records)} drugs'
 
 
 def generate_ascii_visualization(
@@ -10,455 +62,199 @@ def generate_ascii_visualization(
     genetic_validation: Dict,
     competitive_landscape: Dict,
     company_analysis: Dict = None,
-    safety_analysis: Dict = None
+    safety_analysis: Dict = None,
 ) -> str:
-    """
-    Generate ASCII visualization of target landscape.
-
-    Args:
-        target_summary: Target information
-        genetic_validation: Genetic evidence
-        competitive_landscape: Competitive data
-        company_analysis: Optional company positioning data (Phase 2)
-        safety_analysis: Optional safety profiling data (Phase 3)
-
-    Returns:
-        Multi-line ASCII art string
-    """
-    lines = []
-
-    # Header
-    lines.append("=" * 80)
-    lines.append(f"TARGET LANDSCAPE: {target_summary['official_name'].upper()} ({target_summary['gene_symbol']})")
-    lines.append("=" * 80)
-    lines.append(f"Target Class: {target_summary['target_class']}")
-    lines.append(f"Druggability Score: {'Unavailable' if target_summary['druggability_assessment']['score'] is None else str(target_summary['druggability_assessment']['score']) + '/1.0'}")
-
-    # Handle optional genetic validation
+    target = target_summary
+    lines = [
+        _RULE,
+        f'TARGET LANDSCAPE: {target["official_name"].upper()} ({target["gene_symbol"]})',
+        _RULE,
+        f'Target Class: {target["target_class"]}',
+        f'Druggability Score: {_score(target)}',
+    ]
     if genetic_validation:
-        lines.append(f"Genetic Validation: {genetic_validation['overall_score']}/1.0 ({genetic_validation['evidence_strength']} evidence)")
-
-    lines.append("")
-
-    # Competitive Landscape
-    lines.append("COMPETITIVE LANDSCAPE")
-    lines.append("-" * 80)
-    summary = competitive_landscape['summary']
-    lines.append(f"Total Drugs: {summary['total_drugs']:<15} Approved: {summary['approved']:<15}")
-    lines.append(f"Investigational: {summary['investigational']:<10} Experimental: {summary['experimental']:<10}")
-    lines.append(f"Total Trials: {summary['total_trials']:<15} Drugs with Trials: {summary['drugs_with_trials']:<15}")
-    lines.append("")
-
-    # Phase Distribution
-    if competitive_landscape['phase_distribution']:
-        lines.append("PHASE DISTRIBUTION (by trial count)")
-        lines.append("-" * 80)
-        phase_dist = competitive_landscape['phase_distribution']
-        max_count = max(phase_dist.values()) if phase_dist else 1
-
-        for phase in ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4', 'Not Applicable']:
-            count = phase_dist.get(phase, 0)
-            if count > 0:
-                bar_length = int((count / max_count) * 40)
-                bar = "█" * bar_length + "░" * (40 - bar_length)
-                lines.append(f"{phase:<20} {count:>4}  {bar}")
-        lines.append("")
-
-    # Top Drugs
-    if competitive_landscape['drugs']:
-        lines.append("TOP DRUGS (sample)")
-        lines.append("-" * 80)
-        for drug in competitive_landscape['drugs'][:10]:
-            groups = ', '.join(drug.get('groups', ['Unknown']))
-            lines.append(f"  • {drug['drug_name']} - {groups}")
-        lines.append("")
-
-    # Key Disease Associations
+        lines.append(
+            'Genetic Validation: {overall_score}/1.0 ({evidence_strength} evidence)'.format(
+                **genetic_validation
+            )
+        )
+    stats = competitive_landscape['summary']
+    lines += _section(
+        'COMPETITIVE LANDSCAPE',
+        [
+            'Total Drugs: {total_drugs:<15} Approved: {approved:<15}'.format(**stats),
+            'Investigational: {investigational:<10} Experimental: {experimental:<10}'.format(**stats),
+            'Total Trials: {total_trials:<15} Drugs with Trials: {drugs_with_trials:<15}'.format(
+                **stats
+            ),
+        ],
+    )
+    phases = competitive_landscape['phase_distribution']
+    if phases:
+        lines += _section('PHASE DISTRIBUTION (by trial count)', _bars(phases))
+    drugs = competitive_landscape['drugs']
+    if drugs:
+        lines += _section(
+            'TOP DRUGS (sample)',
+            (f'  • {d["drug_name"]} - {", ".join(d.get("groups", ["Unknown"]))}' for d in drugs[:10]),
+        )
     if genetic_validation and genetic_validation['key_associations']:
-        lines.append("KEY DISEASE ASSOCIATIONS")
-        lines.append("-" * 80)
-        for assoc in genetic_validation['key_associations'][:5]:
-            lines.append(f"  • {assoc['disease']} (score: {assoc['association_score']})")
-        lines.append("")
-
-    # Company Competitive Positioning (Phase 2)
+        lines += _section(
+            'KEY DISEASE ASSOCIATIONS',
+            (
+                '  • {disease} (score: {association_score})'.format(**row)
+                for row in genetic_validation['key_associations'][:5]
+            ),
+        )
+    status = 'Phase 1 Implementation Complete'
+    upcoming = 'Phase 2 (Regulatory status + Company analysis)'
     if company_analysis:
-        from company_utils import get_top_companies
-
-        lines.append("COMPANY COMPETITIVE POSITIONING (Phase 2)")
-        lines.append("-" * 80)
-        summary = company_analysis['summary']
-        lines.append(f"Total Companies: {summary['total_companies']}")
-        lines.append(f"Companies with Approved Drugs: {summary['companies_with_approved']}")
-        lines.append("")
-
-        top_companies = get_top_companies(company_analysis, top_n=5)
-        if top_companies:
-            lines.append("TOP 5 COMPANIES BY PIPELINE DEPTH:")
-            for i, company_info in enumerate(top_companies, 1):
-                company = company_info['company']
-                lines.append(
-                    f"  {i}. {company:<25} "
-                    f"Drugs: {company_info['total_drugs']:<2} "
-                    f"Approved: {company_info['approved']:<2} "
-                    f"Trials: {company_info['total_trials']:<3}"
-                )
-            lines.append("")
-
-    # Safety Analysis (Phase 3)
+        lines += _section('COMPANY COMPETITIVE POSITIONING (Phase 2)', _companies(company_analysis))
+        status, upcoming = 'Phase 2 Implementation Complete', 'Phase 3 (Safety profiling)'
     if safety_analysis:
-        from safety_utils import classify_by_safety_risk
-
-        lines.append("SAFETY ANALYSIS (Phase 3)")
-        lines.append("-" * 80)
-        summary = safety_analysis['summary']
-        lines.append(f"Drugs Analyzed: {summary['total_drugs_analyzed']}")
-        lines.append(f"With Adverse Event Data: {summary['drugs_with_adverse_event_data']}")
-        lines.append(f"With Boxed Warnings: {summary['drugs_with_boxed_warnings']}")
-        lines.append("")
-
-        # Risk classification
-        classified = classify_by_safety_risk(safety_analysis)
-        lines.append("RISK CLASSIFICATION:")
-        lines.append(f"  High Risk: {len(classified['high_risk'])} drugs")
-        lines.append(f"  Moderate Risk: {len(classified['moderate_risk'])} drugs")
-        lines.append(f"  Low Risk: {len(classified['low_risk'])} drugs")
-        lines.append(f"  Insufficient Data: {len(classified['insufficient_data'])} drugs")
-        lines.append("")
-
-    # Footer
-    lines.append("=" * 80)
-    if safety_analysis:
-        phase_status = "ALL PHASES COMPLETE (1-3)"
-        next_phase = "Ready for competitive intelligence!"
-    elif company_analysis:
-        phase_status = "Phase 2 Implementation Complete"
-        next_phase = "Phase 3 (Safety profiling)"
-    else:
-        phase_status = "Phase 1 Implementation Complete"
-        next_phase = "Phase 2 (Regulatory status + Company analysis)"
-    lines.append(phase_status)
-    lines.append(f"Next: {next_phase}")
-    lines.append("=" * 80)
-
-    return "\n".join(lines)
+        lines += _section('SAFETY ANALYSIS (Phase 3)', _safety(safety_analysis))
+        status, upcoming = 'ALL PHASES COMPLETE (1-3)', 'Ready for competitive intelligence!'
+    return '\n'.join([*lines, '', _RULE, status, 'Next: ' + upcoming, _RULE])
 
 
 def format_summary_stats(result: Dict) -> str:
-    """
-    Format key statistics for quick display.
-
-    Args:
-        result: Full result dict from get_target_landscape_analysis
-
-    Returns:
-        Formatted summary string
-    """
-    lines = []
     target = result['target_summary']
-    validation = result['genetic_validation']
-    competitive = result['competitive_landscape']['summary']
-
-    lines.append("\nKEY STATISTICS:")
-    lines.append(f"  Target: {target['official_name']} ({target['gene_symbol']})")
-    lines.append(f"  Druggability: {'Unavailable' if target['druggability_assessment']['score'] is None else str(target['druggability_assessment']['score']) + '/1.0'}")
-    lines.append(f"  Genetic Validation: {validation['overall_score']}/1.0 ({validation['evidence_strength']})")
-    lines.append(f"  Total Drugs Found: {competitive['total_drugs']}")
-    lines.append(f"  Approved Drugs: {competitive['approved']}")
-    lines.append(f"  Total Clinical Trials: {competitive['total_trials']}")
-
-    return "\n".join(lines)
+    return (
+        '\nKEY STATISTICS:\n'
+        '  Target: {official_name} ({gene_symbol})\n'
+        '  Druggability: {score}\n'
+        '  Genetic Validation: {validation[overall_score]}/1.0 ({validation[evidence_strength]})\n'
+        '  Total Drugs Found: {stats[total_drugs]}\n'
+        '  Approved Drugs: {stats[approved]}\n'
+        '  Total Clinical Trials: {stats[total_trials]}'
+    ).format(
+        official_name=target['official_name'],
+        gene_symbol=target['gene_symbol'],
+        score=_score(target),
+        validation=result['genetic_validation'],
+        stats=result['competitive_landscape']['summary'],
+    )
 
 
 def create_progress_printer():
-    """
-    Create a simple progress printing function for CLI.
+    def progress(percent, message):
+        print(f'[{percent:3d}%] {message}')
 
-    Returns:
-        Function that prints progress updates
-    """
-    def print_progress(percent, message):
-        print(f"[{percent:3d}%] {message}")
-
-    return print_progress
+    return progress
 
 
-def generate_radial_chart_data(
-    drugs: list,
-    trials_by_drug: dict = None
-) -> Dict[str, Any]:
-    """
-    Generate radial/polar chart data for competitive landscape visualization.
+def _radius(row, studies):
+    groups = {g.lower() for g in row.get('groups', [])}
+    if 'approved' in groups:
+        return 1.0
+    name = row['drug_name']
+    if not studies or name not in studies:
+        return 2.5 if 'investigational' in groups else 3.0
+    phases = [t.get('phase', '') for t in studies[name].get('trials', [])]
+    for radius, label in _RINGS.items():
+        if radius > 1 and any(label in p or label.replace(' ', '') in p for p in phases):
+            return radius
+    return 3.0
 
-    Encoding:
-    - Rings (radius): Clinical development phase (Preclinical → Phase 1 → ... → Approved)
-    - Sectors (angle): Target biology / mechanism (e.g., "GLP1R Agonist", "GLP1R/GIPR Dual")
-    - Shape: Drug modality (triangle=small molecule, circle=antibody, square=other biologic)
-    - Color: Target selectivity (green=selective, blue=pan-target, red=multi-specific)
 
-    Args:
-        drugs: List of drug dicts with classification fields:
-            - modality, modality_category, chart_symbol
-            - mechanism_summary, mechanism_type, sector, targets
-            - selectivity, color_code
-        trials_by_drug: Optional dict mapping drug_name → trial data (for phase detection)
+def _hover(row):
+    return (
+        f'<b>{row["drug_name"]}</b><br>Mechanism: {row.get("mechanism_summary", "Unknown")}'
+        f'<br>Selectivity: {row.get("selectivity", "Unknown")}<br>Phase: {_RINGS[row["_phase_radius"]]}'
+    )
 
-    Returns:
-        dict with:
-            - data: List of Plotly trace dicts for polar scatter chart
-            - layout: Plotly layout configuration
-            - metadata: Summary statistics (sector counts, modality distribution, etc.)
-    """
-    from collections import defaultdict
 
-    # Filter drugs with classification data
-    classified_drugs = [
-        d for d in drugs
-        if d.get('sector') and d.get('chart_symbol') and d.get('color_code')
-    ]
-
-    if not classified_drugs:
-        return {
-            'data': [],
-            'layout': {},
-            'metadata': {'error': 'No classified drugs found'}
-        }
-
-    # ========================================================================
-    # STEP 1: Determine clinical phase for each drug (for radius)
-    # ========================================================================
-    def get_max_phase(drug_name: str) -> float:
-        """Get maximum clinical phase as numeric radius (inverted: approved=center, phase 1=outer)."""
-        # Check drug groups first
-        groups = [g.lower() for g in drug.get('groups', [])]
-        if 'approved' in groups:
-            return 1.0  # Innermost ring (center)
-
-        # Check trials if available
-        if trials_by_drug and drug_name in trials_by_drug:
-            trials = trials_by_drug[drug_name].get('trials', [])
-            max_phase = 3.0  # Default to Phase 1 if no match
-            for trial in trials:
-                phase_str = trial.get('phase', '')
-                # Extract first phase number from combined phases (e.g., "Phase1, Phase2" → take most advanced)
-                if 'Phase 4' in phase_str or 'Phase4' in phase_str:
-                    max_phase = min(max_phase, 1.5)
-                elif 'Phase 3' in phase_str or 'Phase3' in phase_str:
-                    max_phase = min(max_phase, 2.0)
-                elif 'Phase 2' in phase_str or 'Phase2' in phase_str:
-                    max_phase = min(max_phase, 2.5)
-                elif 'Phase 1' in phase_str or 'Phase1' in phase_str or 'Early Phase 1' in phase_str:
-                    max_phase = min(max_phase, 3.0)
-            return max_phase
-
-        # Default: Investigational without trial data = Phase 2
-        if 'investigational' in groups:
-            return 2.5  # Phase 2
-        else:
-            return 3.0  # Phase 1
-
-    for drug in classified_drugs:
-        drug['_phase_radius'] = get_max_phase(drug['drug_name'])
-
-    # ========================================================================
-    # STEP 2: Aggregate drugs by sector and assign angles
-    # ========================================================================
-    sectors = defaultdict(list)
-    for drug in classified_drugs:
-        sector = drug.get('sector', 'Unknown')
-        sectors[sector].append(drug)
-
-    # Sort sectors alphabetically for consistent positioning
-    sector_names = sorted(sectors.keys())
-    num_sectors = len(sector_names)
-
-    # Assign angle range to each sector (evenly divide 360°)
-    sector_angles = {}
-    angle_per_sector = 360.0 / num_sectors if num_sectors > 0 else 360.0
-
-    for i, sector_name in enumerate(sector_names):
-        # Center angle for this sector
-        center_angle = i * angle_per_sector
-        sector_angles[sector_name] = {
-            'center': center_angle,
-            'start': center_angle - angle_per_sector / 2,
-            'end': center_angle + angle_per_sector / 2
-        }
-
-    # ========================================================================
-    # STEP 3: Position drugs within sectors (spread around center angle)
-    # ========================================================================
-    for sector_name, drugs_in_sector in sectors.items():
-        angle_info = sector_angles[sector_name]
-        num_drugs = len(drugs_in_sector)
-
-        if num_drugs == 1:
-            # Single drug: place at center
-            drugs_in_sector[0]['_angle'] = angle_info['center']
-        else:
-            # Multiple drugs: spread evenly within sector range
-            # Use 80% of sector width to avoid overlap with adjacent sectors
-            spread_width = angle_per_sector * 0.8
-            spread_start = angle_info['center'] - spread_width / 2
-
-            for i, drug in enumerate(drugs_in_sector):
-                drug['_angle'] = spread_start + (i / (num_drugs - 1)) * spread_width
-
-    # ========================================================================
-    # STEP 4: Build Plotly traces (group by modality for legend)
-    # ========================================================================
-    def radius_to_phase_name(r: float) -> str:
-        """Convert radius value to human-readable phase name."""
-        if r <= 1.25:
-            return 'Approved'
-        elif r <= 1.75:
-            return 'Phase 4'
-        elif r <= 2.25:
-            return 'Phase 3'
-        elif r <= 2.75:
-            return 'Phase 2'
-        else:
-            return 'Phase 1'
-
-    modality_groups = defaultdict(list)
-    for drug in classified_drugs:
-        modality_cat = drug.get('modality_category', 'unknown')
-        modality_groups[modality_cat].append(drug)
-
-    # Shape mapping for Plotly
-    shape_map = {
-        'triangle': 'triangle-up',
-        'circle': 'circle',
-        'square': 'square',
-        'double-circle': 'circle-open',  # Approximate - will need custom rendering
+def _trace(category, rows):
+    first = rows[0]
+    marker = {
+        'size': 12,
+        'color': [r['color_code'] for r in rows],
+        'symbol': _SYMBOLS.get(first['chart_symbol'], 'circle'),
+        'line': {'width': 1, 'color': '#0d0d0d'},
+    }
+    return {
+        'type': 'scatterpolar',
+        'r': [r['_phase_radius'] for r in rows],
+        'theta': [r['_angle'] for r in rows],
+        'mode': 'markers',
+        'name': first.get('modality', category.replace('_', ' ').title()),
+        'marker': marker,
+        'text': [r['drug_name'] for r in rows],
+        'hovertext': [_hover(r) for r in rows],
+        'hoverinfo': 'text',
     }
 
-    traces = []
-    for modality_cat, modality_drugs in modality_groups.items():
-        # Extract coordinates
-        r_values = [d['_phase_radius'] for d in modality_drugs]
-        theta_values = [d['_angle'] for d in modality_drugs]
-        colors = [d.get('color_code', '#888888') for d in modality_drugs]
-        drug_names = [d['drug_name'] for d in modality_drugs]
-        mechanisms = [d.get('mechanism_summary', 'Unknown') for d in modality_drugs]
-        selectivities = [d.get('selectivity', 'Unknown') for d in modality_drugs]
 
-        # Get representative modality name and shape
-        modality_name = modality_drugs[0].get('modality', modality_cat.replace('_', ' ').title())
-        symbol = modality_drugs[0].get('chart_symbol', 'circle')
-        plotly_symbol = shape_map.get(symbol, 'circle')
-
-        # Build hover text with phase names
-        hover_texts = [
-            f"<b>{name}</b><br>"
-            f"Mechanism: {mech}<br>"
-            f"Selectivity: {sel}<br>"
-            f"Phase: {radius_to_phase_name(r)}"
-            for name, mech, sel, r in zip(drug_names, mechanisms, selectivities, r_values)
-        ]
-
-        trace = {
-            'type': 'scatterpolar',
-            'r': r_values,
-            'theta': theta_values,
-            'mode': 'markers',
-            'name': modality_name,
-            'marker': {
-                'size': 12,
-                'color': colors,
-                'symbol': plotly_symbol,
-                'line': {
-                    'width': 1,
-                    'color': '#0d0d0d'
-                }
-            },
-            'text': drug_names,
-            'hovertext': hover_texts,
-            'hoverinfo': 'text'
-        }
-        traces.append(trace)
-
-    # ========================================================================
-    # STEP 5: Build layout configuration
-    # ========================================================================
-    layout = {
-        'polar': {
-            'radialaxis': {
-                'visible': True,
-                'range': [0, 3.5],
-                'tickmode': 'array',
-                'tickvals': [1.0, 1.5, 2.0, 2.5, 3.0],
-                'ticktext': ['Approved', 'Phase 4', 'Phase 3', 'Phase 2', 'Phase 1'],
-                'showline': True,
-                'linecolor': '#333',
-                'gridcolor': '#2a2a2a'
-            },
-            'angularaxis': {
-                'visible': True,
-                'tickmode': 'array',
-                'tickvals': [sector_angles[s]['center'] for s in sector_names],
-                'ticktext': sector_names,
-                'direction': 'clockwise',
-                'rotation': 90,
-                'showline': True,
-                'linecolor': '#333',
-                'gridcolor': '#2a2a2a'
-            },
-            'bgcolor': '#0d0d0d'
-        },
+def _layout(names, centres):
+    grid = {'showline': True, 'linecolor': '#333', 'gridcolor': '#2a2a2a'}
+    radial = dict(
+        visible=True,
+        range=[0, 3.5],
+        tickmode='array',
+        tickvals=list(_RINGS),
+        ticktext=list(_RINGS.values()),
+        **grid,
+    )
+    angular = dict(
+        visible=True,
+        tickmode='array',
+        tickvals=centres,
+        ticktext=list(names),
+        direction='clockwise',
+        rotation=90,
+        **grid,
+    )
+    polar = {'radialaxis': radial, 'angularaxis': angular, 'bgcolor': '#0d0d0d'}
+    legend = {
+        'bgcolor': '#1a1a1a',
+        'bordercolor': '#333',
+        'borderwidth': 1,
+        'font': {'color': '#e0e0e0', 'size': 11},
+    }
+    return {
+        'polar': polar,
         'showlegend': True,
-        'legend': {
-            'bgcolor': '#1a1a1a',
-            'bordercolor': '#333',
-            'borderwidth': 1,
-            'font': {'color': '#e0e0e0', 'size': 11}
-        },
+        'legend': legend,
         'paper_bgcolor': '#0d0d0d',
         'plot_bgcolor': '#0d0d0d',
         'font': {'color': '#e0e0e0', 'family': 'monospace'},
         'height': 700,
-        'margin': {'t': 80, 'b': 80, 'l': 80, 'r': 80}
+        'margin': dict.fromkeys('tblr', 80),
     }
 
-    # ========================================================================
-    # STEP 6: Generate metadata
-    # ========================================================================
-    modality_counts = {k: len(v) for k, v in modality_groups.items()}
-    sector_counts = {k: len(v) for k, v in sectors.items()}
 
-    # Phase distribution (inverted: lower radius = more advanced)
-    phase_dist = defaultdict(int)
-    for drug in classified_drugs:
-        r = drug['_phase_radius']
-        if r <= 1.25:
-            phase_dist['Approved'] += 1
-        elif r <= 1.75:
-            phase_dist['Phase 4'] += 1
-        elif r <= 2.25:
-            phase_dist['Phase 3'] += 1
-        elif r <= 2.75:
-            phase_dist['Phase 2'] += 1
-        else:  # r <= 3.0
-            phase_dist['Phase 1'] += 1
+def generate_radial_chart_data(drugs: list, trials_by_drug: dict = None) -> Dict[str, Any]:
+    sectors, modalities = defaultdict(list), defaultdict(list)
+    phases, selectivity = Counter(), Counter()
+    for row in drugs:
+        if not all(row.get(key) for key in ('sector', 'chart_symbol', 'color_code')):
+            continue
+        row['_phase_radius'] = _radius(row, trials_by_drug)
+        sectors[row['sector']].append(row)
+        modalities[row.get('modality_category', 'unknown')].append(row)
+        phases[_RINGS[row['_phase_radius']]] += 1
+        selectivity[row.get('selectivity', 'Unknown')] += 1
+    if not sectors:
+        return {'data': [], 'layout': {}, 'metadata': {'error': 'No classified drugs found'}}
 
-    # Selectivity distribution
-    selectivity_counts = defaultdict(int)
-    for drug in classified_drugs:
-        sel = drug.get('selectivity', 'Unknown')
-        selectivity_counts[sel] += 1
+    names = sorted(sectors)
+    step = 360.0 / len(names)
+    centres = [i * step for i in range(len(names))]
+    width = step * 0.8
+    for name, centre in zip(names, centres):
+        rows = sectors[name]
+        gaps = len(rows) - 1
+        for i, row in enumerate(rows):
+            row['_angle'] = centre - width / 2 + i / gaps * width if gaps else centre
 
+    traces = [_trace(key, rows) for key, rows in modalities.items()]
     metadata = {
-        'total_drugs': len(classified_drugs),
-        'num_sectors': num_sectors,
-        'sectors': list(sector_names),
-        'sector_counts': dict(sector_counts),
-        'modality_distribution': modality_counts,
-        'phase_distribution': dict(phase_dist),
-        'selectivity_distribution': dict(selectivity_counts)
+        'total_drugs': sum(phases.values()),
+        'num_sectors': len(names),
+        'sectors': names,
+        'sector_counts': {k: len(v) for k, v in sectors.items()},
+        'modality_distribution': {k: len(v) for k, v in modalities.items()},
+        'phase_distribution': dict(phases),
+        'selectivity_distribution': dict(selectivity),
     }
-
-    return {
-        'data': traces,
-        'layout': layout,
-        'metadata': metadata
-    }
+    return {'data': traces, 'layout': _layout(names, centres), 'metadata': metadata}

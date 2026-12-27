@@ -46,6 +46,14 @@ def _extract_cyp_interactions(description: str) -> List[str]:
     return list(set(m.upper() for m in matches))
 
 
+def _lookup_id(response, name, name_key, id_key):
+    rows = (response or {}).get('results')
+    if not rows:
+        return None
+    exact = next((row for row in rows if (row.get(name_key) or '').lower() == name.lower()), {})
+    return exact.get(id_key) or rows[0].get(id_key)
+
+
 def _analyze_via_chembl(
     chembl_drug_search_func,
     chembl_get_mechanism_func,
@@ -65,16 +73,7 @@ def _analyze_via_chembl(
         try:
             # Find drug in ChEMBL
             result = chembl_drug_search_func(method='drug_search', search_type='molecule_name', query=drug_name, limit=3)
-            if not result or not result.get('results'):
-                continue
-
-            chembl_id = None
-            for r in result['results']:
-                if (r.get('pref_name', '') or '').lower() == drug_name.lower():
-                    chembl_id = r.get('molecule_chembl_id')
-                    break
-            if not chembl_id:
-                chembl_id = result['results'][0].get('molecule_chembl_id')
+            chembl_id = _lookup_id(result, drug_name, 'pref_name', 'molecule_chembl_id')
             if not chembl_id:
                 continue
 
@@ -167,23 +166,7 @@ def analyze_interactions(
 
             try:
                 db_search = drugbank_search_func(method='search_by_name', query=drug_name, limit=3)
-                if not db_search or 'results' not in db_search:
-                    continue
-
-                results = db_search.get('results', [])
-                if not results:
-                    continue
-
-                drugbank_id = None
-                for drug in results:
-                    name = drug.get('name', '').lower()
-                    if name == drug_name.lower():
-                        drugbank_id = drug.get('drugbank_id')
-                        break
-
-                if not drugbank_id and results:
-                    drugbank_id = results[0].get('drugbank_id')
-
+                drugbank_id = _lookup_id(db_search, drug_name, 'name', 'drugbank_id')
                 if not drugbank_id:
                     continue
 
@@ -217,25 +200,16 @@ def analyze_interactions(
                         'cyp_enzymes': cyps,
                     })
 
-                # Extract food interactions
-                food_list = drug_data.get('food_interactions', [])
-                for food in food_list:
-                    if isinstance(food, str) and food:
-                        all_food_interactions.append({
-                            'drug': drug_name,
-                            'interaction': food[:200],
-                        })
-
-                # Extract CYP enzymes
+                all_food_interactions.extend(
+                    {'drug': drug_name, 'interaction': food[:200]}
+                    for food in drug_data.get('food_interactions', []) if isinstance(food, str) and food
+                )
                 enzymes = drug_data.get('enzymes', [])
                 if isinstance(enzymes, list):
                     for enzyme in enzymes:
-                        if isinstance(enzyme, dict):
-                            enzyme_name = enzyme.get('name', '')
-                            if 'CYP' in enzyme_name.upper():
-                                cyp_enzymes.add(enzyme_name.upper())
-                        elif isinstance(enzyme, str) and 'CYP' in enzyme.upper():
-                            cyp_enzymes.add(enzyme.upper())
+                        name = enzyme.get('name', '') if isinstance(enzyme, dict) else enzyme
+                        if isinstance(name, str) and 'CYP' in name.upper():
+                            cyp_enzymes.add(name.upper())
 
             except Exception as e:
                 print(f"  Warning: Interaction analysis failed for {drug_name}: {e}")

@@ -364,7 +364,7 @@ function toolTimeout(server, method) {
     ].includes(method)
   )
     return 120000;
-  if (['pubchem', 'ema', 'cdc'].includes(server)) return 120000;
+  if (['pubchem', 'ema', 'cdc', 'ensembl'].includes(server)) return 120000;
   if (server === 'eu_filings') return 75000;
   return 45000;
 }

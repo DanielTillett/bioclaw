@@ -49,40 +49,29 @@ class ProgressTracker:
         self.include_epidemiology = include_epidemiology
         self.current_step = 'precedent_discovery'
         self.step_progress = 0.0
-
-        if include_rwe or include_epidemiology:
-            self.weights = dict(self.FULL_WEIGHTS)
-            if not include_rwe:
-                removed = self.weights.pop('rwe', 0)
-                self.weights['report'] += removed
-            if not include_epidemiology:
-                removed = self.weights.pop('epidemiology', 0)
-                self.weights['report'] += removed
-        else:
-            self.weights = dict(self.CORE_WEIGHTS)
-
-        # Calculate cumulative start percentages
+        full = include_rwe or include_epidemiology
+        self.weights = dict(self.FULL_WEIGHTS if full else self.CORE_WEIGHTS)
+        for step, enabled in (('rwe', include_rwe), ('epidemiology', include_epidemiology)):
+            if not enabled:
+                self.weights['report'] += self.weights.pop(step, 0)
         self.starts = {}
-        cumulative = 0
-        for step, weight in self.weights.items():
-            self.starts[step] = cumulative
-            cumulative += weight
+        offset = 0
+        for name, weight in self.weights.items():
+            self.starts[name] = offset
+            offset += weight
 
     def _calculate_percent(self) -> int:
-        start = self.starts.get(self.current_step, 0)
-        weight = self.weights.get(self.current_step, 0)
-        return min(99, int(start + (weight * self.step_progress)))
+        offset = self.starts.get(self.current_step, 0)
+        span = self.weights.get(self.current_step, 0)
+        return min(99, int(offset + self.step_progress * span))
 
     def report(self, message: str):
         if self.callback:
-            pct = self._calculate_percent()
-            self.callback(pct, message)
+            self.callback(self._calculate_percent(), message)
 
     def start_step(self, step: str, message: str = None):
         self.current_step = step
-        self.step_progress = 0.0
-        if message:
-            self.report(message)
+        self.update_step(0.0, message)
 
     def update_step(self, progress: float, message: str = None):
         self.step_progress = min(1.0, max(0.0, progress))
@@ -90,15 +79,8 @@ class ProgressTracker:
             self.report(message)
 
     def complete_step(self, message: str = None):
-        self.step_progress = 1.0
-        if message:
-            self.report(message)
+        self.update_step(1.0, message)
 
 
 def create_progress_tracker(callback=None, include_rwe=False, include_epidemiology=False) -> ProgressTracker:
-    """Factory function to create a progress tracker."""
-    return ProgressTracker(
-        callback=callback,
-        include_rwe=include_rwe,
-        include_epidemiology=include_epidemiology,
-    )
+    return ProgressTracker(callback, include_rwe, include_epidemiology)

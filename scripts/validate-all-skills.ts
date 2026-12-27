@@ -1,252 +1,175 @@
 #!/usr/bin/env npx tsx
-/**
- * Validate all skills by applying each in isolation against current main.
- *
- * For each skill:
- *   1. Reset working tree to clean state
- *   2. Initialize .nanoclaw/ (snapshot current source as base)
- *   3. Apply skill via apply-skill.ts
- *   4. Run tsc --noEmit (typecheck)
- *   5. Run the skill's test command (from manifest.yaml)
- *
- * Sets GitHub Actions outputs:
- *   drifted       — "true" | "false"
- *   drifted_skills — JSON array of drifted skill names, e.g. ["add-telegram"]
- *   results        — JSON array of per-skill results
- *
- * Exit code 1 if any skill drifted, 0 otherwise.
- *
- * Usage:
- *   npx tsx scripts/validate-all-skills.ts              # validate all
- *   npx tsx scripts/validate-all-skills.ts add-telegram  # validate one
- */
-import { execSync } from 'child_process';
+// Validate each indexed skill in isolation, leaving the caller's checkout intact.
+import { execFileSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
-import { parse } from 'yaml';
-import type { SkillManifest } from '../skills-engine/types.js';
+import { readManifest } from '../skills-engine/manifest.js';
 
-interface SkillValidationResult {
+type Step = 'apply' | 'typecheck' | 'test';
+interface Result {
   name: string;
   success: boolean;
-  failedStep?: 'apply' | 'typecheck' | 'test';
+  failedStep?: Step;
   error?: string;
 }
 
-function discoverSkills(
-  skillsDir: string,
-): { name: string; dir: string; manifest: SkillManifest }[] {
-  if (!fs.existsSync(skillsDir)) return [];
-  const results: { name: string; dir: string; manifest: SkillManifest }[] = [];
+const skillsRoot = path.join('.claude', 'skills');
 
-  for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const manifestPath = path.join(skillsDir, entry.name, 'manifest.yaml');
-    if (!fs.existsSync(manifestPath)) continue;
-    const manifest = parse(
-      fs.readFileSync(manifestPath, 'utf-8'),
-    ) as SkillManifest;
-    results.push({
-      name: entry.name,
-      dir: path.join(skillsDir, entry.name),
-      manifest,
-    });
-  }
-
-  return results;
-}
-
-/** Restore tracked files and remove untracked skill artifacts. */
-function resetWorkingTree(): void {
-  execSync('git checkout -- .', { stdio: 'pipe' });
-  // Remove untracked files added by skill application (e.g. src/channels/telegram.ts)
-  // but preserve node_modules to avoid costly reinstalls.
-  execSync('git clean -fd --exclude=node_modules', { stdio: 'pipe' });
-  // Clean skills-system state directory
-  if (fs.existsSync('.nanoclaw')) {
-    fs.rmSync('.nanoclaw', { recursive: true, force: true });
-  }
-}
-
-function initNanoclaw(): void {
-  execSync(
-    'npx tsx -e "import { initNanoclawDir } from \'./skills-engine/index\'; initNanoclawDir();"',
-    { stdio: 'pipe', timeout: 30_000 },
-  );
-}
-
-/** Append a key=value to $GITHUB_OUTPUT (no-op locally). */
-function setOutput(key: string, value: string): void {
-  const outputFile = process.env.GITHUB_OUTPUT;
-  if (!outputFile) return;
-
-  if (value.includes('\n')) {
-    const delimiter = `ghadelim_${Date.now()}`;
-    fs.appendFileSync(
-      outputFile,
-      `${key}<<${delimiter}\n${value}\n${delimiter}\n`,
+function discover(filter: string[]): string[] {
+  if (!fs.existsSync(skillsRoot)) return [];
+  return fs
+    .readdirSync(skillsRoot, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() && (!filter.length || filter.includes(entry.name)),
+    )
+    .map((entry) => entry.name)
+    .filter((name) =>
+      fs.existsSync(path.join(skillsRoot, name, 'manifest.yaml')),
     );
-  } else {
-    fs.appendFileSync(outputFile, `${key}=${value}\n`);
-  }
 }
 
-function truncate(s: string, max = 300): string {
-  return s.length > max ? s.slice(0, max) + '...' : s;
+function installationOrder(root: string, target: string) {
+  const dirs = new Map<string, string>();
+  for (const entry of fs.readdirSync(root)) {
+    const dir = path.join(root, entry);
+    if (fs.existsSync(path.join(dir, 'manifest.yaml')))
+      dirs.set(readManifest(dir).skill, dir);
+  }
+  const order = new Set<string>();
+  const pending = new Set<string>();
+  function visit(dir: string) {
+    if (order.has(dir)) return;
+    if (pending.has(dir)) throw new Error('Circular skill dependency: ' + dir);
+    pending.add(dir);
+    for (const name of readManifest(dir).depends) {
+      const dependency = dirs.get(name);
+      if (!dependency) throw new Error('Missing skill dependency: ' + name);
+      visit(dependency);
+    }
+    pending.delete(dir);
+    order.add(dir);
+  }
+  visit(path.join(root, target));
+  return order;
 }
 
-async function main(): Promise<void> {
-  const projectRoot = process.cwd();
-  const skillsDir = path.join(projectRoot, '.claude', 'skills');
-
-  // Allow filtering to specific skills via CLI args
-  const filterSkills = process.argv.slice(2);
-
-  let skills = discoverSkills(skillsDir);
-  if (filterSkills.length > 0) {
-    skills = skills.filter((s) => filterSkills.includes(s.name));
-  }
-
-  if (skills.length === 0) {
-    console.log('No skills found to validate.');
-    setOutput('drifted', 'false');
-    setOutput('drifted_skills', '[]');
-    setOutput('results', '[]');
-    process.exit(0);
-  }
-
-  console.log(
-    `Validating ${skills.length} skill(s): ${skills.map((s) => s.name).join(', ')}\n`,
-  );
-
-  const results: SkillValidationResult[] = [];
-
-  for (const skill of skills) {
-    console.log(`--- ${skill.name} ---`);
-
-    // Clean slate
-    resetWorkingTree();
-    initNanoclaw();
-
-    // Step 1: Apply skill
+function describeFailure(step: Step, error: unknown): string {
+  const { stdout, stderr, message } = error as {
+    stdout?: string;
+    stderr?: string;
+    message?: string;
+  };
+  if (step === 'apply' && stdout) {
     try {
-      const applyOutput = execSync(
-        `npx tsx scripts/apply-skill.ts "${skill.dir}"`,
+      // npm may have printed installation progress before the result.
+      const start = stdout.lastIndexOf('\n{') + 1;
+      return JSON.parse(stdout.slice(start)).error || 'Apply failed';
+    } catch {
+      // A failed launch may provide only stderr.
+    }
+  }
+  return (
+    (step === 'apply' && stderr) || stdout || stderr || message || String(error)
+  );
+}
+
+function validate(name: string): Result {
+  console.log(`--- ${name} ---`);
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bioclaw-skill-'));
+  const options = {
+    cwd,
+    encoding: 'utf8',
+    stdio: 'pipe',
+    timeout: 120_000,
+  } as const;
+  let step: Step = 'apply';
+  try {
+    execFileSync('git', [
+      'checkout-index',
+      '--all',
+      `--prefix=${cwd}${path.sep}`,
+    ]);
+    if (fs.existsSync('node_modules')) {
+      fs.cpSync(
+        fs.realpathSync('node_modules'),
+        path.join(cwd, 'node_modules'),
         {
-          encoding: 'utf-8',
-          stdio: ['pipe', 'pipe', 'pipe'],
-          timeout: 120_000,
+          recursive: true,
+          verbatimSymlinks: true,
+          mode: fs.constants.COPYFILE_FICLONE,
         },
       );
-      // parse stdout to verify success
-      try {
-        const parsed = JSON.parse(applyOutput);
-        if (!parsed.success) {
-          console.log(`  FAIL (apply): ${truncate(parsed.error || 'unknown')}`);
-          results.push({
-            name: skill.name,
-            success: false,
-            failedStep: 'apply',
-            error: parsed.error,
-          });
-          continue;
-        }
-      } catch {
-        // Non-JSON stdout with exit 0 is treated as success
-      }
-    } catch (err: any) {
-      const stderr = err.stderr?.toString() || '';
-      const stdout = err.stdout?.toString() || '';
-      let error = 'Apply failed';
-      try {
-        const parsed = JSON.parse(stdout);
-        error = parsed.error || error;
-      } catch {
-        error = stderr || stdout || err.message;
-      }
-      console.log(`  FAIL (apply): ${truncate(error)}`);
-      results.push({
-        name: skill.name,
-        success: false,
-        failedStep: 'apply',
-        error,
-      });
-      continue;
     }
-    console.log('  apply: OK');
+    // apply-skill runs the manifest test before committing its state.
+    const apply = ['--import', 'tsx', 'scripts/apply-skill.ts'];
+    execFileSync(process.execPath, [...apply, '--init'], options);
+    for (const dir of installationOrder(path.join(cwd, skillsRoot), name))
+      execFileSync(process.execPath, [...apply, dir], {
+        ...options,
+        timeout: 300_000,
+      });
+    console.log('  apply and tests: OK');
 
-    // Step 2: Typecheck
-    try {
-      execSync('npx tsc --noEmit', {
-        stdio: 'pipe',
-        timeout: 120_000,
-      });
-    } catch (err: any) {
-      const error = err.stdout?.toString() || err.message;
-      console.log(`  FAIL (typecheck): ${truncate(error)}`);
-      results.push({
-        name: skill.name,
-        success: false,
-        failedStep: 'typecheck',
-        error,
-      });
-      continue;
-    }
+    step = 'typecheck';
+    execFileSync('npx', ['tsc', '--noEmit'], options);
     console.log('  typecheck: OK');
-
-    // Step 3: Skill's own test command
-    if (skill.manifest.test) {
-      try {
-        execSync(skill.manifest.test, {
-          stdio: 'pipe',
-          timeout: 300_000,
-        });
-      } catch (err: any) {
-        const error =
-          err.stdout?.toString() || err.stderr?.toString() || err.message;
-        console.log(`  FAIL (test): ${truncate(error)}`);
-        results.push({
-          name: skill.name,
-          success: false,
-          failedStep: 'test',
-          error,
-        });
-        continue;
-      }
-      console.log('  test: OK');
-    }
-
     console.log('  PASS');
-    results.push({ name: skill.name, success: true });
-  }
-
-  // Restore clean state
-  resetWorkingTree();
-
-  // Summary
-  const drifted = results.filter((r) => !r.success);
-  const passed = results.filter((r) => r.success);
-
-  console.log('\n=== Summary ===');
-  for (const r of results) {
-    const status = r.success ? 'PASS' : 'FAIL';
-    const detail = r.failedStep ? ` (${r.failedStep})` : '';
-    console.log(`  ${status} ${r.name}${detail}`);
-  }
-  console.log(`\n${passed.length} passed, ${drifted.length} failed`);
-
-  // GitHub Actions outputs
-  setOutput('drifted', drifted.length > 0 ? 'true' : 'false');
-  setOutput('drifted_skills', JSON.stringify(drifted.map((d) => d.name)));
-  setOutput('results', JSON.stringify(results));
-
-  if (drifted.length > 0) {
-    process.exit(1);
+    return { name, success: true };
+  } catch (cause) {
+    const error = describeFailure(step, cause);
+    if (error.includes('Tests failed:')) step = 'test';
+    console.log(
+      `  FAIL (${step}): ${error.length > 300 ? error.slice(0, 300) + '...' : error}`,
+    );
+    return { name, success: false, failedStep: step, error };
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
   }
 }
 
-main().catch((err) => {
-  console.error('Fatal error:', err);
-  process.exit(1);
-});
+function main(): void {
+  const skills = discover(process.argv.slice(2));
+  if (skills.length)
+    console.log(`Validating ${skills.length} skill(s): ${skills.join(', ')}\n`);
+  else console.log('No skills found to validate.');
+
+  const results = skills.map(validate);
+  const failed = results
+    .filter((result) => !result.success)
+    .map((result) => result.name);
+  if (results.length) {
+    console.log('\n=== Summary ===');
+    for (const { success, name, failedStep } of results) {
+      const detail = failedStep ? ` (${failedStep})` : '';
+      console.log(`  ${success ? 'PASS' : 'FAIL'} ${name}${detail}`);
+    }
+    console.log(
+      `\n${results.length - failed.length} passed, ${failed.length} failed`,
+    );
+  }
+
+  if (process.env.GITHUB_OUTPUT) {
+    const outputs = {
+      drifted: failed.length > 0,
+      drifted_skills: failed,
+      results,
+    };
+    for (const [key, value] of Object.entries(outputs)) {
+      fs.appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        `${key}=${JSON.stringify(value)}\n`,
+      );
+    }
+  }
+  if (failed.length) process.exitCode = 1;
+}
+
+try {
+  main();
+} catch (error) {
+  console.error('Fatal error:', error);
+  process.exitCode = 1;
+}

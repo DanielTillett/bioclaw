@@ -14,85 +14,59 @@ export interface SenderAllowlistConfig {
   logDenied: boolean;
 }
 
-const DEFAULT_CONFIG: SenderAllowlistConfig = {
-  default: { allow: '*', mode: 'trigger' },
-  chats: {},
-  logDenied: true,
-};
-
-function isValidEntry(entry: unknown): entry is ChatAllowlistEntry {
-  if (!entry || typeof entry !== 'object') return false;
-  const e = entry as Record<string, unknown>;
-  const validAllow =
-    e.allow === '*' ||
-    (Array.isArray(e.allow) && e.allow.every((v) => typeof v === 'string'));
-  const validMode = e.mode === 'trigger' || e.mode === 'drop';
-  return validAllow && validMode;
+function validEntry(value: unknown): value is ChatAllowlistEntry {
+  if (!value || typeof value !== 'object') return false;
+  const { mode, allow } = value as Partial<ChatAllowlistEntry>;
+  if (mode !== 'trigger' && mode !== 'drop') return false;
+  return (
+    allow === '*' ||
+    (Array.isArray(allow) && allow.every((id) => typeof id === 'string'))
+  );
 }
 
 export function loadSenderAllowlist(
   pathOverride?: string,
 ): SenderAllowlistConfig {
-  const filePath = pathOverride ?? SENDER_ALLOWLIST_PATH;
+  const path = pathOverride ?? SENDER_ALLOWLIST_PATH;
+  const fallback: SenderAllowlistConfig = {
+    default: { mode: 'trigger', allow: '*' },
+    chats: {},
+    logDenied: true,
+  };
 
-  let raw: string;
+  let config: Partial<SenderAllowlistConfig> | null;
   try {
-    raw = fs.readFileSync(filePath, 'utf-8');
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return DEFAULT_CONFIG;
-    logger.warn(
-      { err, path: filePath },
-      'sender-allowlist: cannot read config',
-    );
-    return DEFAULT_CONFIG;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    logger.warn({ path: filePath }, 'sender-allowlist: invalid JSON');
-    return DEFAULT_CONFIG;
-  }
-
-  const obj = parsed as Record<string, unknown>;
-
-  if (!isValidEntry(obj.default)) {
-    logger.warn(
-      { path: filePath },
-      'sender-allowlist: invalid or missing default entry',
-    );
-    return DEFAULT_CONFIG;
-  }
-
-  const chats: Record<string, ChatAllowlistEntry> = {};
-  if (obj.chats && typeof obj.chats === 'object') {
-    for (const [jid, entry] of Object.entries(
-      obj.chats as Record<string, unknown>,
-    )) {
-      if (isValidEntry(entry)) {
-        chats[jid] = entry;
-      } else {
-        logger.warn(
-          { jid, path: filePath },
-          'sender-allowlist: skipping invalid chat entry',
-        );
-      }
+    config = JSON.parse(fs.readFileSync(path, 'utf8'));
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      logger.warn({ path }, 'sender-allowlist: invalid JSON');
+    } else if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      logger.warn({ err, path }, 'sender-allowlist: cannot read config');
     }
+    return fallback;
   }
 
+  if (!validEntry(config?.default)) {
+    logger.warn({ path }, 'sender-allowlist: invalid or missing default entry');
+    return fallback;
+  }
+
+  const chats =
+    config.chats && typeof config.chats === 'object' ? config.chats : {};
+  const validChats = Object.entries(chats).filter(([jid, entry]) => {
+    if (validEntry(entry)) return true;
+    logger.warn({ jid, path }, 'sender-allowlist: skipping invalid chat entry');
+    return false;
+  });
   return {
-    default: obj.default as ChatAllowlistEntry,
-    chats,
-    logDenied: obj.logDenied !== false,
+    default: config.default,
+    chats: Object.fromEntries(validChats),
+    logDenied: config.logDenied !== false,
   };
 }
 
-function getEntry(
-  chatJid: string,
-  cfg: SenderAllowlistConfig,
-): ChatAllowlistEntry {
-  return cfg.chats[chatJid] ?? cfg.default;
+function rule(chatJid: string, cfg: SenderAllowlistConfig): ChatAllowlistEntry {
+  return Object.hasOwn(cfg.chats, chatJid) ? cfg.chats[chatJid] : cfg.default;
 }
 
 export function isSenderAllowed(
@@ -100,16 +74,15 @@ export function isSenderAllowed(
   sender: string,
   cfg: SenderAllowlistConfig,
 ): boolean {
-  const entry = getEntry(chatJid, cfg);
-  if (entry.allow === '*') return true;
-  return entry.allow.includes(sender);
+  const { allow } = rule(chatJid, cfg);
+  return allow === '*' || allow.includes(sender);
 }
 
 export function shouldDropMessage(
   chatJid: string,
   cfg: SenderAllowlistConfig,
 ): boolean {
-  return getEntry(chatJid, cfg).mode === 'drop';
+  return rule(chatJid, cfg).mode === 'drop';
 }
 
 export function isTriggerAllowed(
@@ -118,7 +91,7 @@ export function isTriggerAllowed(
   cfg: SenderAllowlistConfig,
 ): boolean {
   const allowed = isSenderAllowed(chatJid, sender, cfg);
-  if (!allowed && cfg.logDenied) {
+  if (cfg.logDenied && !allowed) {
     logger.debug(
       { chatJid, sender },
       'sender-allowlist: trigger denied for sender',

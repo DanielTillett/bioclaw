@@ -1,72 +1,22 @@
 ---
 name: add-image-vision
-description: Add image vision to NanoClaw agents. Resizes and processes WhatsApp image attachments, then sends them to Claude as multimodal content blocks.
+description: Verify BioClaw’s built-in WhatsApp image processing and multimodal agent input.
 ---
 
-# Image Vision Skill
+# Image vision
 
-BioClaw already includes image support. If `src/image.ts` and the `parseImageReferences` call in `src/index.ts` are present, skip installation. The bundled patch targets NanoClaw 1.2.8 and can replace newer routing code.
+BioClaw includes image handling. It uses Sharp to resize images and saves JPEGs under the registered group’s `attachments/` directory. The host passes references to the container, where the agent runner loads the images.
 
-Adds the ability for NanoClaw agents to see and understand images sent via WhatsApp. Images are downloaded, resized with sharp, saved to the group workspace, and passed to the agent as base64-encoded multimodal content blocks.
+## Verify and register
 
-## Phase 1: Pre-flight
+Run this from the project root with the current BioClaw skills engine.
 
-1. Check `.nanoclaw/state.yaml` for `add-image-vision` — skip if already applied
-2. Confirm `sharp` is installable (native bindings require build tools)
+```bash
+node --import tsx scripts/apply-skill.ts .claude/skills/add-image-vision
+```
 
-## Phase 2: Apply Code Changes
-
-1. Initialize the skills system if not already done:
-   ```bash
-   npx tsx -e "import { initNanoclawDir } from './skills-engine/init.ts'; initNanoclawDir();"
-   ```
-
-2. Apply the skill:
-   ```bash
-   npx tsx skills-engine/apply-skill.ts add-image-vision
-   ```
-
-3. Install new dependency:
-   ```bash
-   npm install sharp
-   ```
-
-4. Validate:
-   ```bash
-   npm run typecheck
-   npm test
-   ```
-
-## Phase 3: Configure
-
-1. Rebuild the container (agent-runner changes need a rebuild):
-   ```bash
-   ./container/build.sh
-   ```
-
-2. Sync agent-runner source to group caches:
-   ```bash
-   for dir in data/sessions/*/agent-runner-src/; do
-     cp container/agent-runner/src/*.ts "$dir"
-   done
-   ```
-
-3. Restart the service:
-   ```bash
-   launchctl kickstart -k gui/$(id -u)/com.nanoclaw
-   ```
-
-## Phase 4: Verify
-
-1. Send an image in a registered WhatsApp group
-2. Check the agent responds with understanding of the image content
-3. Check logs for "Processed image attachment":
-   ```bash
-   tail -50 groups/*/logs/container-*.log
-   ```
+This checks host and container routing, runs the local image and WhatsApp tests, and records the skill. The project lockfile controls the Sharp version. The historical NanoClaw templates under `add/` and `modify/` predate the current router. Keep them separate from the running sources.
 
 ## Troubleshooting
 
-- **"Image - download failed"**: Check WhatsApp connection stability. The download may timeout on slow connections.
-- **"Image - processing failed"**: Sharp may not be installed correctly. Run `npm ls sharp` to verify.
-- **Agent doesn't mention image content**: Check container logs for "Loaded image" messages. If missing, ensure agent-runner source was synced to group caches.
+If the image fails to download, check the WhatsApp connection and the host log. For processing failures, check `npm ls sharp` and the group workspace permissions. If the agent receives the caption alone, check that the running container image includes the current agent runner.

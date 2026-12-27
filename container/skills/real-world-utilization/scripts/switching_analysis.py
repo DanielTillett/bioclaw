@@ -10,18 +10,7 @@ import os
 from typing import Dict, Any, Optional, List
 from collections import defaultdict
 
-# Path setup for imports
-_this_file = os.path.abspath(__file__)
-_scripts_dir = os.path.dirname(_this_file)
-_skill_dir = os.path.dirname(_scripts_dir)
-_skills_dir = os.path.dirname(_skill_dir)
-_claude_dir = os.path.dirname(_skills_dir)
-
-sys.path.insert(0, _claude_dir)
-sys.path.insert(0, _scripts_dir)
-
-# All MCP functions are now accessed via mcp_funcs parameter
-# No direct imports from mcp.servers.* allowed
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from constants import (
     get_competitive_set,
@@ -560,101 +549,53 @@ def search_switching_studies(
     return result
 
 
+def _comparison_pair(drug, market):
+    competitors = market.get('competitors', [])
+    if not competitors:
+        return None
+    changes = market.get('share_change', {})
+    direction = changes.get(drug, {}).get('direction')
+    opposite = {'gaining': 'losing', 'losing': 'gaining'}.get(direction)
+    peer = next((name for name in competitors
+                 if opposite and changes.get(name, {}).get('direction') == opposite), competitors[0])
+    return (peer, drug) if direction == 'gaining' else (drug, peer)
+
+
 def get_full_switching_analysis(
     drug_name: str,
     verbose: bool = False,
     mcp_funcs: Dict[str, Any] = None
 ) -> Dict[str, Any]:
-    """Get comprehensive switching analysis for a drug.
+    """Use market-share direction to select the geographic comparison pair."""
+    def log(message):
+        if verbose:
+            print(message)
 
-    Combines market share, net flow estimation, geographic analysis,
-    and published studies.
-
-    Args:
-        drug_name: Drug name to analyze
-        verbose: Print progress messages
-        mcp_funcs: Dictionary of MCP functions
-
-    Returns:
-        dict: Complete switching analysis
-    """
-    if verbose:
-        print(f"\n{'─' * 60}")
-        print(f"Analyzing competitive dynamics and switching patterns...")
-
-    result = {
-        "drug_name": drug_name,
-        "market_share": None,
-        "switching_estimates": None,
-        "geographic_analysis": None,
-        "published_studies": None,
-        "summary": {},
-        "has_data": False,
-    }
-
+    log(f"\n{'─' * 60}\nAnalyzing competitive dynamics and switching patterns...")
+    result = dict(drug_name=drug_name, market_share=None, switching_estimates=None,
+                  geographic_analysis=None, published_studies=None, summary={}, has_data=False)
     if not mcp_funcs:
-        if verbose:
-            print("  No MCP functions provided")
+        log("  No MCP functions provided")
         return result
 
-    # 1. Market share analysis
-    if verbose:
-        print("\n  [1/4] Analyzing market share...")
-    market_share = analyze_market_share(drug_name, verbose=verbose, mcp_funcs=mcp_funcs)
-    result["market_share"] = market_share
-
-    if not market_share.get("has_data"):
-        if verbose:
-            print("  No competitive set data available")
+    options = dict(verbose=verbose, mcp_funcs=mcp_funcs)
+    log("\n  [1/4] Analyzing market share...")
+    market = analyze_market_share(drug_name, **options)
+    result['market_share'] = market
+    if not market.get('has_data'):
+        log("  No competitive set data available")
         return result
 
-    # 2. Switching estimates
-    if verbose:
-        print("\n  [2/4] Estimating switching patterns...")
-    switching = estimate_switching_patterns(market_share, drug_name, verbose=verbose)
-    result["switching_estimates"] = switching
-
-    # 3. Geographic analysis (compare with top competitor)
-    if verbose:
-        print("\n  [3/4] Analyzing geographic patterns...")
-
-    competitors = market_share.get("competitors", [])
-    if competitors:
-        # Find the main competitor (highest share change in opposite direction)
-        share_changes = market_share.get("share_change", {})
-        target_direction = share_changes.get(drug_name, {}).get("direction", "stable")
-
-        main_competitor = None
-        for comp in competitors:
-            comp_direction = share_changes.get(comp, {}).get("direction", "stable")
-            if target_direction == "gaining" and comp_direction == "losing":
-                main_competitor = comp
-                break
-            elif target_direction == "losing" and comp_direction == "gaining":
-                main_competitor = comp
-                break
-
-        if not main_competitor:
-            main_competitor = competitors[0]
-
-        geo_analysis = analyze_geographic_switching(
-            drug_a=main_competitor if target_direction == "gaining" else drug_name,
-            drug_b=drug_name if target_direction == "gaining" else main_competitor,
-            verbose=verbose,
-            mcp_funcs=mcp_funcs
-        )
-        result["geographic_analysis"] = geo_analysis
-
-    # 4. Published studies
-    if verbose:
-        print("\n  [4/4] Searching published switching studies...")
-    studies = search_switching_studies(drug_name, limit=5, verbose=verbose, mcp_funcs=mcp_funcs)
-    result["published_studies"] = studies
-
-    # Build summary
-    result["summary"] = _build_switching_summary(result, drug_name)
-    result["has_data"] = True
-
+    log("\n  [2/4] Estimating switching patterns...")
+    result['switching_estimates'] = estimate_switching_patterns(market, drug_name, verbose=verbose)
+    log("\n  [3/4] Analyzing geographic patterns...")
+    pair = _comparison_pair(drug_name, market)
+    if pair:
+        result['geographic_analysis'] = analyze_geographic_switching(drug_a=pair[0], drug_b=pair[1], **options)
+    log("\n  [4/4] Searching published switching studies...")
+    result['published_studies'] = search_switching_studies(drug_name, limit=5, **options)
+    result['summary'] = _build_switching_summary(result, drug_name)
+    result['has_data'] = True
     return result
 
 

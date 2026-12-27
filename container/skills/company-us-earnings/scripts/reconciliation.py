@@ -1,42 +1,4 @@
-"""
-Revenue Reconciliation Module
-
-This module provides functions for reconciling segment revenue data with consolidated
-revenue from SEC EDGAR XBRL filings. It handles complex scenarios including:
-
-1. Geographic hierarchy detection (US vs Non-US, with sub-regions)
-2. Rollup segment detection and filtering to prevent double-counting
-3. Per-period axis selection based on revenue reconciliation quality
-4. Segment fingerprinting for smart matching across corporate restructurings
-5. YoY growth calculation with anomaly detection
-
-Key Concepts:
-
-- **Hierarchy Detection**: Identifies parent-child relationships in geographic data
-  (e.g., US + Non-US = Total, with Europe/Asia/Americas as Non-US children)
-
-- **Rollup Segments**: Detects and filters aggregate segments that duplicate revenue
-  (e.g., "Total Reportable Segments" that equals sum of individual segments)
-
-- **Per-Period Axis Selection**: Different SEC filings (10-K vs 10-Q) may use different
-  axes for segment reporting. This module selects the best axis for each period based
-  on how well segment revenue reconciles to consolidated revenue.
-
-- **Segment Fingerprinting**: Tracks segments by revenue amount and % of total, enabling
-  matching across corporate restructurings when segment names change (e.g., "Pharmaceutical"
-  renamed to "Innovative Medicine").
-
-- **Anomaly Detection**: Flags extreme YoY growth rates that indicate data quality issues
-  from restatements, spin-offs, or other corporate actions.
-
-Usage:
-    from reconciliation import (
-        detect_geographic_hierarchy,
-        detect_rollup_segments,
-        get_best_axis_for_period,
-        calculate_yoy_with_smart_matching
-    )
-"""
+"""Reconcile reported revenue across business axes, geographies and fiscal periods."""
 
 import re
 from difflib import SequenceMatcher
@@ -316,203 +278,81 @@ def get_prior_year_quarter_label(quarter_label):
     return None
 
 
+def _overlaps(name, value, existing):
+    aliases = [('pharmaceutical', 'innovative medicine'), ('medical devices', 'med tech'), ('medtech', 'med tech')]
+    for other, amount in existing.items():
+        if abs(value - amount) / amount * 100 < 5:
+            return True
+        for old, new in aliases:
+            if ((old in other.lower() and new in name.lower()) or
+                    (new in other.lower() and old in name.lower())):
+                return True
+    return False
+
+
 def get_best_axis_for_period(all_segment_data, period, consolidated_revenue, axis_priority_map, fiscal_year_end, use_subsegments=False):
-    """Find the best axis for a specific period based on reconciliation with consolidated revenue.
-
-    This enables per-period axis detection, which handles cases where:
-    - 10-K filings use different axes than 10-Q filings
-    - Segment renames cause old axis to have missing segments
-    - Corporate restructurings change segment structure
-
-    Args:
-        all_segment_data: Dict of segment_key (format: "name|axis") -> {period -> {'value': ...}}
-        period: The specific period date (YYYY-MM-DD) to find best axis for
-        consolidated_revenue: Consolidated revenue for this period (quarterly, not cumulative)
-        axis_priority_map: Dict mapping axis names to priority (lower = higher priority)
-        fiscal_year_end: Fiscal year end in MMDD format
-        use_subsegments: If True, prefer axes with more segments (more granular breakdown)
-
-    Returns:
-        Tuple of (best_axis, segments_for_period, variance_pct):
-        - best_axis: The axis that best reconciles for this period
-        - segments_for_period: Dict of {segment_name: revenue} for this period from best axis
-        - variance_pct: Variance percentage from consolidated revenue
-    """
     if consolidated_revenue <= 0:
         return None, {}, 100.0
 
-    def get_axis_priority(axis):
-        """Extract axis priority from full axis name."""
-        axis_name = axis.split(':')[-1] if ':' in axis else axis
-        return axis_priority_map.get(axis_name, 99)
-
-    # Group segments by axis for this specific period
-    segments_by_axis_for_period = defaultdict(dict)
-
-    for segment_key, periods_data in all_segment_data.items():
-        # Skip operating income entries
-        if segment_key.endswith('|OI'):
+    groups = defaultdict(dict)
+    for key, series in all_segment_data.items():
+        if key.endswith('|OI'):
             continue
-
-        if '|' in segment_key:
-            segment_name, axis = segment_key.rsplit('|', 1)
-        else:
-            segment_name, axis = segment_key, ''
-
-        # Convert to quarterly if needed and get this period's value
-        quarterly_data = convert_cumulative_to_quarterly(periods_data, fiscal_year_end)
-        period_value = quarterly_data.get(period, 0)
-
-        if period_value > 0:
-            segments_by_axis_for_period[axis][segment_name] = period_value
-
-    if not segments_by_axis_for_period:
+        value = convert_cumulative_to_quarterly(series, fiscal_year_end).get(period, 0)
+        if value > 0:
+            name, axis = key.rsplit('|', 1) if '|' in key else (key, '')
+            groups[axis][name] = value
+    if not groups:
         return None, {}, 100.0
 
-    # Find the axis that best reconciles with consolidated revenue
-    best_axis = None
-    best_variance = float('inf')
-    best_segments = {}
+    def variance(total):
+        return abs(total - consolidated_revenue) / consolidated_revenue * 100
 
-    # In default mode, detect single-segment business axes (e.g., PFE's "Biopharma").
-    # These are valid single-reportable-segment filers and should be preferred over
-    # ProductOrServiceAxis which would show 40+ individual products.
-    single_segment_business_axis = None
-    if not use_subsegments:
-        for axis, segments in segments_by_axis_for_period.items():
-            axis_name = axis.split(':')[-1] if ':' in axis else axis
-            if axis_name in ('StatementBusinessSegmentsAxis', 'SegmentsAxis') and len(segments) == 1:
-                single_segment_business_axis = axis
-                break
+    def rank(axis):
+        priority = axis_priority_map.get(axis.split(':')[-1], 99)
+        return priority, -len(groups[axis])
 
-    # First pass: find best reconciling axis
-    # When use_subsegments is True, prefer higher-priority axes (more granular) as long as
-    # their reconciliation variance is reasonable (within 50% of consolidated revenue).
-    # This allows ProductOrServiceAxis to win over StatementBusinessSegmentsAxis even when
-    # the product-level axis has slightly worse reconciliation.
-    for axis, segments in segments_by_axis_for_period.items():
-        if len(segments) < 2:
-            continue  # Need at least 2 segments
+    totals = {axis: sum(items.values()) for axis, items in groups.items()}
+    errors = {axis: variance(value) for axis, value in totals.items()}
+    eligible = [axis for axis, items in groups.items() if len(items) >= 2]
+    best = None
+    if use_subsegments:
+        best = min((axis for axis in eligible if errors[axis] < 50), key=rank, default=None)
+    else:
+        for axis in eligible:
+            gap = errors[axis] - errors[best] if best is not None else float('-inf')
+            if gap < -1 or (abs(gap) < 1 and rank(axis)[0] < rank(best)[0]):
+                best = axis
+        if best is None or errors[best] > 30:
+            best = next((axis for axis, items in groups.items()
+                         if 'StatementBusinessSegmentsAxis' in axis.split(':')[-1]
+                         and len(items) <= 4 and totals[axis] > 1_000_000_000), best)
+        if best is not None and len(groups[best]) > 20:
+            best = next((axis for axis, items in groups.items()
+                         if axis.split(':')[-1] in ('StatementBusinessSegmentsAxis', 'SegmentsAxis')
+                         and len(items) == 1), best)
+    if best is None:
+        best = min(groups, key=rank)
+    selected, total, error = groups[best], totals[best], errors[best]
+    if error <= 10 or len(groups) == 1:
+        return best, selected, error
 
-        # Sum all segments for this axis
-        axis_total = sum(segments.values())
-        variance_pct = abs(axis_total - consolidated_revenue) / consolidated_revenue * 100 if consolidated_revenue > 0 else 100.0
-
-        priority = get_axis_priority(axis)
-
-        if use_subsegments:
-            # In subsegments mode, prefer the axis with best priority (most granular)
-            # as long as variance is reasonable (<50%). Only override for much better variance.
-            if variance_pct < 50.0:  # Axis must have reasonable reconciliation
-                if (priority < get_axis_priority(best_axis or '')) or \
-                   (priority == get_axis_priority(best_axis or '') and len(segments) > len(best_segments)) or \
-                   (best_variance >= 50.0):  # Always beat an unreasonable previous best
-                    best_variance = variance_pct
-                    best_axis = axis
-                    best_segments = segments.copy()
-        else:
-            # Default mode: prefer axis with better reconciliation, breaking ties by axis priority
-            if (variance_pct < best_variance - 1.0) or \
-               (abs(variance_pct - best_variance) < 1.0 and priority < get_axis_priority(best_axis or '')):
-                best_variance = variance_pct
-                best_axis = axis
-                best_segments = segments.copy()
-
-    # Second pass: if variance is very high (>30%), the consolidated revenue may be wrong
-    # Prefer StatementBusinessSegmentsAxis with 1-4 business segments over product-level axes
-    # Skip this override in subsegments mode — user explicitly wants granular data
-    if best_variance > 30.0 and not use_subsegments:
-        for axis, segments in segments_by_axis_for_period.items():
-            axis_name = axis.split(':')[-1] if ':' in axis else axis
-            # Check if this is a business segment axis with reasonable segment count
-            # Include single-segment filers (e.g., PFE "Biopharma")
-            if 'StatementBusinessSegmentsAxis' in axis_name and 1 <= len(segments) <= 4:
-                axis_total = sum(segments.values())
-                # Use this axis if it has a reasonable total (>$1B for major companies)
-                if axis_total > 1_000_000_000:
-                    best_axis = axis
-                    best_segments = segments.copy()
-                    best_variance = abs(axis_total - consolidated_revenue) / consolidated_revenue * 100 if consolidated_revenue > 0 else 100.0
-                    break
-
-    # In default mode, if the selected axis has too many segments (>20), it's likely
-    # product-level detail, not business segments. If a single-segment business axis
-    # exists, prefer it instead.
-    if not use_subsegments and single_segment_business_axis and best_axis != single_segment_business_axis:
-        if len(best_segments) > 20:
-            seg = segments_by_axis_for_period.get(single_segment_business_axis, {})
-            best_axis = single_segment_business_axis
-            best_segments = seg.copy()
-            axis_total = sum(best_segments.values())
-            best_variance = abs(axis_total - consolidated_revenue) / consolidated_revenue * 100 if consolidated_revenue > 0 else 100.0
-
-    # Fallback: if no axis reconciles well, use highest priority axis with most segments
-    if best_axis is None:
-        for axis, segments in sorted(segments_by_axis_for_period.items(),
-                                     key=lambda x: (get_axis_priority(x[0]), -len(x[1]))):
-            if len(segments) >= 1:
-                best_axis = axis
-                best_segments = segments.copy()
-                axis_total = sum(segments.values())
-                best_variance = abs(axis_total - consolidated_revenue) / consolidated_revenue * 100 if consolidated_revenue > 0 else 100.0
-                break
-
-    # If best single axis has poor reconciliation (>10% variance), try cross-axis aggregation
-    # This handles cases where segments are split across different axes (e.g., after restructuring)
-    if best_variance > 10.0 and len(segments_by_axis_for_period) > 1:
-        # Try to find a combination of segments from different axes that reconciles better
-        # Strategy: start with best axis, add segments from other axes if they improve reconciliation
-        combined_segments = best_segments.copy()
-        combined_total = sum(combined_segments.values())
-
-        for other_axis, other_segments in segments_by_axis_for_period.items():
-            if other_axis == best_axis:
+    # A restructuring can spread complementary segments over several axes.
+    combined = selected.copy()
+    for axis, items in groups.items():
+        if axis == best:
+            continue
+        for name, value in items.items():
+            if _overlaps(name, value, combined):
                 continue
-
-            # Check if segments from this axis are complementary (not duplicates)
-            # Segments are likely duplicates if they have similar values AND similar names
-            for seg_name, seg_value in other_segments.items():
-                is_duplicate = False
-                for existing_name, existing_value in combined_segments.items():
-                    # Check for value similarity (within 5%)
-                    if existing_value > 0:
-                        value_diff_pct = abs(seg_value - existing_value) / existing_value * 100
-                        if value_diff_pct < 5:
-                            is_duplicate = True
-                            break
-                    # Check for name similarity (simplified check)
-                    existing_lower = existing_name.lower()
-                    seg_lower = seg_name.lower()
-                    # Known name mappings for segment renames
-                    rename_pairs = [
-                        ('pharmaceutical', 'innovative medicine'),
-                        ('medical devices', 'med tech'),
-                        ('medtech', 'med tech'),
-                    ]
-                    for old_name, new_name in rename_pairs:
-                        if (old_name in existing_lower and new_name in seg_lower) or \
-                           (new_name in existing_lower and old_name in seg_lower):
-                            is_duplicate = True
-                            break
-                    if is_duplicate:
-                        break
-
-                if not is_duplicate:
-                    # Add this segment to the combined set
-                    # But only if it improves reconciliation
-                    test_total = combined_total + seg_value
-                    test_variance = abs(test_total - consolidated_revenue) / consolidated_revenue * 100 if consolidated_revenue > 0 else 100.0
-                    if test_variance < best_variance:
-                        combined_segments[seg_name] = seg_value
-                        combined_total = test_total
-                        best_variance = test_variance
-
-        # Use combined segments if they reconcile better
-        if len(combined_segments) > len(best_segments):
-            best_segments = combined_segments
-            best_axis = 'COMBINED'  # Mark as combined
-
-    return best_axis, best_segments, best_variance
+            candidate = variance(total + value)
+            if candidate < error:
+                combined[name] = value
+                total += value
+                error = candidate
+    if len(combined) > len(selected):
+        return 'COMBINED', combined, error
+    return best, selected, error
 
 
 def build_segment_fingerprints(all_segment_data, consolidated_revenue_quarterly, periods, fiscal_year_end):
@@ -589,100 +429,34 @@ def _name_similarity(name_a: str, name_b: str) -> float:
 def find_matching_segment(current_segment, current_fingerprint, prior_quarter_fingerprints,
                           already_matched_segments, tolerance_pct=15.0, tolerance_revenue_ratio=0.35,
                           min_name_similarity=0.55):
-    """Find the best matching segment from prior year when exact name match fails.
-
-    Uses a combination of name similarity AND revenue fingerprint matching.
-    Name similarity acts as a gate: segments with completely different names
-    (e.g., 'BLINCYTO' vs 'Aranesp') are never matched regardless of revenue similarity.
-
-    Args:
-        current_segment: Name of current segment to match
-        current_fingerprint: Dict with 'revenue' and 'pct_of_total' for current segment
-        prior_quarter_fingerprints: Dict of segment_name -> fingerprint for prior year quarter
-        already_matched_segments: Set of segment names already matched (to avoid double-matching)
-        tolerance_pct: Max difference in % of total to consider a match (default 15 percentage points)
-        tolerance_revenue_ratio: Max revenue ratio difference (default 35% = allows for organic growth)
-        min_name_similarity: Minimum name similarity ratio to consider a match (default 0.55).
-            This prevents matching completely unrelated product names.
-
-    Returns:
-        Tuple of (matched_segment_name, confidence, match_details) or (None, None, None) if no match
-        confidence: 'high' (exact name), 'medium' (fingerprint match), 'low' (weak match)
-    """
-    if not prior_quarter_fingerprints or not current_fingerprint:
-        return None, None, None
-
-    current_revenue = current_fingerprint.get('revenue', 0)
-    current_pct = current_fingerprint.get('pct_of_total', 0)
-
-    if current_revenue <= 0:
-        return None, None, None
-
-    # First, try exact name match
+    missing = (None, None, None)
+    revenue = (current_fingerprint or {}).get('revenue', 0)
+    if not prior_quarter_fingerprints or revenue <= 0:
+        return missing
     if current_segment in prior_quarter_fingerprints:
         return current_segment, 'high', {'match_type': 'exact_name'}
 
-    # Score all potential matches — require BOTH name similarity AND revenue fingerprint match
-    candidates = []
-
-    for prior_segment, prior_fp in prior_quarter_fingerprints.items():
-        # Skip if already matched to another current segment
-        if prior_segment in already_matched_segments:
+    best, best_score = missing, float('inf')
+    for name, prior in prior_quarter_fingerprints.items():
+        if name in already_matched_segments or prior.get('revenue', 0) <= 0:
             continue
-
-        prior_revenue = prior_fp.get('revenue', 0)
-        prior_pct = prior_fp.get('pct_of_total', 0)
-
-        if prior_revenue <= 0:
+        similarity = _name_similarity(current_segment, name)
+        if similarity < min_name_similarity:
             continue
-
-        # Gate 1: Name similarity check — reject if names are too different
-        name_sim = _name_similarity(current_segment, prior_segment)
-        if name_sim < min_name_similarity:
+        share = abs(current_fingerprint.get('pct_of_total', 0) - prior.get('pct_of_total', 0))
+        ratio = revenue / prior['revenue']
+        change = abs(1 - ratio)
+        if share > tolerance_pct or change > tolerance_revenue_ratio:
             continue
-
-        # Gate 2: Revenue fingerprint check
-        pct_diff = abs(current_pct - prior_pct)
-        revenue_ratio = current_revenue / prior_revenue if prior_revenue > 0 else float('inf')
-        revenue_ratio_diff = abs(1.0 - revenue_ratio)  # How far from 1:1 ratio
-
-        if pct_diff <= tolerance_pct and revenue_ratio_diff <= tolerance_revenue_ratio:
-            # Score: lower is better (weighted combination — name similarity bonus reduces score)
-            fingerprint_score = pct_diff * 2 + revenue_ratio_diff * 100
-            name_bonus = (1.0 - name_sim) * 50  # Lower bonus for higher similarity
-            score = fingerprint_score + name_bonus
-            candidates.append({
-                'segment': prior_segment,
-                'score': score,
-                'pct_diff': pct_diff,
-                'revenue_ratio': revenue_ratio,
-                'prior_revenue': prior_revenue,
-                'prior_pct': prior_pct,
-                'name_similarity': name_sim
-            })
-
-    if not candidates:
-        return None, None, None
-
-    # Sort by score (lower is better)
-    candidates.sort(key=lambda x: x['score'])
-    best = candidates[0]
-
-    # Determine confidence based on match quality
-    if best['pct_diff'] <= 5 and abs(1.0 - best['revenue_ratio']) <= 0.15 and best['name_similarity'] >= 0.7:
-        confidence = 'medium'  # Strong fingerprint + name match
-    else:
-        confidence = 'low'  # Weaker match, more uncertainty
-
-    match_details = {
-        'match_type': 'fingerprint',
-        'pct_diff': best['pct_diff'],
-        'revenue_ratio': best['revenue_ratio'],
-        'name_similarity': best['name_similarity'],
-        'score': best['score']
-    }
-
-    return best['segment'], confidence, match_details
+        score = share * 2 + change * 100 + (1 - similarity) * 50
+        if score < best_score:
+            best_score = score
+            confidence = 'medium' if share <= 5 and change <= 0.15 and similarity >= 0.7 else 'low'
+            best = name, confidence, {
+                'match_type': 'fingerprint', 'pct_diff': share, 'revenue_ratio': ratio,
+                'name_similarity': similarity, 'score': score,
+            }
+    return best
 
 
 def calculate_yoy_with_smart_matching(current_segment, current_revenue, current_pct_of_total,
@@ -690,97 +464,31 @@ def calculate_yoy_with_smart_matching(current_segment, current_revenue, current_
                                        revenue_series, quarter_label_to_period,
                                        segment_match_cache,
                                        anomaly_threshold_high=200, anomaly_threshold_low=-60):
-    """Calculate YoY growth using smart segment matching.
-
-    First tries exact name match, then falls back to fingerprint-based matching
-    for handling corporate restructurings (renames, spin-offs).
-
-    Includes anomaly detection to flag extreme YoY values that may indicate
-    data issues from corporate restructurings (spin-offs, segment renames)
-    where newer filings contain restated historical data.
-
-    Args:
-        current_segment: Name of current segment
-        current_revenue: Revenue for current period
-        current_pct_of_total: % of total revenue for current period
-        current_quarter_label: e.g., 'FY2024 Q1'
-        segment_fingerprints: Fingerprints built by build_segment_fingerprints()
-        revenue_series: Dict of period -> revenue for current segment
-        quarter_label_to_period: Mapping of quarter label -> period date
-        segment_match_cache: Dict to cache matches for consistency across quarters
-        anomaly_threshold_high: YoY % above this is flagged as anomaly (default: 200%)
-        anomaly_threshold_low: YoY % below this is flagged as anomaly (default: -60%)
-
-    Returns:
-        Tuple of (yoy_growth_pct, confidence, matched_segment)
-        - yoy_growth_pct: Float percentage or None if no match
-        - confidence: 'high', 'medium', 'low', 'anomaly', or None
-        - matched_segment: Name of matched prior-year segment
-    """
-    prior_year_label = get_prior_year_quarter_label(current_quarter_label)
-    if not prior_year_label:
+    label = get_prior_year_quarter_label(current_quarter_label)
+    period = quarter_label_to_period.get(label) if label else None
+    if not period:
         return None, None, None
 
-    # Get prior year period
-    prior_year_period = quarter_label_to_period.get(prior_year_label)
-    if not prior_year_period:
+    def growth(prior):
+        return (current_revenue - prior) / prior * 100
+
+    previous = revenue_series.get(period, 0)
+    if previous > 0:
+        change = growth(previous)
+        unusual = change > anomaly_threshold_high or change < anomaly_threshold_low
+        return change, 'anomaly' if unusual else 'high', current_segment
+
+    prior = segment_fingerprints.get(label, {})
+    if not prior:
         return None, None, None
-
-    # Try exact name match first (from revenue_series which is segment-specific)
-    prior_year_revenue = revenue_series.get(prior_year_period, 0)
-    if prior_year_revenue > 0:
-        yoy_growth = ((current_revenue - prior_year_revenue) / prior_year_revenue) * 100
-
-        # Check for anomalous YoY values that indicate data issues
-        # This can happen when newer filings contain restated historical data
-        # with different segment definitions (e.g., JNJ post-Kenvue spinoff)
-        if yoy_growth > anomaly_threshold_high or yoy_growth < anomaly_threshold_low:
-            return yoy_growth, 'anomaly', current_segment
-
-        return yoy_growth, 'high', current_segment
-
-    # No exact match - try fingerprint-based matching
-    prior_quarter_fingerprints = segment_fingerprints.get(prior_year_label, {})
-    if not prior_quarter_fingerprints:
-        return None, None, None
-
-    # Check if we've already matched this segment in previous quarters (cache for consistency)
-    cache_key = current_segment
-    if cache_key in segment_match_cache:
-        matched_segment = segment_match_cache[cache_key]
-        # Get revenue for the matched segment in prior year
-        matched_fp = prior_quarter_fingerprints.get(matched_segment, {})
-        matched_revenue = matched_fp.get('revenue', 0)
-        if matched_revenue > 0:
-            yoy_growth = ((current_revenue - matched_revenue) / matched_revenue) * 100
-            return yoy_growth, 'medium', matched_segment
-
-    # Find best match using fingerprints
-    current_fingerprint = {
-        'revenue': current_revenue,
-        'pct_of_total': current_pct_of_total
-    }
-
-    # Track which segments are already matched in this quarter
-    already_matched = set(segment_match_cache.values())
-
-    matched_segment, confidence, match_details = find_matching_segment(
-        current_segment,
-        current_fingerprint,
-        prior_quarter_fingerprints,
-        already_matched
-    )
-
-    if matched_segment and confidence:
-        # Cache the match for consistency
-        segment_match_cache[cache_key] = matched_segment
-
-        # Get the matched segment's revenue
-        matched_fp = prior_quarter_fingerprints.get(matched_segment, {})
-        matched_revenue = matched_fp.get('revenue', 0)
-
-        if matched_revenue > 0:
-            yoy_growth = ((current_revenue - matched_revenue) / matched_revenue) * 100
-            return yoy_growth, confidence, matched_segment
-
-    return None, None, None
+    name = segment_match_cache.get(current_segment)
+    confidence = 'medium'
+    if not name or prior.get(name, {}).get('revenue', 0) <= 0:
+        fingerprint = {'revenue': current_revenue, 'pct_of_total': current_pct_of_total}
+        name, confidence, _ = find_matching_segment(
+            current_segment, fingerprint, prior, set(segment_match_cache.values()))
+        if not name or not confidence:
+            return None, None, None
+        segment_match_cache[current_segment] = name
+    previous = prior[name].get('revenue', 0)
+    return (growth(previous), confidence, name) if previous > 0 else (None, None, None)

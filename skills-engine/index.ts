@@ -1,3 +1,5 @@
+/// <reference types="node" />
+
 export { applySkill } from './apply.js';
 export { clearBackup, createBackup, restoreBackup } from './backup.js';
 export {

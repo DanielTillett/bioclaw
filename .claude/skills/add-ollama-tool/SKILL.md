@@ -66,16 +66,7 @@ If the apply reports merge conflicts, read the intent files:
 - `modify/container/agent-runner/src/index.ts.intent.md` — what changed and invariants
 - `modify/src/container-runner.ts.intent.md` — what changed and invariants
 
-### Copy to per-group agent-runner
-
-Existing groups have a cached copy of the agent-runner source. Copy the new files:
-
-```bash
-for dir in data/sessions/*/agent-runner-src; do
-  cp container/agent-runner/src/ollama-mcp-stdio.ts "$dir/"
-  cp container/agent-runner/src/index.ts "$dir/"
-done
-```
+The host refreshes each group’s agent source on its next run.
 
 ### Validate code changes
 

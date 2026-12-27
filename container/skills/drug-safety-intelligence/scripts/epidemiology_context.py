@@ -57,130 +57,51 @@ def get_epidemiology_context(
     adverse_events: List[str] = None,
     tracker=None,
 ) -> Dict[str, Any]:
-    """
-    Get epidemiology background rates for adverse events.
-
-    Args:
-        cdc_health_data_func: CDC health data function
-        who_health_data_func: WHO health data function
-        adverse_events: List of adverse event names to contextualize
-        tracker: ProgressTracker instance
-
-    Returns:
-        dict with background_rates, cdc_data, who_data
-    """
     if tracker:
-        tracker.start_step('epidemiology', "Getting epidemiology context...")
-
-    background_rates = []
-    cdc_results = []
-    who_results = []
-
+        tracker.start_step('epidemiology', 'Getting epidemiology context...')
     if not adverse_events:
         if tracker:
-            tracker.complete_step("No adverse events to contextualize")
-        return {
-            'background_rates': [],
-            'cdc_data': [],
-            'who_data': [],
-            'summary': {'events_contextualized': 0},
-        }
+            tracker.complete_step('No adverse events to contextualize')
+        return {'background_rates': [], 'cdc_data': [], 'who_data': [], 'summary': {'events_contextualized': 0}}
 
-    # Derive topics dynamically from body-system matching
-    matched_events = []
-    for ae in adverse_events[:10]:
-        topics = _derive_topics(ae)
+    events = []
+    for event in adverse_events[:10]:
+        topics = _derive_topics(event)
         if topics:
-            matched_events.append({
-                'adverse_event': ae,
-                'cdc_topic': topics.get('cdc'),
-                'who_indicator': topics.get('who'),
-            })
-
+            events.append({'adverse_event': event, 'cdc_topic': topics.get('cdc'), 'who_indicator': topics.get('who')})
     if tracker:
-        tracker.update_step(0.2, f"Matched {len(matched_events)} events to body systems")
+        tracker.update_step(0.2, f"Matched {len(events)} events to body systems")
 
-    # Query CDC for matched events (deduplicated by topic)
-    cdc_topics_queried = set()
-    if cdc_health_data_func:
-        for i, event in enumerate(matched_events):
-            cdc_topic = event.get('cdc_topic')
-            if cdc_topic and cdc_topic not in cdc_topics_queried:
-                cdc_topics_queried.add(cdc_topic)
-                if tracker:
-                    tracker.update_step(
-                        0.2 + 0.3 * (i + 1) / max(len(matched_events), 1),
-                        f"Querying CDC for {cdc_topic}..."
-                    )
-                try:
-                    cdc_result = cdc_health_data_func(
-                        topic=cdc_topic,
-                        limit=5,
-                    )
-                    if cdc_result:
-                        cdc_results.append({
-                            'topic': cdc_topic,
-                            'data': str(cdc_result)[:500] if cdc_result else None,
-                        })
-                except Exception as e:
-                    print(f"  Warning: CDC query failed for {cdc_topic}: {e}")
+    def collect(source, key, lookup, start):
+        queried = set()
+        rows = []
+        for index, event in enumerate(events, 1):
+            term = event[f"{source.lower()}_{key}"]
+            if not lookup or not term or term in queried:
+                continue
+            queried.add(term)
+            if tracker:
+                tracker.update_step(start + 0.3 * index / len(events), f"Querying {source} for {term}...")
+            try:
+                response = lookup(**{key: term}, limit=5)
+                if response:
+                    rows.append({key: term, 'data': str(response)[:500]})
+            except Exception as exc:
+                print(f"  Warning: {source} query failed for {term}: {exc}")
+        return queried, rows
 
-    # Query WHO for matched events (deduplicated by indicator)
-    who_indicators_queried = set()
-    if who_health_data_func:
-        for i, event in enumerate(matched_events):
-            who_indicator = event.get('who_indicator')
-            if who_indicator and who_indicator not in who_indicators_queried:
-                who_indicators_queried.add(who_indicator)
-                if tracker:
-                    tracker.update_step(
-                        0.5 + 0.3 * (i + 1) / max(len(matched_events), 1),
-                        f"Querying WHO for {who_indicator}..."
-                    )
-                try:
-                    who_result = who_health_data_func(
-                        indicator=who_indicator,
-                        limit=5,
-                    )
-                    if who_result:
-                        who_results.append({
-                            'indicator': who_indicator,
-                            'data': str(who_result)[:500] if who_result else None,
-                        })
-                except Exception as e:
-                    print(f"  Warning: WHO query failed for {who_indicator}: {e}")
-
-    # Build background rates summary from API data (no hardcoded rates)
-    for event in matched_events:
-        rate_info = {
-            'adverse_event': event['adverse_event'],
-            'cdc_topic': event.get('cdc_topic'),
-            'who_indicator': event.get('who_indicator'),
-            'cdc_available': event.get('cdc_topic') in cdc_topics_queried,
-            'who_available': event.get('who_indicator') in who_indicators_queried,
-        }
-        # Try to extract a rate from CDC results
-        for cdc in cdc_results:
-            if cdc['topic'] == event.get('cdc_topic') and cdc.get('data'):
-                rate_info['background_note'] = f"CDC ({cdc['topic']}): data available"
-                break
-        if 'background_note' not in rate_info:
-            rate_info['background_note'] = f"Body system: {event.get('cdc_topic', 'unknown')}"
-        background_rates.append(rate_info)
-
+    cdc_topics, cdc = collect('CDC', 'topic', cdc_health_data_func, 0.2)
+    indicators, who = collect('WHO', 'indicator', who_health_data_func, 0.5)
+    available = {row['topic'] for row in cdc if row['data']}
+    for event in events:
+        topic = event['cdc_topic']
+        event['cdc_available'] = topic in cdc_topics
+        event['who_available'] = event['who_indicator'] in indicators
+        event['background_note'] = f"CDC ({topic}): data available" if topic in available else f"Body system: {topic}"
     if tracker:
-        tracker.complete_step(
-            f"Epidemiology: {len(background_rates)} events contextualized, "
-            f"{len(cdc_results)} CDC queries, {len(who_results)} WHO queries"
-        )
-
+        tracker.complete_step(f"Epidemiology: {len(events)} events contextualized, "
+                              f"{len(cdc)} CDC queries, {len(who)} WHO queries")
     return {
-        'background_rates': background_rates,
-        'cdc_data': cdc_results,
-        'who_data': who_results,
-        'summary': {
-            'events_contextualized': len(background_rates),
-            'cdc_queries': len(cdc_results),
-            'who_queries': len(who_results),
-        },
+        'background_rates': events, 'cdc_data': cdc, 'who_data': who,
+        'summary': {'events_contextualized': len(events), 'cdc_queries': len(cdc), 'who_queries': len(who)},
     }

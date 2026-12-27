@@ -1,31 +1,10 @@
-/**
- * Active FDA Recalls Resource
- * Live ongoing FDA drug recalls from OpenFDA Drug Enforcement API
- */
-
+import { compactReport } from './report.js';
 import type { FdaRecallRecord } from '../types/fda.js';
 import { BaseResource, ResourceContent } from './base.js';
 import { logger } from '../logging/index.js';
 import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
-import { FdaRequestParams } from '../types/fda.js';
 
-interface RecallSummary {
-  recallNumber: string | null;
-  eventId: string | null;
-  classification: string;
-  status: string | null;
-  reportDate: string | null;
-  recallInitiationDate: string | null;
-  productDescription: string | null;
-  recallingFirm: string | null;
-  reasonForRecall: string | null;
-  distributionPattern: string | null;
-  productQuantity: string | null;
-  state: string | null;
-  country: string | null;
-}
-
-function mapRecallRecord(record: FdaRecallRecord, fallbackClass: string): RecallSummary {
+function mapRecallRecord(record: FdaRecallRecord, fallbackClass: string) {
   return {
     recallNumber: record.recall_number ?? null,
     eventId: record.event_id ?? null,
@@ -44,78 +23,47 @@ function mapRecallRecord(record: FdaRecallRecord, fallbackClass: string): Recall
 }
 
 export class ActiveRecallsResource extends BaseResource {
-  private fdaClient: FdaApiClient;
-
-  constructor(fdaClient?: FdaApiClient) {
+  constructor(private readonly fdaClient: FdaApiClient = getSharedFdaClient()) {
     super(
       'fda://recalls/active',
       'Active FDA Recalls',
       'Ongoing FDA drug recalls from OpenFDA Drug Enforcement database by classification',
       'application/json'
     );
-    this.fdaClient = fdaClient ?? getSharedFdaClient();
   }
 
   async getContent(): Promise<ResourceContent> {
     const requestId = `recalls-${Date.now()}`;
 
     try {
-      const classIParams: FdaRequestParams = {
-        method: 'lookup_drug',
-        search_term: 'status:"Ongoing" AND classification:"Class I"',
-        search_type: 'recalls',
-        limit: 15
-      };
-
-      const classIIParams: FdaRequestParams = {
-        method: 'lookup_drug',
-        search_term: 'status:"Ongoing" AND classification:"Class II"',
-        search_type: 'recalls',
-        limit: 20
-      };
-
-      const classIIIParams: FdaRequestParams = {
-        method: 'lookup_drug',
-        search_term: 'status:"Ongoing" AND classification:"Class III"',
-        search_type: 'recalls',
-        limit: 10
-      };
-
-      const [classIRes, classIIRes, classIIIRes] = await Promise.allSettled([
-        this.fdaClient.search(classIParams, `${requestId}-class1`),
-        this.fdaClient.search(classIIParams, `${requestId}-class2`),
-        this.fdaClient.search(classIIIParams, `${requestId}-class3`)
-      ]);
-
-      const classIData = classIRes.status === 'fulfilled' ? classIRes.value : null;
-      const classIIData = classIIRes.status === 'fulfilled' ? classIIRes.value : null;
-      const classIIIData = classIIIRes.status === 'fulfilled' ? classIIIRes.value : null;
-
-      // If all three upstream requests failed, surface an error rather than reporting zero recalls
-      if (!classIData && !classIIData && !classIIIData) {
-        const firstReason =
-          (classIRes.status === 'rejected' && classIRes.reason) ||
-          (classIIRes.status === 'rejected' && classIIRes.reason) ||
-          (classIIIRes.status === 'rejected' && classIIIRes.reason);
-        throw firstReason instanceof Error ? firstReason : new Error('All FDA recall API requests failed');
+      const classes = [
+        { label: 'Class I', limit: 15 },
+        { label: 'Class II', limit: 20 },
+        { label: 'Class III', limit: 10 },
+      ];
+      const responses = await Promise.allSettled(classes.map(({ label, limit }, index) =>
+        this.fdaClient.search({
+          method: 'lookup_drug', search_type: 'recalls', limit,
+          search_term: `status:"Ongoing" AND classification:"${label}"`,
+        }, `${requestId}-class${index + 1}`)
+      ));
+      if (responses.every(response => response.status === 'rejected')) {
+        const reason = responses.find(response => response.reason)?.reason;
+        throw reason instanceof Error ? reason : new Error('All FDA recall API requests failed');
       }
 
-      const classIRecalls = (classIData?.results || []).map((r) =>
-        mapRecallRecord(r as FdaRecallRecord, 'Class I')
-      );
-      const classIIRecalls = (classIIData?.results || []).map((r) =>
-        mapRecallRecord(r as FdaRecallRecord, 'Class II')
-      );
-      const classIIIRecalls = (classIIIData?.results || []).map((r) =>
-        mapRecallRecord(r as FdaRecallRecord, 'Class III')
-      );
-
-      const classITotal = classIData ? (classIData.metadata?.total ?? classIRecalls.length) : null;
-      const classIITotal = classIIData ? (classIIData.metadata?.total ?? classIIRecalls.length) : null;
-      const classIIITotal = classIIIData ? (classIIIData.metadata?.total ?? classIIIRecalls.length) : null;
-
-      const partialFailure = classITotal === null || classIITotal === null || classIIITotal === null;
-      const knownOngoingDrugRecalls = (classITotal ?? 0) + (classIITotal ?? 0) + (classIIITotal ?? 0);
+      const groups = responses.map((response, index) => {
+        const page = response.status === 'fulfilled' ? response.value : null;
+        const rows = (page?.results ?? []).map(row => mapRecallRecord(row as FdaRecallRecord, classes[index].label));
+        const total = page ? page.metadata?.total ?? rows.length : null;
+        return {
+          rows, outcome: page ? 'success' : 'failed',
+          summary: { status: page ? 'ok' : 'failed', total, returned: page ? rows.length : null },
+        };
+      });
+      const [first, second, third] = groups;
+      const partialFailure = groups.some(group => group.summary.total === null);
+      const knownOngoingDrugRecalls = groups.reduce((sum, group) => sum + (group.summary.total ?? 0), 0);
       const totalOngoingDrugRecalls = partialFailure ? null : knownOngoingDrugRecalls;
 
       const activeRecalls = {
@@ -124,39 +72,25 @@ export class ActiveRecallsResource extends BaseResource {
         partialFailure,
         totalOngoingDrugRecalls,
         ...(partialFailure ? { knownOngoingDrugRecallsFromSucceededClasses: knownOngoingDrugRecalls } : {}),
-        classificationSummary: {
-          classI: { status: classIData ? 'ok' : 'failed', total: classITotal, returned: classIData ? classIRecalls.length : null },
-          classII: { status: classIIData ? 'ok' : 'failed', total: classIITotal, returned: classIIData ? classIIRecalls.length : null },
-          classIII: { status: classIIIData ? 'ok' : 'failed', total: classIIITotal, returned: classIIIData ? classIIIRecalls.length : null }
-        },
-        criticalRecalls: classIRecalls,
-        classIIRecallsSample: classIIRecalls,
-        classIIIRecallsSample: classIIIRecalls,
+        classificationSummary: { classI: first.summary, classII: second.summary, classIII: third.summary },
+        criticalRecalls: first.rows,
+        classIIRecallsSample: second.rows,
+        classIIIRecallsSample: third.rows,
         metadata: {
           dataSource: 'FDA OpenFDA API - Drug Enforcement Database (/drug/enforcement.json)',
           filterApplied: 'status:"Ongoing"',
           coverage: 'FDA-regulated drug products only (devices, biologics, and food are not queried by this resource)',
           apiCallsUsed: {
-            classIRecalls: classIData ? 'success' : 'failed',
-            classIIRecalls: classIIData ? 'success' : 'failed',
-            classIIIRecalls: classIIIData ? 'success' : 'failed'
+            classIRecalls: first.outcome,
+            classIIRecalls: second.outcome,
+            classIIIRecalls: third.outcome
           }
         }
       };
 
-      const serialized = JSON.stringify(activeRecalls);
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: activeRecalls.reportGenerated,
-          dataFreshness: partialFailure ? 'partial' : 'real-time',
-          contentSize: serialized.length,
-          classIRecalls: classITotal,
-          totalRecalls: totalOngoingDrugRecalls
-        }
-      };
+      return compactReport(this, activeRecalls, partialFailure ? 'partial' : 'real-time', {
+        classIRecalls: first.summary.total, totalRecalls: totalOngoingDrugRecalls,
+      }, activeRecalls.reportGenerated);
     } catch (error) {
       logger.error('Failed to generate active recalls resource', error as Error, {
         component: 'ACTIVE_RECALLS_RESOURCE'
@@ -168,18 +102,7 @@ export class ActiveRecallsResource extends BaseResource {
         timestamp: new Date().toISOString(),
         fallbackRecommendation: 'Check FDA recall database directly'
       };
-      const serialized = JSON.stringify(errorResponse);
-
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: errorResponse.timestamp,
-          dataFreshness: 'error',
-          contentSize: serialized.length
-        }
-      };
+      return compactReport(this, errorResponse, 'error', {}, errorResponse.timestamp);
     }
   }
 }

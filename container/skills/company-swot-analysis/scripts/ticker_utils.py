@@ -28,130 +28,43 @@ CONSONANTS_NO_Y = 'BCDFGHJKLMNPQRSTVWXZ'  # Y often treated as vowel in tickers
 # ============================================================================
 
 def generate_ticker_guesses(company_name: str) -> List[str]:
-    """
-    Generate plausible ticker guesses from company name.
-
-    Uses multiple heuristics based on common ticker patterns:
-    - First word as-is
-    - First N letters
-    - Consonant-based patterns (SNDX from Syndax)
-    - Initials for multi-word names (BMY from Bristol Myers)
-    - Biotech patterns (NBIX, RLAY)
-
-    Args:
-        company_name: Full company name
-
-    Returns:
-        List of unique ticker guesses in priority order
-    """
-    guesses = []
-    original_name = company_name.upper().strip()
-    name = original_name
-
-    # Remove common suffixes (but keep original for multi-word logic later)
+    original = company_name.upper().strip()
+    name = original
     for suffix in COMPANY_SUFFIXES:
         name = name.replace(suffix.upper(), '')
-    name = name.strip()
+    words = name.strip().split()
+    if not words:
+        return []
+    first = words[0]
+    guesses = [first, first[:4]]
 
-    first_word = name.split()[0] if ' ' in name else name
+    def consonants(text, alphabet=CONSONANTS):
+        return ''.join(c for c in text if c in alphabet)
 
-    # Guess 1: First word as-is (common for single-word companies)
-    guesses.append(first_word)
+    def add(value):
+        if len(value) >= 3:
+            guesses.append(value[:4])
 
-    # Guess 2: First 4 letters of first word (common pattern)
-    if len(first_word) >= 4:
-        guesses.append(first_word[:4])
-
-    # Guess 3: First letter + consonants (e.g., "Syndax" -> "SNDX", "Bicycle" -> "BCYC")
-    # Try both with and without Y as consonant
-    if first_word:
-        # Version treating Y as consonant
-        first_plus_consonants = first_word[0] + ''.join(c for c in first_word[1:] if c in CONSONANTS)
-        if len(first_plus_consonants) >= 3:
-            guesses.append(first_plus_consonants[:4])
-        # Version treating Y as vowel (common in biotech tickers like SNDX from Syndax)
-        first_plus_consonants_no_y = first_word[0] + ''.join(c for c in first_word[1:] if c in CONSONANTS_NO_Y)
-        if len(first_plus_consonants_no_y) >= 3:
-            guesses.append(first_plus_consonants_no_y[:4])
-
-    # Guess 4: Remove vowels from middle, keep first and last char
-    # e.g., "ARCUS" -> "ARCS"
-    if len(first_word) >= 4:
-        middle = first_word[1:-1]
-        middle_no_vowels = ''.join(c for c in middle if c in CONSONANTS)
-        result = first_word[0] + middle_no_vowels + first_word[-1]
-        if len(result) >= 3:
-            guesses.append(result[:4])
-
-        # Also try removing first vowel entirely (ARCUS -> RCUS)
-        if first_word[0] in VOWELS:
-            no_first_vowel = first_word[1:]
-            if len(no_first_vowel) >= 3:
-                guesses.append(no_first_vowel[:4])
-
-    # Guess 5: Consonants only
-    consonants = ''.join(c for c in first_word if c in CONSONANTS)
-    if len(consonants) >= 3:
-        guesses.append(consonants[:4])
-
-    # Guess 6: First 3 letters (less common but worth trying)
-    if len(first_word) >= 3:
-        guesses.append(first_word[:3])
-
-    # Guess 7: Initials if multi-word (e.g., "Bristol Myers" -> "BMY")
-    if ' ' in name:
-        words = name.split()
-        initials = ''.join(w[0] for w in words if w)
-        if len(initials) >= 2:
-            guesses.append(initials)
-
-    # Guess 8: For multi-word biotech names, try first letter + second word initial + IX/X pattern
-    # Common biotech pattern: Neurocrine Biosciences -> NBIX, Ultragenyx -> RARE
-    # Use original_name to preserve multi-word structure before suffix removal
-    if ' ' in original_name:
-        original_words = original_name.split()
-        if len(original_words) >= 2:
-            # First letter of first word + first letter of second + common suffixes
-            prefix = original_words[0][0] + original_words[1][0]
-            guesses.append(prefix + 'IX')  # NBIX pattern
-            guesses.append(prefix + 'X')   # NBX pattern
-            guesses.append(prefix + 'I')   # NBI pattern
-
-    # Guess 9: First word + first letter of second word (e.g., "Relay Therapeutics" -> "RLAY")
-    if ' ' in original_name:
-        original_words = original_name.split()
-        if len(original_words) >= 2:
-            # Try first 3 letters + first letter of second word
-            first_part = original_words[0][:3] if len(original_words[0]) >= 3 else original_words[0]
-            second_initial = original_words[1][0]
-            guesses.append(first_part + second_initial)
-
-    # Guess 10: First 2 letters + last 2 letters of first word
-    # e.g., "Syndax" -> "SNDX" (already covered), but try "SYAX"
-    if len(first_word) >= 4:
-        guesses.append(first_word[:2] + first_word[-2:])
-
-    # Guess 11: First letter + key consonants from middle + last letter
-    # e.g., "Sarepta" -> "SRPT"
-    if len(first_word) >= 5:
-        middle_consonants = ''.join(c for c in first_word[1:-1] if c in CONSONANTS)[:2]
-        if middle_consonants:
-            guesses.append(first_word[0] + middle_consonants + first_word[-1])
-
-    # Guess 12: First 4 consonants from first word (common for biotech)
-    first_consonants = ''.join(c for c in first_word if c in CONSONANTS)[:4]
-    if len(first_consonants) >= 3 and first_consonants not in guesses:
-        guesses.append(first_consonants)
-
-    # Remove duplicates while preserving order
-    seen = set()
-    unique_guesses = []
-    for g in guesses:
-        if g not in seen and len(g) >= 2:
-            seen.add(g)
-            unique_guesses.append(g)
-
-    return unique_guesses
+    for alphabet in (CONSONANTS, CONSONANTS_NO_Y):
+        add(first[0] + consonants(first[1:], alphabet))
+    middle = consonants(first[1:-1])
+    if len(first) >= 4:
+        add(first[0] + middle + first[-1])
+        if first[0] in VOWELS:
+            add(first[1:])
+    add(consonants(first))
+    add(first[:3])
+    guesses.append(''.join(word[0] for word in words))
+    parts = original.split()
+    if len(parts) >= 2:
+        initials = parts[0][0] + parts[1][0]
+        guesses.extend(initials + ending for ending in ('IX', 'X', 'I'))
+        guesses.append(parts[0][:3] + parts[1][0])
+    if len(first) >= 4:
+        guesses.append(first[:2] + first[-2:])
+    if len(first) >= 5 and middle:
+        guesses.append(first[0] + middle[:2] + first[-1])
+    return list(dict.fromkeys(symbol for symbol in guesses if len(symbol) >= 2))
 
 
 def find_ticker(company_name: str,

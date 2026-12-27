@@ -1,25 +1,23 @@
-/**
- * Container runtime abstraction for NanoClaw.
- * All runtime-specific logic lives here so swapping runtimes means changing one file.
- */
 import { execSync } from 'child_process';
-
 import { logger } from './logger.js';
 
-/** The container runtime binary name. */
 export const CONTAINER_RUNTIME_BIN = 'container';
-
-/** Returns CLI args for a readonly bind mount. */
-export function readonlyMountArgs(hostPath: string, containerPath: string): string[] {
-  return ['--mount', `type=bind,source=${hostPath},target=${containerPath},readonly`];
+export function readonlyMountArgs(
+  hostPath: string,
+  containerPath: string,
+): string[] {
+  return [
+    '--mount',
+    `type=bind,source=${hostPath},target=${containerPath},readonly`,
+  ];
 }
 
-/** Returns the shell command to stop a container by name. */
-export function stopContainer(name: string): string {
-  return `${CONTAINER_RUNTIME_BIN} stop ${name}`;
+export function stopContainer(name: string) {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name))
+    throw new Error('Invalid container name');
+  return CONTAINER_RUNTIME_BIN + ' stop ' + name;
 }
 
-/** Ensure the container runtime is running, starting it if needed. */
 export function ensureContainerRuntimeRunning(): void {
   try {
     execSync(`${CONTAINER_RUNTIME_BIN} system status`, { stdio: 'pipe' });
@@ -27,7 +25,10 @@ export function ensureContainerRuntimeRunning(): void {
   } catch {
     logger.info('Starting container runtime...');
     try {
-      execSync(`${CONTAINER_RUNTIME_BIN} system start`, { stdio: 'pipe', timeout: 30000 });
+      execSync(`${CONTAINER_RUNTIME_BIN} system start`, {
+        stdio: 'pipe',
+        timeout: 30000,
+      });
       logger.info('Container runtime started');
     } catch (err) {
       logger.error({ err }, 'Failed to start container runtime');
@@ -60,25 +61,31 @@ export function ensureContainerRuntimeRunning(): void {
   }
 }
 
-/** Kill orphaned NanoClaw containers from previous runs. */
-export function cleanupOrphans(): void {
+export function cleanupOrphans() {
   try {
-    const output = execSync(`${CONTAINER_RUNTIME_BIN} ls --format json`, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      encoding: 'utf-8',
+    const output = execSync(CONTAINER_RUNTIME_BIN + ' ls --format json', {
+      encoding: 'utf8',
     });
-    const containers: { status: string; configuration: { id: string } }[] = JSON.parse(output || '[]');
-    const orphans = containers
-      .filter((c) => c.status === 'running' && c.configuration.id.startsWith('nanoclaw-'))
-      .map((c) => c.configuration.id);
-    for (const name of orphans) {
+    const containers: Array<{
+      status: string;
+      configuration?: { id?: string };
+    }> = JSON.parse(output || '[]');
+    const names = containers.flatMap(({ status, configuration }) => {
+      const id = configuration?.id;
+      return status === 'running' && id?.startsWith('nanoclaw-') ? [id] : [];
+    });
+    for (const name of names) {
       try {
         execSync(stopContainer(name), { stdio: 'pipe' });
-      } catch { /* already stopped */ }
+      } catch (err) {
+        logger.debug({ name, err }, 'Container stop did not complete');
+      }
     }
-    if (orphans.length > 0) {
-      logger.info({ count: orphans.length, names: orphans }, 'Stopped orphaned containers');
-    }
+    if (names.length)
+      logger.info(
+        { count: names.length, names },
+        'Stopped orphaned containers',
+      );
   } catch (err) {
     logger.warn({ err }, 'Failed to clean up orphaned containers');
   }

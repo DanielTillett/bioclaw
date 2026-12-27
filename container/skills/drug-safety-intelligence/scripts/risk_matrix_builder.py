@@ -361,6 +361,34 @@ def _get_monitoring_recommendation(
     return "Standard monitoring per prescribing information"
 
 
+def _evidence():
+    return {
+        'sources': [], 'in_label': False, 'is_bbw': False, 'trial_signal': False,
+        'literature_count': 0, 'faers_count': 0, 'class_effect': False,
+        'drugs_affected': set(), 'details': [], 'display_name': '',
+    }
+
+
+def _merge_evidence(target, donor):
+    for key in ('in_label', 'is_bbw', 'trial_signal', 'class_effect'):
+        target[key] |= donor[key]
+    for key in ('literature_count', 'faers_count'):
+        target[key] += donor[key]
+    target['drugs_affected'].update(donor['drugs_affected'])
+    target['sources'].extend(donor['sources'])
+    target['details'].extend(donor['details'])
+
+
+def _combine_related(events, matches):
+    # Merge shortest names first. The first longer match retains its display name.
+    keys = sorted(events, key=len)
+    for index, name in enumerate(keys):
+        for other in keys[index + 1:]:
+            if matches(name, other):
+                _merge_evidence(events[other], events.pop(name))
+                break
+
+
 def build_risk_matrix(
     label_data: Dict = None,
     trial_signals: Dict = None,
@@ -405,19 +433,7 @@ def build_risk_matrix(
     if not dynamic_noise and label_data:
         dynamic_noise = label_data.get('dynamic_noise', set())
 
-    # Collect all adverse events with evidence
-    event_evidence = defaultdict(lambda: {
-        'sources': [],
-        'in_label': False,
-        'is_bbw': False,
-        'trial_signal': False,
-        'literature_count': 0,
-        'faers_count': 0,
-        'class_effect': False,
-        'drugs_affected': set(),
-        'details': [],
-    })
-
+    event_evidence = defaultdict(_evidence)
     # 1. Label data
     if label_data:
         for effect in label_data.get('class_effects', []):
@@ -431,26 +447,15 @@ def build_risk_matrix(
 
         for drug_label in label_data.get('drug_labels', []):
             drug_name = drug_label.get('drug_name', '')
-            for warning in drug_label.get('boxed_warnings', []):
-                if warning:
-                    ev = event_evidence[warning.lower()[:80]]
-                    ev['is_bbw'] = True
-                    ev['in_label'] = True
-                    ev['sources'].append(f'BBW ({drug_name})')
-                    ev['drugs_affected'].add(drug_name)
-            for warning in drug_label.get('warnings_precautions', []):
-                if warning:
-                    ev = event_evidence[warning.lower()[:80]]
-                    ev['in_label'] = True
-                    ev['sources'].append(f'W&P ({drug_name})')
-                    ev['drugs_affected'].add(drug_name)
-            for ar in drug_label.get('adverse_reactions', []):
-                if ar:
-                    ev = event_evidence[ar.lower()[:80]]
-                    ev['in_label'] = True
-                    ev['sources'].append(f'AR ({drug_name})')
-                    ev['drugs_affected'].add(drug_name)
-
+            for section, tag in (('boxed_warnings', 'BBW'), ('warnings_precautions', 'W&P'),
+                                 ('adverse_reactions', 'AR')):
+                for warning in drug_label.get(section, []):
+                    if warning:
+                        ev = event_evidence[warning.lower()[:80]]
+                        ev['in_label'] = True
+                        ev['is_bbw'] |= tag == 'BBW'
+                        ev['sources'].append(f'{tag} ({drug_name})')
+                        ev['drugs_affected'].add(drug_name)
     # 2. Trial signals
     if trial_signals:
         for signal in trial_signals.get('safety_signals', []):
@@ -484,97 +489,22 @@ def build_risk_matrix(
                 ev = event_evidence[phenotype.lower()[:80]]
                 ev['sources'].append('KO phenotype (OpenTargets)')
 
-    # 5. Deduplicate events using canonical keys
-    deduped_evidence = defaultdict(lambda: {
-        'sources': [],
-        'in_label': False,
-        'is_bbw': False,
-        'trial_signal': False,
-        'literature_count': 0,
-        'faers_count': 0,
-        'class_effect': False,
-        'drugs_affected': set(),
-        'details': [],
-        'display_name': '',
-    })
-
-    for event_name, ev_data in event_evidence.items():
-        if not _is_valid_event_name(event_name, dynamic_noise):
-            continue
-        canonical = _normalize_event_key(event_name, canonical_map, faers_terms)
-        merged = deduped_evidence[canonical]
-        merged['sources'].extend(ev_data['sources'])
-        merged['in_label'] = merged['in_label'] or ev_data['in_label']
-        merged['is_bbw'] = merged['is_bbw'] or ev_data['is_bbw']
-        merged['trial_signal'] = merged['trial_signal'] or ev_data['trial_signal']
-        merged['literature_count'] += ev_data['literature_count']
-        merged['faers_count'] += ev_data['faers_count']
-        merged['class_effect'] = merged['class_effect'] or ev_data['class_effect']
-        merged['drugs_affected'].update(ev_data['drugs_affected'])
-        merged['details'].extend(ev_data['details'])
-        # Clean display name: strip trailing single chars (e.g., "Hemorrhage F")
-        clean_name = re.sub(r'\s+[a-z]$', '', event_name)
-        if not merged['display_name'] or len(clean_name) > len(merged['display_name']):
-            merged['display_name'] = clean_name
-
-    # 6. Word-subset dedup — merge "second malignancies" into "second primary malignancies"
-    keys_to_merge = []
-    all_keys = sorted(deduped_evidence.keys(), key=len)  # shortest first
-    for i, short_key in enumerate(all_keys):
-        short_words = set(short_key.split())
-        if len(short_words) < 2:
-            continue  # Don't merge single-word keys into longer ones
-        for long_key in all_keys[i + 1:]:
-            long_words = set(long_key.split())
-            # Merge if all words in short key appear in long key
-            if short_words.issubset(long_words):
-                keys_to_merge.append((short_key, long_key))
-    for short_key, long_key in keys_to_merge:
-        if short_key in deduped_evidence and long_key in deduped_evidence:
-            merged = deduped_evidence[long_key]
-            donor = deduped_evidence[short_key]
-            merged['sources'].extend(donor['sources'])
-            merged['in_label'] = merged['in_label'] or donor['in_label']
-            merged['is_bbw'] = merged['is_bbw'] or donor['is_bbw']
-            merged['trial_signal'] = merged['trial_signal'] or donor['trial_signal']
-            merged['literature_count'] += donor['literature_count']
-            merged['faers_count'] += donor['faers_count']
-            merged['class_effect'] = merged['class_effect'] or donor['class_effect']
-            merged['drugs_affected'].update(donor['drugs_affected'])
-            merged['details'].extend(donor['details'])
-            del deduped_evidence[short_key]
-
-    # 7. Pairwise fuzzy dedup — catches typos between collected terms
-    #    (e.g., "cardiac arrythmias" vs "cardiac arrhythmias" when neither is in FAERS)
     from difflib import SequenceMatcher
-    fuzzy_merges = []
-    all_dedup_keys = sorted(deduped_evidence.keys(), key=len)
-    for i, key_a in enumerate(all_dedup_keys):
-        if key_a not in deduped_evidence:
-            continue
-        for key_b in all_dedup_keys[i + 1:]:
-            if key_b not in deduped_evidence:
-                continue
-            if abs(len(key_a) - len(key_b)) > 3:
-                continue  # Skip pairs with very different lengths
-            ratio = SequenceMatcher(None, key_a, key_b).ratio()
-            if ratio >= 0.85:
-                fuzzy_merges.append((key_a, key_b))
-    for shorter, longer in fuzzy_merges:
-        if shorter in deduped_evidence and longer in deduped_evidence:
-            merged = deduped_evidence[longer]
-            donor = deduped_evidence[shorter]
-            merged['sources'].extend(donor['sources'])
-            merged['in_label'] = merged['in_label'] or donor['in_label']
-            merged['is_bbw'] = merged['is_bbw'] or donor['is_bbw']
-            merged['trial_signal'] = merged['trial_signal'] or donor['trial_signal']
-            merged['literature_count'] += donor['literature_count']
-            merged['faers_count'] += donor['faers_count']
-            merged['class_effect'] = merged['class_effect'] or donor['class_effect']
-            merged['drugs_affected'].update(donor['drugs_affected'])
-            merged['details'].extend(donor['details'])
-            del deduped_evidence[shorter]
 
+    deduped_evidence = defaultdict(_evidence)
+    for name, evidence in event_evidence.items():
+        if not _is_valid_event_name(name, dynamic_noise):
+            continue
+        key = _normalize_event_key(name, canonical_map, faers_terms)
+        merged = deduped_evidence[key]
+        _merge_evidence(merged, evidence)
+        display = re.sub(r'\s+[a-z]$', '', name)
+        if len(display) > len(merged['display_name']):
+            merged['display_name'] = display
+
+    words = {key: set(key.split()) for key in deduped_evidence}
+    _combine_related(deduped_evidence, lambda a, b: len(words[a]) >= 2 and words[a] <= words[b])
+    _combine_related(deduped_evidence, lambda a, b: len(b) - len(a) <= 3 and SequenceMatcher(None, a, b).ratio() >= 0.85)
     # Build scored risk entries
     risks = []
     for canonical_key, evidence in deduped_evidence.items():

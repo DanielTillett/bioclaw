@@ -1,7 +1,3 @@
-/**
- * Prompt registry and management for FDA MCP Server
- */
-
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { BasePrompt } from './base.js';
 import { DrugSafetyPrompt } from './drug-safety.js';
@@ -11,7 +7,8 @@ import { SupplyChainPrompt } from './supply-chain.js';
 import { RegulatoryIntelPrompt } from './regulatory-intel.js';
 import { WeeklyMonitoringPrompt } from './weekly-monitoring.js';
 import { MarketIntelPrompt } from './market-intel.js';
-import { logger } from '../logging/index.js';
+import { Registry } from '../utils/registry.js';
+import { settingsManager } from '../config/settings.js';
 
 export interface PromptRegistry {
   prompts: Map<string, BasePrompt>;
@@ -21,206 +18,25 @@ export interface PromptRegistry {
   clearCaches(requestId?: string): void;
 }
 
-export class FdaPromptRegistry implements PromptRegistry {
-  public prompts: Map<string, BasePrompt>;
+export class FdaPromptRegistry extends Registry<BasePrompt> implements PromptRegistry {
+  readonly prompts = this.entries;
 
   constructor() {
-    this.prompts = new Map();
-    this.initializePrompts();
-  }
-
-  private initializePrompts(): void {
-    // Register all available prompts
-    const drugSafetyPrompt = new DrugSafetyPrompt();
-    const competitiveIntelPrompt = new CompetitiveIntelPrompt();
-    const genericCompetitionPrompt = new GenericCompetitionPrompt();
-    const supplyChainPrompt = new SupplyChainPrompt();
-    const regulatoryIntelPrompt = new RegulatoryIntelPrompt();
-    const weeklyMonitoringPrompt = new WeeklyMonitoringPrompt();
-    const marketIntelPrompt = new MarketIntelPrompt();
-
-    this.register(drugSafetyPrompt);
-    this.register(competitiveIntelPrompt);
-    this.register(genericCompetitionPrompt);
-    this.register(supplyChainPrompt);
-    this.register(regulatoryIntelPrompt);
-    this.register(weeklyMonitoringPrompt);
-    this.register(marketIntelPrompt);
-
-    logger.info('Prompt registry initialized', {
-      promptCount: this.prompts.size,
-      prompts: Array.from(this.prompts.keys())
-    }, {
-      component: 'PROMPT_REGISTRY'
-    });
-  }
-
-  public register(prompt: BasePrompt): void {
-    const promptName = prompt.getName();
-
-    if (this.prompts.has(promptName)) {
-      logger.warn(`Prompt ${promptName} is already registered, overwriting`, {
-        promptName
-      }, {
-        component: 'PROMPT_REGISTRY'
-      });
-    }
-
-    this.prompts.set(promptName, prompt);
-
-    logger.debug('Prompt registered', {
-      promptName,
-      description: prompt.getDescription()
-    }, {
-      component: 'PROMPT_REGISTRY'
-    });
-  }
-
-  public registerAll(server: McpServer): void {
-    const registeredPrompts: string[] = [];
-    const failedPrompts: string[] = [];
-
-    for (const [name, prompt] of this.prompts) {
-      try {
-        prompt.register(server);
-        registeredPrompts.push(name);
-
-        logger.debug('Prompt registered with MCP server', {
-          promptName: name
-        }, {
-          component: 'PROMPT_REGISTRY'
-        });
-      } catch (error) {
-        failedPrompts.push(name);
-
-        logger.error(`Failed to register prompt ${name}`, error as Error, {
-          component: 'PROMPT_REGISTRY',
-          operation: 'registerAll'
-        });
-      }
-    }
-
-    logger.info('Prompts registration completed', {
-      registered: registeredPrompts,
-      failed: failedPrompts,
-      totalCount: this.prompts.size
-    }, {
-      component: 'PROMPT_REGISTRY'
-    });
-
-    if (failedPrompts.length > 0) {
-      throw new Error(`Failed to register prompts: ${failedPrompts.join(', ')}`);
-    }
-  }
-
-  public get(name: string): BasePrompt | undefined {
-    return this.prompts.get(name);
-  }
-
-  public clearCaches(requestId?: string): void {
-    let clearedCount = 0;
-
-    for (const [name, prompt] of this.prompts) {
-      try {
-        // Clear cache if prompt supports it
-        if ('clearCache' in prompt && typeof prompt.clearCache === 'function') {
-          prompt.clearCache(requestId);
-          clearedCount++;
-        }
-      } catch (error) {
-        logger.error(`Failed to clear cache for prompt ${name}`, error as Error, {
-          component: 'PROMPT_REGISTRY',
-          requestId,
-          operation: 'clearCaches'
-        });
-      }
-    }
-
-    logger.info('Prompt caches cleared', {
-      clearedCount,
-      totalPrompts: this.prompts.size
-    }, {
-      component: 'PROMPT_REGISTRY',
-      requestId
-    });
-  }
-
-  public dispose(): void {
-    // Clean up resources
-    for (const [name, prompt] of this.prompts) {
-      try {
-        // Call dispose if prompt supports it
-        if ('dispose' in prompt && typeof prompt.dispose === 'function') {
-          prompt.dispose();
-        }
-      } catch (error) {
-        logger.error(`Failed to dispose prompt ${name}`, error as Error, {
-          component: 'PROMPT_REGISTRY',
-          operation: 'dispose'
-        });
-      }
-    }
-
-    this.prompts.clear();
-
-    logger.info('Prompt registry disposed', {}, {
-      component: 'PROMPT_REGISTRY'
-    });
+    super([
+      new DrugSafetyPrompt(),
+      new CompetitiveIntelPrompt(),
+      new GenericCompetitionPrompt(),
+      new SupplyChainPrompt(),
+      new RegulatoryIntelPrompt(),
+      new WeeklyMonitoringPrompt(),
+      new MarketIntelPrompt()
+    ]);
   }
 }
 
-// Create singleton instance
 export const promptRegistry = new FdaPromptRegistry();
+export { BasePrompt, DrugSafetyPrompt, CompetitiveIntelPrompt, GenericCompetitionPrompt, SupplyChainPrompt, RegulatoryIntelPrompt, WeeklyMonitoringPrompt, MarketIntelPrompt };
 
-// Export prompt classes for direct use
-export { DrugSafetyPrompt } from './drug-safety.js';
-export { CompetitiveIntelPrompt } from './competitive-intel.js';
-export { GenericCompetitionPrompt } from './generic-competition.js';
-export { SupplyChainPrompt } from './supply-chain.js';
-export { RegulatoryIntelPrompt } from './regulatory-intel.js';
-export { WeeklyMonitoringPrompt } from './weekly-monitoring.js';
-export { MarketIntelPrompt } from './market-intel.js';
-export { BasePrompt } from './base.js';
-
-// Utility functions
-export async function registerDefaultPrompts(server: McpServer): Promise<void> {
-  try {
-    // Import settings manager (done here to avoid circular dependencies)
-    const { settingsManager } = await import('../config/settings.js');
-    const settings = settingsManager.getSettings();
-
-    if (!settings.features.prompts.enabled) {
-      logger.info('Prompts are disabled in configuration', {}, {
-        component: 'PROMPT_REGISTRY'
-      });
-      return;
-    }
-
-    const enabledPrompts = settingsManager.getEnabledPrompts();
-    logger.info('Registering enabled prompts', {
-      enabledPrompts: enabledPrompts,
-      totalAvailable: promptRegistry.prompts.size
-    }, {
-      component: 'PROMPT_REGISTRY'
-    });
-
-    // Create a temporary registry with only enabled prompts
-    const tempRegistry = new FdaPromptRegistry();
-    tempRegistry.prompts.clear(); // Clear all prompts
-
-    // Register only enabled prompts
-    for (const [name, prompt] of promptRegistry.prompts) {
-      if (enabledPrompts.includes(name)) {
-        tempRegistry.register(prompt);
-      }
-    }
-
-    // Register the filtered prompts with the server
-    tempRegistry.registerAll(server);
-  } catch (error) {
-    logger.error('Failed to load settings for prompts, registering all prompts', error as Error, {
-      component: 'PROMPT_REGISTRY'
-    });
-    promptRegistry.registerAll(server);
-  }
+export async function registerDefaultPrompts(server: McpServer) {
+  promptRegistry.registerAll(server, settingsManager.getEnabledPrompts());
 }

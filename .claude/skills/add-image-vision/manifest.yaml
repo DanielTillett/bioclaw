@@ -1,7 +1,10 @@
 skill: add-image-vision
 version: 1.1.0
-description: "Add image vision to NanoClaw agents via WhatsApp image attachments"
-core_version: 1.2.8
+description: "Verify BioClaw’s built-in WhatsApp image handling"
+core_version: 1.2.10
+built_in: true
+# BioClaw supplies these files and dependencies. Keep the original NanoClaw
+# template inventory for reference. Only the local checks below run on apply.
 adds:
   - src/image.ts
   - src/image.test.ts
@@ -17,4 +20,9 @@ structured:
   env_additions: []
 conflicts: []
 depends: []
-test: "npx vitest run --config vitest.skills.config.ts .claude/skills/add-image-vision/tests/image-vision.test.ts"
+post_apply:
+  - grep -Fq parseImageReferences src/index.ts
+  - grep -Fq imageAttachments src/container-runner.ts
+  - grep -Fq imageAttachments container/agent-runner/src/index.ts
+  - node node_modules/vitest/vitest.mjs run src/image.test.ts src/channels/whatsapp.test.ts
+test: "node node_modules/vitest/vitest.mjs run --config vitest.skills.config.ts .claude/skills/add-image-vision/tests/image-vision.test.ts"

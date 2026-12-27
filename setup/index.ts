@@ -1,60 +1,45 @@
-/**
- * Setup CLI entry point.
- * Usage: npx tsx setup/index.ts --step <name> [args...]
- */
 import { logger } from '../src/logger.js';
 import { emitStatus } from './status.js';
 
-const STEPS: Record<
-  string,
-  () => Promise<{ run: (args: string[]) => Promise<void> }>
-> = {
-  environment: () => import('./environment.js'),
-  channels: () => import('./channels.js'),
-  container: () => import('./container.js'),
-  'whatsapp-auth': () => import('./whatsapp-auth.js'),
-  groups: () => import('./groups.js'),
-  register: () => import('./register.js'),
-  mounts: () => import('./mounts.js'),
-  service: () => import('./service.js'),
-  verify: () => import('./verify.js'),
-};
+const steps = [
+  'environment',
+  'channels',
+  'container',
+  'whatsapp-auth',
+  'groups',
+  'register',
+  'mounts',
+  'service',
+  'verify',
+];
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const stepIdx = args.indexOf('--step');
-
-  if (stepIdx === -1 || !args[stepIdx + 1]) {
-    console.error(
-      `Usage: npx tsx setup/index.ts --step <${Object.keys(STEPS).join('|')}> [args...]`,
-    );
-    process.exit(1);
-  }
-
-  const stepName = args[stepIdx + 1];
-  const stepArgs = args.filter(
-    (a, i) => i !== stepIdx && i !== stepIdx + 1 && a !== '--',
-  );
-
-  const loader = STEPS[stepName];
-  if (!loader) {
-    console.error(`Unknown step: ${stepName}`);
-    console.error(`Available steps: ${Object.keys(STEPS).join(', ')}`);
-    process.exit(1);
+async function main(args: string[]): Promise<void> {
+  const index = args.indexOf('--step');
+  const step = index < 0 ? undefined : args.splice(index, 2)[1];
+  if (!step || !steps.includes(step)) {
+    if (step) {
+      console.error(`Unknown step: ${step}`);
+      console.error(`Available steps: ${steps.join(', ')}`);
+    } else {
+      console.error(
+        `Usage: npx tsx setup/index.ts --step <${steps.join('|')}> [args...]`,
+      );
+    }
+    process.exitCode = 1;
+    return;
   }
 
   try {
-    const mod = await loader();
-    await mod.run(stepArgs);
+    const { run } = await import(`./${step}.js`);
+    await run(args.filter((arg) => arg !== '--'));
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    logger.error({ err, step: stepName }, 'Setup step failed');
-    emitStatus(stepName.toUpperCase(), {
+    logger.error({ step, err }, 'Setup step failed');
+    emitStatus(step.toUpperCase(), {
       STATUS: 'failed',
-      ERROR: message,
+      ERROR: err instanceof Error ? err.message : String(err),
     });
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
-main();
+await main(process.argv.slice(2));

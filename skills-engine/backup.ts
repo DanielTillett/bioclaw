@@ -1,65 +1,58 @@
 import fs from 'fs';
 import path from 'path';
 
-import { BACKUP_DIR } from './constants.js';
+import { BACKUP_DIR, NANOCLAW_DIR, STATE_FILE } from './constants.js';
+import { copyFile, filesUnder, projectPath } from './fs-utils.js';
 
-const TOMBSTONE_SUFFIX = '.tombstone';
-
-function getBackupDir(): string {
-  return path.join(process.cwd(), BACKUP_DIR);
-}
+const tombstone = '.tombstone';
 
 export function createBackup(filePaths: string[]): void {
-  const backupDir = getBackupDir();
-  fs.mkdirSync(backupDir, { recursive: true });
-
-  for (const filePath of filePaths) {
-    const absPath = path.resolve(filePath);
-    const relativePath = path.relative(process.cwd(), absPath);
-    const backupPath = path.join(backupDir, relativePath);
-    fs.mkdirSync(path.dirname(backupPath), { recursive: true });
-
-    if (fs.existsSync(absPath)) {
-      fs.copyFileSync(absPath, backupPath);
-    } else {
-      // File doesn't exist yet — write a tombstone so restore can delete it
-      fs.writeFileSync(backupPath + TOMBSTONE_SUFFIX, '', 'utf-8');
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  for (const file of new Set(filePaths)) {
+    const relative = projectPath(file);
+    const destination = path.join(BACKUP_DIR, relative);
+    if (fs.existsSync(relative)) copyFile(relative, destination);
+    else {
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.writeFileSync(destination + tombstone, '');
     }
   }
 }
 
 export function restoreBackup(): void {
-  const backupDir = getBackupDir();
-  if (!fs.existsSync(backupDir)) return;
-
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.name.endsWith(TOMBSTONE_SUFFIX)) {
-        // Tombstone: delete the corresponding project file
-        const tombRelPath = path.relative(backupDir, fullPath);
-        const originalRelPath = tombRelPath.slice(0, -TOMBSTONE_SUFFIX.length);
-        const originalPath = path.join(process.cwd(), originalRelPath);
-        if (fs.existsSync(originalPath)) {
-          fs.unlinkSync(originalPath);
-        }
-      } else {
-        const relativePath = path.relative(backupDir, fullPath);
-        const originalPath = path.join(process.cwd(), relativePath);
-        fs.mkdirSync(path.dirname(originalPath), { recursive: true });
-        fs.copyFileSync(fullPath, originalPath);
-      }
+  for (const file of filesUnder(BACKUP_DIR)) {
+    if (file.endsWith(tombstone)) {
+      fs.rmSync(projectPath(file.slice(0, -tombstone.length)), { force: true });
+    } else {
+      copyFile(path.join(BACKUP_DIR, file), projectPath(file));
     }
-  };
-
-  walk(backupDir);
+  }
 }
 
 export function clearBackup(): void {
-  const backupDir = getBackupDir();
-  if (fs.existsSync(backupDir)) {
-    fs.rmSync(backupDir, { recursive: true, force: true });
+  fs.rmSync(BACKUP_DIR, { recursive: true, force: true });
+}
+
+// An unresolved merge leaves both the conflict markers and the backup intact.
+export async function withBackup<
+  T extends { success: boolean; backupPending?: boolean },
+>(files: string[], action: () => T | Promise<T>): Promise<T> {
+  if (filesUnder(BACKUP_DIR).length)
+    throw new Error('Backup pending. Resolve or restore it before continuing.');
+  try {
+    createBackup([...files, path.join(NANOCLAW_DIR, STATE_FILE)]);
+  } catch (error) {
+    clearBackup();
+    throw error;
+  }
+  let result: T | undefined;
+  try {
+    result = await action();
+    return result;
+  } finally {
+    if (!result?.backupPending) {
+      if (!result?.success) restoreBackup();
+      clearBackup();
+    }
   }
 }

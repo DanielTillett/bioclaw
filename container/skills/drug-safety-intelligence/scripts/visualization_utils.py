@@ -361,36 +361,17 @@ def generate_full_report(
             lines.append(f"  ... and {len(drugs) - 10} more")
     lines.append("")
 
-    # Risk Matrix (most important - goes first)
-    if risk_matrix:
-        lines.append(generate_risk_matrix_table(risk_matrix))
-        lines.append("")
-
-    # Target Biology
-    if target_biology and not target_biology.get('error'):
-        lines.append(generate_target_biology_section(target_biology))
-        lines.append("")
-
-    # Label Comparison
-    if label_data:
-        lines.append(generate_label_comparison_table(label_data))
-        lines.append("")
-
-    # Trial Signals
-    if trial_signals:
-        lines.append(generate_trial_signals_table(trial_signals))
-        lines.append("")
-
-    # Interactions
-    if interaction_data:
-        lines.append(generate_interaction_summary(interaction_data))
-        lines.append("")
-
-    # Literature
-    if literature_data:
-        lines.append(generate_literature_summary(literature_data))
-        lines.append("")
-
+    biology = target_biology if target_biology and not target_biology.get('error') else None
+    for data, render in (
+        (risk_matrix, generate_risk_matrix_table),
+        (biology, generate_target_biology_section),
+        (label_data, generate_label_comparison_table),
+        (trial_signals, generate_trial_signals_table),
+        (interaction_data, generate_interaction_summary),
+        (literature_data, generate_literature_summary),
+    ):
+        if data:
+            lines.extend([render(data), ""])
     # Epidemiology
     if epidemiology_data:
         bg_rates = epidemiology_data.get('background_rates', [])
@@ -414,18 +395,17 @@ def generate_full_report(
     sources = []
     if target_biology and not target_biology.get('error'):
         sources.append("OpenTargets (target biology, expression, KO phenotypes)")
-    if label_data and label_data.get('summary', {}).get('drugs_with_fda_labels', 0) > 0:
-        sources.append(f"FDA Labels ({label_data['summary']['drugs_with_fda_labels']} drugs)")
-    if label_data and label_data.get('summary', {}).get('drugs_with_ema_data', 0) > 0:
-        sources.append(f"EMA ({label_data['summary']['drugs_with_ema_data']} drugs)")
-    if trial_signals and trial_signals.get('summary', {}).get('total_terminated', 0) > 0:
-        sources.append(f"ClinicalTrials.gov ({trial_signals['summary']['total_terminated']} terminated trials)")
-    if literature_data and literature_data.get('summary', {}).get('total_articles', 0) > 0:
-        sources.append(f"PubMed ({literature_data['summary']['total_articles']} articles)")
-    if literature_data and literature_data.get('summary', {}).get('total_preprints', 0) > 0:
-        sources.append(f"bioRxiv ({literature_data['summary']['total_preprints']} preprints)")
-    if interaction_data and interaction_data.get('summary', {}).get('total_interactions', 0) > 0:
-        sources.append(f"DrugBank ({interaction_data['summary']['total_interactions']} DDIs)")
+    for data, field, label, unit in (
+        (label_data, 'drugs_with_fda_labels', 'FDA Labels', 'drugs'),
+        (label_data, 'drugs_with_ema_data', 'EMA', 'drugs'),
+        (trial_signals, 'total_terminated', 'ClinicalTrials.gov', 'terminated trials'),
+        (literature_data, 'total_articles', 'PubMed', 'articles'),
+        (literature_data, 'total_preprints', 'bioRxiv', 'preprints'),
+        (interaction_data, 'total_interactions', 'DrugBank', 'DDIs'),
+    ):
+        count = (data or {}).get('summary', {}).get(field, 0)
+        if count > 0:
+            sources.append(f"{label} ({count} {unit})")
     if epidemiology_data and epidemiology_data.get('summary', {}).get('events_contextualized', 0) > 0:
         sources.append("CDC PLACES, WHO Global Health Observatory")
 

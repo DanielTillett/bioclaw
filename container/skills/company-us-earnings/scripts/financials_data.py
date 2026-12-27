@@ -1,35 +1,37 @@
 """Map Financials MCP results to the US earnings report."""
 
 
+VALUATION_FIELDS = {
+    'current_price': 'price',
+    'previous_close': 'previousClose',
+    'day_change': 'change',
+    'day_change_pct': 'changePct',
+    'fifty_two_week_low': 'fiftyTwoWeekLow',
+    'fifty_two_week_high': 'fiftyTwoWeekHigh',
+    'fifty_day_avg': 'fiftyDayAverage',
+    'two_hundred_day_avg': 'twoHundredDayAverage',
+    'market_cap': 'marketCap',
+    'enterprise_value': 'enterpriseValue',
+    'shares_outstanding': 'sharesOutstanding',
+    'trailing_pe': 'trailingPE',
+    'forward_pe': 'forwardPE',
+    'peg_ratio': 'pegRatio',
+    'ev_ebitda': 'enterpriseToEbitda',
+    'ev_revenue': 'enterpriseToRevenue',
+    'trailing_eps': 'trailingEPS',
+    'forward_eps': 'forwardEPS',
+    'beta': 'beta',
+    'dividend_rate': 'dividendRate',
+    'payout_ratio': 'payoutPct',
+    'ex_dividend_date': 'exDividendDate',
+    'currency': 'currency',
+}
+
+
 def valuation(row):
     if not row.get('symbol') or row.get('error'):
         return {}
-    fields = {
-        'current_price': 'price',
-        'previous_close': 'previousClose',
-        'day_change': 'change',
-        'day_change_pct': 'changePct',
-        'fifty_two_week_low': 'fiftyTwoWeekLow',
-        'fifty_two_week_high': 'fiftyTwoWeekHigh',
-        'fifty_day_avg': 'fiftyDayAverage',
-        'two_hundred_day_avg': 'twoHundredDayAverage',
-        'market_cap': 'marketCap',
-        'enterprise_value': 'enterpriseValue',
-        'shares_outstanding': 'sharesOutstanding',
-        'trailing_pe': 'trailingPE',
-        'forward_pe': 'forwardPE',
-        'peg_ratio': 'pegRatio',
-        'ev_ebitda': 'enterpriseToEbitda',
-        'ev_revenue': 'enterpriseToRevenue',
-        'trailing_eps': 'trailingEPS',
-        'forward_eps': 'forwardEPS',
-        'beta': 'beta',
-        'dividend_rate': 'dividendRate',
-        'payout_ratio': 'payoutPct',
-        'ex_dividend_date': 'exDividendDate',
-        'currency': 'currency',
-    }
-    result = {name: row.get(field) for name, field in fields.items()}
+    result = {name: row.get(field) for name, field in VALUATION_FIELDS.items()}
     if row.get('dividendYieldPct') is not None:
         result['dividend_yield'] = row['dividendYieldPct'] / 100
     if (
@@ -87,23 +89,21 @@ def peer_value(row):
 
 
 def peers(data):
+    def percent(value):
+        return None if value is None else f'{value:.2f}%'
+
     target = data.get('target') or {}
     rows = data.get('rows', [])
-
-    def percent(value):
-        return f'{value:.2f}%' if value is not None else None
-
+    values = [peer_value(target)] if target else []
+    growth = []
+    for row in rows:
+        values.append(peer_value(row))
+        growth.append({
+            'ticker': row['symbol'],
+            'revenue_growth': percent(row.get('revenueGrowthPct')),
+            'earnings_growth': percent(row.get('earningsGrowthPct')),
+        })
     return {
-        'industry': target.get('industry'),
-        'sector': target.get('sector'),
-        'peer_tickers': [row['symbol'] for row in rows],
-        'valuation': [peer_value(row) for row in ([target] if target else []) + rows],
-        'growth': [
-            {
-                'ticker': row['symbol'],
-                'revenue_growth': percent(row.get('revenueGrowthPct')),
-                'earnings_growth': percent(row.get('earningsGrowthPct')),
-            }
-            for row in rows
-        ],
+        'industry': target.get('industry'), 'sector': target.get('sector'),
+        'peer_tickers': [row['symbol'] for row in rows], 'valuation': values, 'growth': growth,
     }

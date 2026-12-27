@@ -30,82 +30,58 @@ def _find_ticker_for_market(company_name: str, mcp_funcs: dict[str, Any] | None 
     )
 
 
+
+_LOOKUP_ERRORS = (OSError, RuntimeError, ValueError, TypeError, LookupError, AttributeError)
+
+
+def _lookup(company, funcs, method):
+    if not funcs:
+        raise ValueError('No MCP functions provided')
+    lookup = funcs.get('financials_lookup')
+    if not lookup:
+        raise ValueError('Financial intelligence function not available')
+    symbol = _find_ticker_for_market(company, mcp_funcs=funcs)
+    if not symbol:
+        raise ValueError(f'Could not find ticker for {company}')
+    print(f"   Using ticker: {symbol}")
+    return symbol, lookup(method=method, symbol=symbol)
+
+
 def get_market_performance(company_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Collect market data from Yahoo Finance.
-
-    Returns:
-        dict: market_cap, stock_price, pe_ratio, success, error (if any)
-    """
     print(f"\n📈 Collecting market data for {company_name}...")
-
-    if not mcp_funcs:
-        return {'market_cap': None, 'stock_price': None, 'pe_ratio': None, 'success': False, 'error': 'No MCP functions provided'}
-
-    financial_intelligence = mcp_funcs.get('financials_lookup')
-    if not financial_intelligence:
-        return {'market_cap': None, 'stock_price': None, 'pe_ratio': None, 'success': False, 'error': 'Financial intelligence function not available'}
-
     try:
-        # Find ticker dynamically - no hardcoded map!
-        symbol = _find_ticker_for_market(company_name, mcp_funcs=mcp_funcs)
-        if not symbol:
-            return {'market_cap': None, 'stock_price': None, 'pe_ratio': None, 'success': False, 'error': f'Could not find ticker for {company_name}'}
-        print(f"   Using ticker: {symbol}")
-        result = financial_intelligence(method='stock_summary', symbol=symbol)
-
-        if result.get('price') is None or result.get('currency') != 'USD':
-            raise ValueError(result.get('error') or 'No USD quote available')
-        pe = result.get('trailingPE')
+        _, quote = _lookup(company_name, mcp_funcs, 'stock_summary')
+        if quote.get('price') is None or quote.get('currency') != 'USD':
+            raise ValueError(quote.get('error') or 'No USD quote available')
+        pe = quote.get('trailingPE')
         return {
-            'market_cap': result.get('marketCap'), 'stock_price': result['price'],
-            'pe_ratio': pe if pe is not None else result.get('forwardPE'), 'success': True,
+            'market_cap': quote.get('marketCap'), 'stock_price': quote['price'],
+            'pe_ratio': quote.get('forwardPE') if pe is None else pe, 'success': True,
         }
-    except (OSError, RuntimeError, ValueError, TypeError, LookupError, AttributeError) as e:
-        return {'market_cap': None, 'stock_price': None, 'pe_ratio': None, 'success': False, 'error': str(e)}
+    except _LOOKUP_ERRORS as error:
+        return dict(market_cap=None, stock_price=None, pe_ratio=None, success=False, error=str(error))
 
 
 def get_peer_comparison(company_name: str, mcp_funcs: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Get peer comparison data from Yahoo Finance.
-
-    Returns:
-        dict: peers (list), peer_count, success, error (if any)
-    """
     print(f"\n👥 Getting peer comparison for {company_name}...")
-
-    if not mcp_funcs:
-        return {'peers': [], 'peer_count': 0, 'success': False, 'error': 'No MCP functions provided'}
-
-    financial_intelligence = mcp_funcs.get('financials_lookup')
-    if not financial_intelligence:
-        return {'peers': [], 'peer_count': 0, 'success': False, 'error': 'Financial intelligence function not available'}
-
     try:
-        # Find ticker using imported function from ticker_utils
-        symbol = _find_ticker_for_market(company_name, mcp_funcs=mcp_funcs)
-        if not symbol:
-            return {'peers': [], 'peer_count': 0, 'success': False, 'error': f'Could not find ticker for {company_name}'}
-        print(f"   Using ticker: {symbol}")
-
-        result = financial_intelligence(method='stock_peers', symbol=symbol)
-
-        target = result.get('target') or {}
-        peers = []
-        for row in result.get('rows', []):
-            if row.get('symbol') == symbol or row.get('currency') != 'USD':
-                continue
-            if target.get('sector') and row.get('sector') != target['sector']:
-                continue
-            peers.append({
-                'ticker': row['symbol'], 'name': row.get('name'),
-                'market_cap': row.get('marketCap'), 'pe_ratio': row.get('trailingPE'),
-            })
+        symbol, data = _lookup(company_name, mcp_funcs, 'stock_peers')
+        target = data.get('target') or {}
+        sector = target.get('sector')
+        peers = [
+            dict(ticker=row['symbol'], name=row.get('name'), market_cap=row.get('marketCap'),
+                 pe_ratio=row.get('trailingPE'))
+            for row in data.get('rows', [])
+            if row.get('symbol') != symbol and row.get('currency') == 'USD'
+            and (not sector or row.get('sector') == sector)
+        ]
         if not peers:
-            raise ValueError(result.get('error') or 'No comparable USD peers available')
+            raise ValueError(data.get('error') or 'No comparable USD peers available')
         return {
             'peers': peers, 'peer_count': len(peers), 'target_pe': target.get('trailingPE'),
             'target_market_cap': target.get('marketCap') if target.get('currency') == 'USD' else None,
             'success': True,
         }
-    except (OSError, RuntimeError, ValueError, TypeError, LookupError, AttributeError) as e:
-        print(f"   Error getting peers: {e}")
-        return {'peers': [], 'peer_count': 0, 'success': False, 'error': str(e)}
+    except _LOOKUP_ERRORS as error:
+        print(f"   Error getting peers: {error}")
+        return dict(peers=[], peer_count=0, success=False, error=str(error))

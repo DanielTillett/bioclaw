@@ -4,52 +4,55 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 
-import { downloadMediaMessage, WAMessage, WASocket } from '@whiskeysockets/baileys';
+import {
+  downloadMediaMessage,
+  type WAMessage,
+  type WASocket,
+} from '@whiskeysockets/baileys';
+
+import { logger } from './logger.js';
 
 const execFileAsync = promisify(execFile);
-
 const WHISPER_BIN = process.env.WHISPER_BIN || 'whisper-cli';
 const WHISPER_MODEL =
-  process.env.WHISPER_MODEL ||
-  path.join(process.cwd(), 'data', 'models', 'ggml-base.bin');
+  process.env.WHISPER_MODEL || path.resolve('data/models/ggml-base.bin');
+const unavailable = '[Voice Message - transcription unavailable]';
 
-const FALLBACK_MESSAGE = '[Voice Message - transcription unavailable]';
+export function isVoiceMessage(msg: WAMessage): boolean {
+  return msg.message?.audioMessage?.ptt === true;
+}
 
-async function transcribeWithWhisperCpp(
-  audioBuffer: Buffer,
-): Promise<string | null> {
-  const tmpDir = os.tmpdir();
-  const id = `nanoclaw-voice-${Date.now()}`;
-  const tmpOgg = path.join(tmpDir, `${id}.ogg`);
-  const tmpWav = path.join(tmpDir, `${id}.wav`);
-
+async function transcribeWithWhisperCpp(audio: Buffer): Promise<string> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bioclaw-voice-'));
+  const input = path.join(dir, 'voice.ogg');
+  const output = path.join(dir, 'voice.wav');
   try {
-    fs.writeFileSync(tmpOgg, audioBuffer);
-
-    // Convert ogg/opus to 16kHz mono WAV (required by whisper.cpp)
-    await execFileAsync('ffmpeg', [
-      '-i', tmpOgg,
-      '-ar', '16000',
-      '-ac', '1',
-      '-f', 'wav',
-      '-y', tmpWav,
-    ], { timeout: 30_000 });
-
-    const { stdout } = await execFileAsync(WHISPER_BIN, [
-      '-m', WHISPER_MODEL,
-      '-f', tmpWav,
-      '--no-timestamps',
-      '-nt',
-    ], { timeout: 60_000 });
-
-    const transcript = stdout.trim();
-    return transcript || null;
-  } catch (err) {
-    console.error('whisper.cpp transcription failed:', err);
-    return null;
+    fs.writeFileSync(input, audio);
+    await execFileAsync(
+      'ffmpeg',
+      ['-i', input, '-ar', '16000', '-ac', '1', '-f', 'wav', output],
+      { timeout: 30_000 },
+    );
+    const { stdout } = await execFileAsync(
+      WHISPER_BIN,
+      ['-m', WHISPER_MODEL, '-f', output, '--no-timestamps', '-nt'],
+      { timeout: 60_000 },
+    );
+    return stdout.trim() || unavailable;
   } finally {
-    for (const f of [tmpOgg, tmpWav]) {
-      try { fs.unlinkSync(f); } catch { /* best effort cleanup */ }
+    for (const file of [input, output]) {
+      try {
+        fs.unlinkSync(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          logger.warn('Could not remove temporary voice file');
+        }
+      }
+    }
+    try {
+      fs.rmdirSync(dir);
+    } catch {
+      logger.warn('Could not remove temporary voice directory');
     }
   }
 }
@@ -59,37 +62,16 @@ export async function transcribeAudioMessage(
   sock: WASocket,
 ): Promise<string | null> {
   try {
-    const buffer = (await downloadMediaMessage(
+    const audio = await downloadMediaMessage(
       msg,
       'buffer',
       {},
-      {
-        logger: console as any,
-        reuploadRequest: sock.updateMediaMessage,
-      },
-    )) as Buffer;
-
-    if (!buffer || buffer.length === 0) {
-      console.error('Failed to download audio message');
-      return FALLBACK_MESSAGE;
-    }
-
-    console.log(`Downloaded audio message: ${buffer.length} bytes`);
-
-    const transcript = await transcribeWithWhisperCpp(buffer);
-
-    if (!transcript) {
-      return FALLBACK_MESSAGE;
-    }
-
-    console.log(`Transcribed voice message: ${transcript.length} chars`);
-    return transcript.trim();
-  } catch (err) {
-    console.error('Transcription error:', err);
-    return FALLBACK_MESSAGE;
+      { logger, reuploadRequest: sock.updateMediaMessage },
+    );
+    if (!audio?.length) return unavailable;
+    return await transcribeWithWhisperCpp(audio);
+  } catch {
+    logger.error('Voice message download or whisper.cpp transcription failed');
+    return unavailable;
   }
-}
-
-export function isVoiceMessage(msg: WAMessage): boolean {
-  return msg.message?.audioMessage?.ptt === true;
 }

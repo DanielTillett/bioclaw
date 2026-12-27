@@ -41,22 +41,9 @@ export interface ListCount {
 }
 
 export function createDrugIdentity(): DrugIdentity {
-  return {
-    brand_names: new Set(),
-    generic_names: new Set(),
-    active_ingredients: new Set(),
-    sponsors: new Set(),
-    dosage_forms: new Set(),
-    routes: new Set(),
-    pharm_class_epc: new Set(),
-    pharm_class_moa: new Set(),
-    application_numbers: new Set(),
-    bla_numbers: new Set(),
-    unii: new Set(),
-    rxcui: new Set(),
-    spl_set_ids: new Set(),
-    product_ndcs: new Set()
-  };
+  const { canonical, identifiers } = RESOLVE_DRUG_LIST_LIMITS;
+  const names = [...Object.keys(canonical), ...Object.keys(identifiers)];
+  return Object.fromEntries(names.map(name => [name, new Set<string>()])) as DrugIdentity;
 }
 
 function countList(available: number, limit: number): ListCount {

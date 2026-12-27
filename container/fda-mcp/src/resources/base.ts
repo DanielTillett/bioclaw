@@ -17,34 +17,20 @@ export interface ResourceContent {
  * Abstract base class for all FDA MCP resources
  */
 export abstract class BaseResource {
-  protected resourceUri: string;
-  protected name: string;
-  protected description: string;
-  protected mimeType: string;
-
   constructor(
-    resourceUri: string,
-    name: string,
-    description: string,
-    mimeType = 'text/plain'
-  ) {
-    this.resourceUri = resourceUri;
-    this.name = name;
-    this.description = description;
-    this.mimeType = mimeType;
-  }
+    protected resourceUri: string,
+    protected name: string,
+    protected description: string,
+    protected mimeType = 'text/plain'
+  ) {}
 
-  /**
-   * Register this resource with the MCP server using native SDK support
-   */
-  register(server: McpServer): void {
-    const read = async (uri: URL) => {
-      const content = await this.getContent();
-      const metadata = { uri: uri.href, mimeType: content.mimeType };
-      if (content.blob !== undefined) {
-        return { contents: [{ ...metadata, blob: Buffer.from(content.blob).toString('base64') }] };
-      }
-      return { contents: [{ ...metadata, text: content.text ?? '' }] };
+  abstract getContent(params?: Record<string, unknown>): Promise<ResourceContent>;
+
+  register(server: McpServer) {
+    const read = async (url: URL) => {
+      const { mimeType, text, blob } = await this.getContent();
+      const body = blob === undefined ? { text: text ?? '' } : { blob: Buffer.from(blob).toString('base64') };
+      return { contents: [{ uri: url.href, mimeType, ...body }] };
     };
     const metadata = { title: this.name, description: this.description, mimeType: this.mimeType };
     if (typeof server.registerResource === 'function') {
@@ -54,36 +40,8 @@ export abstract class BaseResource {
     }
   }
 
-  /**
-   * Abstract method to get resource content
-   */
-  abstract getContent(params?: Record<string, unknown>): Promise<ResourceContent>;
-
-  /**
-   * Get resource URI
-   */
-  getUri(): string {
-    return this.resourceUri;
-  }
-
-  /**
-   * Get resource name
-   */
-  getName(): string {
-    return this.name;
-  }
-
-  /**
-   * Get resource description
-   */
-  getDescription(): string {
-    return this.description;
-  }
-
-  /**
-   * Get resource MIME type
-   */
-  getMimeType(): string {
-    return this.mimeType;
-  }
+  getUri() { return this.resourceUri; }
+  getName() { return this.name; }
+  getDescription() { return this.description; }
+  getMimeType() { return this.mimeType; }
 }

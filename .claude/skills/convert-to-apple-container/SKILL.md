@@ -13,7 +13,7 @@ This skill switches NanoClaw's container runtime from Docker to Apple Container 
 - Startup check: `docker info` → `container system status` (with auto-start)
 - Orphan detection: `docker ps --filter` → `container ls --format json`
 - Build script default: `docker` → `container`
-- Dockerfile entrypoint: `.env` shadowing via `mount --bind` inside the container (Apple Container only supports directory mounts, not file mounts like Docker's `/dev/null` overlay)
+- Guest entrypoint: `.env` shadowing via `mount --bind` inside the container (Apple Container only supports directory mounts, not file mounts like Docker's `/dev/null` overlay)
 - Container runner: main-group containers start as root for `mount --bind`, then drop privileges via `setpriv`
 
 **What stays the same:**
@@ -75,14 +75,15 @@ This deterministically:
 - Replaces `src/container-runtime.ts` with the Apple Container implementation
 - Replaces `src/container-runtime.test.ts` with Apple Container-specific tests
 - Updates `src/container-runner.ts` with .env shadow mount fix and privilege dropping
-- Updates `container/Dockerfile` with entrypoint that shadows .env via `mount --bind`
+- Updates `container/Dockerfile` and `container/entrypoint.sh` to mask .env before dropping privileges
 - Updates `container/build.sh` to default to `container` runtime
 - Records the application in `.nanoclaw/state.yaml`
 
 If the apply reports merge conflicts, read the intent files:
 - `modify/src/container-runtime.ts.intent.md` — what changed and invariants
 - `modify/src/container-runner.ts.intent.md` — .env shadow and privilege drop changes
-- `modify/container/Dockerfile.intent.md` — entrypoint changes for .env shadowing
+- `modify/container/Dockerfile.intent.md` — guest tools and startup user
+- `modify/container/entrypoint.sh.intent.md` — environment masking and privilege drop
 - `modify/container/build.sh.intent.md` — what changed for build script
 
 ### Validate code changes
@@ -170,7 +171,7 @@ container builder stop && container builder rm && container builder start
 ```
 
 **Container can't write to mounted directories:**
-Check directory permissions on the host. The container runs as uid 1000.
+Check directory permissions on the host. The agent runs with the host user ID, falling back to UID 1000 when the host ID is unavailable or zero.
 
 ## Summary of Changed Files
 
@@ -179,5 +180,5 @@ Check directory permissions on the host. The container runs as uid 1000.
 | `src/container-runtime.ts` | Full replacement — Docker → Apple Container API |
 | `src/container-runtime.test.ts` | Full replacement — tests for Apple Container behavior |
 | `src/container-runner.ts` | .env shadow mount removed, main containers start as root with privilege drop |
-| `container/Dockerfile` | Entrypoint: `mount --bind` for .env shadowing, `setpriv` privilege drop |
+| `container/Dockerfile` and `container/entrypoint.sh` | `mount --bind` for .env shadowing, `setpriv` privilege drop |
 | `container/build.sh` | Default runtime: `docker` → `container` |

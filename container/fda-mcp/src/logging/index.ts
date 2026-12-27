@@ -1,7 +1,3 @@
-/**
- * Centralized logging service for FDA MCP Server
- */
-
 import { LogLevel } from '../types/index.js';
 import { config } from '../config/index.js';
 
@@ -22,201 +18,63 @@ export interface LogContext {
   operation?: string;
 }
 
+const levels: LogLevel[] = ['error', 'warn', 'info', 'debug'];
+type Data = Record<string, unknown>;
+
 export class Logger {
-  private static instance: Logger;
-  private logLevel: LogLevel;
-  private enableRequestLogging: boolean;
+  private static instance?: Logger;
+  private constructor() {}
+  static getInstance() { return this.instance ??= new Logger(); }
 
-  private constructor() {
-    this.logLevel = config.getLogLevel();
-    this.enableRequestLogging = config.isRequestLoggingEnabled();
-  }
-
-  public static getInstance(): Logger {
-    if (!Logger.instance) {
-      Logger.instance = new Logger();
-    }
-    return Logger.instance;
-  }
-
-  private shouldLog(level: LogLevel): boolean {
-    const levels: Record<LogLevel, number> = {
-      error: 0,
-      warn: 1,
-      info: 2,
-      debug: 3
-    };
-
-    return levels[level] <= levels[this.logLevel];
-  }
-
-  private formatLogEntry(entry: LogEntry): string {
-    if (config.isDevelopment()) {
-      // Human-readable format for development
-      const timestamp = new Date(entry.timestamp).toISOString();
-      const component = entry.component ? `[${entry.component}]` : '';
-      const requestId = entry.requestId ? `{${entry.requestId.slice(0, 8)}}` : '';
-
-      let message = `${timestamp} ${entry.level.toUpperCase()} ${component}${requestId} ${entry.message}`;
-
-      if (entry.data && Object.keys(entry.data).length > 0) {
-        message += `\n  Data: ${JSON.stringify(entry.data, null, 2)}`;
-      }
-
-      if (entry.error) {
-        message += `\n  Error: ${entry.error.stack || entry.error.message}`;
-      }
-
-      return message;
-    } else {
-      // JSON format for production
-      return JSON.stringify(entry);
-    }
-  }
-
-  private writeLog(entry: LogEntry): void {
-    if (!this.shouldLog(entry.level)) {
+  private write(level: LogLevel, message: string, data?: Data, context?: LogContext, error?: Error) {
+    if (levels.indexOf(level) > levels.indexOf(config.getLogLevel())) return;
+    const timestamp = new Date().toISOString();
+    const { requestId, component } = context ?? {};
+    if (!config.isDevelopment()) {
+      process.stderr.write(JSON.stringify({ timestamp, level, message, data, ...context, error: error?.message }) + '\n');
       return;
     }
-
-    const formatted = this.formatLogEntry(entry);
-
-    // Always log to stderr to avoid interfering with JSON-RPC on stdout
-    process.stderr.write(formatted + '\n');
+    const prefix = (component ? `[${component}]` : '') + (requestId ? `{${requestId.slice(0, 8)}}` : '');
+    const info = data && Object.keys(data).length ? `\n  Data: ${JSON.stringify(data, null, 2)}` : '';
+    const failure = error ? `\n  Error: ${error.stack || error.message}` : '';
+    process.stderr.write(`${timestamp} ${level.toUpperCase()} ${prefix} ${message}${info}${failure}\n`);
   }
 
-  public error(message: string, error?: Error, context?: LogContext): void {
-    this.writeLog({
-      timestamp: new Date().toISOString(),
-      level: 'error',
-      message,
-      error,
-      ...context
-    });
+  error(message: string, error?: Error, context?: LogContext) { this.write('error', message, undefined, context, error); }
+  warn(message: string, data?: Data, context?: LogContext) { this.write('warn', message, data, context); }
+  info(message: string, data?: Data, context?: LogContext) { this.write('info', message, data, context); }
+  debug(message: string, data?: Data, context?: LogContext) { this.write('debug', message, data, context); }
+
+  response(status: number, requestId: string, duration: number, size?: number) {
+    if (config.isRequestLoggingEnabled()) this.info(`Response ${status}`,
+      { duration: `${duration}ms`, size: size ? `${size} bytes` : undefined }, { component: 'HTTP', requestId });
   }
 
-  public warn(message: string, data?: Record<string, unknown>, context?: LogContext): void {
-    this.writeLog({
-      timestamp: new Date().toISOString(),
-      level: 'warn',
-      message,
-      data,
-      ...context
-    });
+  apiCall(endpoint: string, params: Data, requestId: string) {
+    this.debug('FDA API call', { endpoint, params }, { component: 'FDA_API', requestId });
   }
 
-  public info(message: string, data?: Record<string, unknown>, context?: LogContext): void {
-    this.writeLog({
-      timestamp: new Date().toISOString(),
-      level: 'info',
-      message,
-      data,
-      ...context
-    });
+  apiResponse(endpoint: string, status: number, duration: number, requestId: string) {
+    this.debug('FDA API response', { endpoint, status, duration: `${duration}ms` }, { component: 'FDA_API', requestId });
   }
 
-  public debug(message: string, data?: Record<string, unknown>, context?: LogContext): void {
-    this.writeLog({
-      timestamp: new Date().toISOString(),
-      level: 'debug',
-      message,
-      data,
-      ...context
-    });
+  toolExecution(operation: string, params: Data, requestId: string) {
+    this.info(`Tool execution: ${operation}`, { params }, { component: 'TOOL', requestId, operation });
   }
 
-  public response(status: number, requestId: string, duration: number, size?: number): void {
-    if (!this.enableRequestLogging) {
-      return;
-    }
+  cacheHit(key: string, requestId?: string) { this.debug('Cache hit', { key }, { component: 'CACHE', requestId }); }
+  cacheMiss(key: string, requestId?: string) { this.debug('Cache miss', { key }, { component: 'CACHE', requestId }); }
 
-    this.info(`Response ${status}`, {
-      duration: `${duration}ms`,
-      size: size ? `${size} bytes` : undefined
-    }, {
-      component: 'HTTP',
-      requestId
-    });
+  rateLimitHit(identifier: string, limit: number, requestId?: string) {
+    this.warn('Rate limit exceeded', { identifier, limit }, { component: 'RATE_LIMIT', requestId });
   }
 
-  public apiCall(endpoint: string, params: Record<string, unknown>, requestId: string): void {
-    this.debug('FDA API call', {
-      endpoint,
-      params
-    }, {
-      component: 'FDA_API',
-      requestId
-    });
+  serverStart({ version }: Data) {
+    this.info('FDA MCP Server starting', { version, nodeEnv: process.env.NODE_ENV, logLevel: config.getLogLevel() }, { component: 'SERVER' });
   }
 
-  public apiResponse(endpoint: string, status: number, duration: number, requestId: string): void {
-    this.debug('FDA API response', {
-      endpoint,
-      status,
-      duration: `${duration}ms`
-    }, {
-      component: 'FDA_API',
-      requestId
-    });
-  }
-
-  public toolExecution(toolName: string, params: Record<string, unknown>, requestId: string): void {
-    this.info(`Tool execution: ${toolName}`, {
-      params
-    }, {
-      component: 'TOOL',
-      requestId,
-      operation: toolName
-    });
-  }
-
-  public cacheHit(key: string, requestId?: string): void {
-    this.debug('Cache hit', { key }, {
-      component: 'CACHE',
-      requestId
-    });
-  }
-
-  public cacheMiss(key: string, requestId?: string): void {
-    this.debug('Cache miss', { key }, {
-      component: 'CACHE',
-      requestId
-    });
-  }
-
-  public rateLimitHit(identifier: string, limit: number, requestId?: string): void {
-    this.warn('Rate limit exceeded', {
-      identifier,
-      limit
-    }, {
-      component: 'RATE_LIMIT',
-      requestId
-    });
-  }
-
-  public serverStart(config: Record<string, unknown>): void {
-    this.info('FDA MCP Server starting', {
-      version: config.version,
-      nodeEnv: process.env.NODE_ENV,
-      logLevel: this.logLevel
-    }, {
-      component: 'SERVER'
-    });
-  }
-
-  public serverReady(port?: number): void {
-    this.info('FDA MCP Server ready', {
-      port
-    }, {
-      component: 'SERVER'
-    });
-  }
-
-  public serverShutdown(): void {
-    this.info('FDA MCP Server shutting down', {}, {
-      component: 'SERVER'
-    });
-  }
+  serverReady(port?: number) { this.info('FDA MCP Server ready', { port }, { component: 'SERVER' }); }
+  serverShutdown() { this.info('FDA MCP Server shutting down', {}, { component: 'SERVER' }); }
 }
 
 export const logger = Logger.getInstance();

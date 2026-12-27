@@ -31,37 +31,12 @@ for _canonical, _aliases in COMPANY_ALIASES.items():
 
 
 def normalize_company_name(company_input: str) -> str:
-    """
-    Normalize a company name to its canonical form.
-
-    Uses a two-step approach:
-    1. Reverse-lookup in COMPANY_ALIASES (handles abbreviations, former names)
-    2. Legal suffix stripping + re-lookup (handles "Pfizer Inc." → "Pfizer")
-
-    Args:
-        company_input: User input company name (e.g., "Lilly", "BMS", "Pfizer Inc.")
-
-    Returns:
-        Normalized company name (e.g., "Eli Lilly", "Bristol Myers Squibb", "Pfizer")
-    """
-    if not company_input:
-        return ""
-
-    name = company_input.strip()
-    name_lower = name.lower()
-
-    # Step 1: Direct reverse-alias lookup (catches BMS, Lilly, MSD, etc.)
-    if name_lower in _ALIAS_REVERSE:
-        return _ALIAS_REVERSE[name_lower]
-
-    # Step 2: Strip legal suffixes and try again
-    stripped = _strip_legal_suffixes(name)
-    stripped_lower = stripped.lower()
-    if stripped_lower != name_lower and stripped_lower in _ALIAS_REVERSE:
-        return _ALIAS_REVERSE[stripped_lower]
-
-    # Step 3: Return stripped name (best effort)
-    return stripped if stripped else name
+    name = (company_input or '').strip()
+    canonical = _ALIAS_REVERSE.get(name.lower())
+    if canonical:
+        return canonical
+    short = _strip_legal_suffixes(name) or name
+    return _ALIAS_REVERSE.get(short.lower(), short)
 
 
 def _strip_legal_suffixes(name: str) -> str:
@@ -94,79 +69,26 @@ def _strip_legal_suffixes(name: str) -> str:
 
 
 def get_all_company_names(company_input: str) -> List[str]:
-    """
-    Get all known name variations for a company from COMPANY_ALIASES.
-
-    Args:
-        company_input: User input company name
-
-    Returns:
-        List of company name variations to search for
-    """
-    names = set()
-
-    normalized = normalize_company_name(company_input)
-    names.add(normalized)
-
-    # Add all known aliases for the canonical name
-    if normalized in COMPANY_ALIASES:
-        names.update(COMPANY_ALIASES[normalized])
-
-    # Add original input if different
-    if company_input != normalized:
-        names.add(company_input)
-
+    canonical = normalize_company_name(company_input)
+    names = {canonical}
+    names.update(COMPANY_ALIASES.get(canonical, []))
+    names.add(company_input)
     return list(names)
 
 
 def get_subsidiary_companies(company_name: str) -> List[str]:
-    """
-    Get known subsidiary/acquired companies from KNOWN_SUBSIDIARIES.
-
-    Only includes subsidiaries whose CT.gov sponsor name differs significantly
-    from the parent (e.g., Genentech for Roche, Allergan for AbbVie).
-
-    Args:
-        company_name: Normalized parent company name
-
-    Returns:
-        List of subsidiary company names
-    """
-    normalized = normalize_company_name(company_name)
-    return KNOWN_SUBSIDIARIES.get(normalized, [])
+    return KNOWN_SUBSIDIARIES.get(normalize_company_name(company_name), [])
 
 
 def discover_sponsor_names_from_ctgov(company_name: str, ct_search=None) -> List[str]:
-    """
-    Dynamically discover company sponsor name variations from CT.gov suggest API.
-
-    Queries CT.gov's autocomplete for actual sponsor names in their database.
-
-    Args:
-        company_name: Company name to search for (e.g., "Abbott", "Medtronic")
-        ct_search: CT.gov search function (injected)
-
-    Returns:
-        List of actual sponsor names found in CT.gov
-    """
     if not ct_search:
         return [company_name]
-
     try:
-        result = ct_search(
-            method="suggest",
-            dictionary="LeadSponsorName",
-            input=company_name
-        )
-
-        result_text = result if isinstance(result, str) else result.get('text', str(result))
-
-        suggestions = re.findall(r'\d+\.\s+\*\*([^*]+)\*\*', result_text)
-
-        return suggestions if suggestions else [company_name]
-
-    except Exception as e:
-        print(f"Warning: CT.gov suggest API failed: {e}")
+        result = ct_search(method='suggest', dictionary='LeadSponsorName', input=company_name)
+        text = result if isinstance(result, str) else result.get('text', str(result))
+        return re.findall(r'\d+\.\s+\*\*([^*]+)\*\*', text) or [company_name]
+    except Exception as error:
+        print(f"Warning: CT.gov suggest API failed: {error}")
         return [company_name]
 
 
@@ -176,67 +98,19 @@ def resolve_company_names(
     use_ctgov_discovery: bool = True,
     ct_search=None,
 ) -> Dict:
-    """
-    Comprehensive company name resolution.
+    def discover(name):
+        return discover_sponsor_names_from_ctgov(name, ct_search) if use_ctgov_discovery and ct_search else []
 
-    Two-layer approach:
-    1. COMPANY_ALIASES — abbreviations/former names (BMS → Bristol Myers Squibb)
-    2. CT.gov suggest API — legal name variations (Pfizer → Pfizer Inc., Pfizer Ltd.)
-
-    Plus known M&A subsidiaries from KNOWN_SUBSIDIARIES (lightweight, curated map).
-
-    Args:
-        company_input: User input (e.g., "Lilly", "BMS", "Pfizer")
-        include_subsidiaries: Whether to include known acquired companies
-        use_ctgov_discovery: Whether to use CT.gov APIs for discovery
-        ct_search: CT.gov search function (injected)
-
-    Returns:
-        Dict with normalized name, search names, subsidiaries, etc.
-    """
     normalized = normalize_company_name(company_input)
-
-    # Layer 1: Known aliases (abbreviations, former names)
-    search_names = get_all_company_names(company_input)
-
-    # Layer 2: CT.gov suggest API for legal name variations
-    discovered_names = []
-    if use_ctgov_discovery and ct_search:
-        discovered_names = discover_sponsor_names_from_ctgov(normalized, ct_search=ct_search)
-        for name in discovered_names:
-            if name not in search_names:
-                search_names.append(name)
-
-    # Known subsidiaries from curated M&A map
-    subsidiaries = []
-    if include_subsidiaries:
-        subsidiaries = get_subsidiary_companies(normalized)
-
-        # Also discover CT.gov name variations for each subsidiary
-        for sub in subsidiaries:
-            if sub not in search_names:
-                search_names.append(sub)
-            # Add aliases for the subsidiary too
-            sub_aliases = get_all_company_names(sub)
-            for alias in sub_aliases:
-                if alias not in search_names:
-                    search_names.append(alias)
-            if use_ctgov_discovery and ct_search:
-                sub_variations = discover_sponsor_names_from_ctgov(sub, ct_search=ct_search)
-                for v in sub_variations:
-                    if v not in search_names:
-                        search_names.append(v)
-
-    aliases = COMPANY_ALIASES.get(normalized, [normalized])
-
+    discovered = discover(normalized)
+    subsidiaries = get_subsidiary_companies(normalized) if include_subsidiaries else []
+    names = [*get_all_company_names(company_input), *discovered]
+    for sub in subsidiaries:
+        names.extend([sub, *get_all_company_names(sub), *discover(sub)])
     return {
-        'normalized': normalized,
-        'search_names': search_names,
-        'discovered_names': discovered_names,
-        'subsidiaries': subsidiaries,
-        'subsidiary_evidence': {},
-        'aliases': aliases,
-        'original_input': company_input,
+        'normalized': normalized, 'search_names': list(dict.fromkeys(names)),
+        'discovered_names': discovered, 'subsidiaries': subsidiaries, 'subsidiary_evidence': {},
+        'aliases': COMPANY_ALIASES.get(normalized, [normalized]), 'original_input': company_input,
     }
 
 

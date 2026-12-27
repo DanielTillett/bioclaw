@@ -1,289 +1,219 @@
-/**
- * Stdio MCP Server for NanoClaw
- * Standalone process that agent teams subagents can inherit.
- * Reads context from environment variables, writes IPC files for the host.
- */
-
+import fs from 'node:fs';
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import fs from 'fs';
-import path from 'path';
 import { validateSchedule, validateUpdate } from './schedule.js';
 
-const IPC_DIR = '/workspace/ipc';
-const MESSAGES_DIR = path.join(IPC_DIR, 'messages');
-const TASKS_DIR = path.join(IPC_DIR, 'tasks');
-
-// Context from environment variables (set by the agent runner)
-const chatJid = process.env.NANOCLAW_CHAT_JID!;
-const groupFolder = process.env.NANOCLAW_GROUP_FOLDER!;
+const server = new McpServer({ name: 'nanoclaw', version: '1.0.0' });
+const chatJid = process.env.NANOCLAW_CHAT_JID;
+const groupFolder = process.env.NANOCLAW_GROUP_FOLDER;
 const isMain = process.env.NANOCLAW_IS_MAIN === '1';
+const ipc = '/workspace/ipc';
+const snapshot = path.join(ipc, 'current_tasks.json');
 
-function writeIpcFile(dir: string, data: object): string {
-  fs.mkdirSync(dir, { recursive: true });
-
-  const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`;
-  const filepath = path.join(dir, filename);
-
-  // Atomic write: temp file then rename
-  const tempPath = `${filepath}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2));
-  fs.renameSync(tempPath, filepath);
-
-  return filename;
+function id() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const server = new McpServer({
-  name: 'nanoclaw',
-  version: '1.0.0',
-});
+function reply(text: string) {
+  return { content: [{ type: 'text' as const, text }] };
+}
+
+function enqueue(type: string, fields: object, acknowledgement: string) {
+  const directory = path.join(ipc, type === 'message' ? 'messages' : 'tasks');
+  fs.mkdirSync(directory, { recursive: true });
+  const file = path.join(directory, `${id()}.json`);
+  const payload = { type, ...fields, timestamp: new Date().toISOString() };
+  // The host picks up .json files as soon as they appear.
+  fs.writeFileSync(file + '.tmp', JSON.stringify(payload, null, 2));
+  fs.renameSync(file + '.tmp', file);
+  return reply(acknowledgement);
+}
 
 server.tool(
   'send_message',
-  "Send a message to the user or group immediately while you're still running. Use this for progress updates or to send multiple messages. You can call this multiple times.",
+  'Send a message immediately to this user or group. Call again for further progress updates.',
   {
-    text: z.string().describe('The message text to send'),
-    sender: z.string().optional().describe('Your role/identity name (e.g. "Researcher"). On Telegram with bot pool, messages appear from a dedicated bot. On other channels (WhatsApp, etc.), messages are prefixed with [Role].'),
+    text: z.string().describe('Message to send'),
+    sender: z
+      .string()
+      .optional()
+      .describe(
+        'Role name, e.g. Researcher. Uses a dedicated Telegram bot when available, otherwise a [Role] prefix.',
+      ),
   },
-  async (args) => {
-    const data: Record<string, string | undefined> = {
-      type: 'message',
-      chatJid,
-      text: args.text,
-      sender: args.sender || undefined,
-      groupFolder,
-      timestamp: new Date().toISOString(),
-    };
-
-    writeIpcFile(MESSAGES_DIR, data);
-
-    return { content: [{ type: 'text' as const, text: 'Message sent.' }] };
-  },
+  async ({ text, sender }) =>
+    enqueue(
+      'message',
+      {
+        chatJid,
+        text,
+        sender: sender || undefined,
+        groupFolder,
+      },
+      'Message sent.',
+    ),
 );
+
+const scheduleType = z.enum(['cron', 'interval', 'once']);
+const scheduleValue = z
+  .string()
+  .describe(
+    'Local cron expression (0 9 * * *), interval in milliseconds (300000), or local timestamp (2026-02-01T15:30:00) without an offset or Z.',
+  );
 
 server.tool(
   'schedule_task',
-  `Schedule a recurring or one-time task. The task will run as a full agent with access to all tools. Returns the task ID for future reference. To modify an existing task, use update_task instead.
-
-CONTEXT MODE - Choose based on task type:
-\u2022 "group": Task runs in the group's conversation context, with access to chat history. Use for tasks that need context about ongoing discussions, user preferences, or recent interactions.
-\u2022 "isolated": Task runs in a fresh session with no conversation history. Use for independent tasks that don't need prior context. When using isolated mode, include all necessary context in the prompt itself.
-
-If unsure which mode to use, you can ask the user. Examples:
-- "Remind me about our discussion" \u2192 group (needs conversation context)
-- "Check the weather every morning" \u2192 isolated (self-contained task)
-- "Follow up on my request" \u2192 group (needs to know what was requested)
-- "Generate a daily report" \u2192 isolated (just needs instructions in prompt)
-
-MESSAGING BEHAVIOR - The task agent's output is sent to the user or group. It can also use send_message for immediate delivery, or wrap output in <internal> tags to suppress it. Include guidance in the prompt about whether the agent should:
-\u2022 Always send a message (e.g., reminders, daily briefings)
-\u2022 Only send a message when there's something to report (e.g., "notify me if...")
-\u2022 Never send a message (background maintenance tasks)
-
-SCHEDULE VALUE FORMAT (all times are LOCAL timezone):
-\u2022 cron: Standard cron expression (e.g., "*/5 * * * *" for every 5 minutes, "0 9 * * *" for daily at 9am LOCAL time)
-\u2022 interval: Milliseconds between runs (e.g., "300000" for 5 minutes, "3600000" for 1 hour)
-\u2022 once: Local time WITHOUT "Z" suffix (e.g., "2026-02-01T15:30:00"). Do NOT use UTC/Z suffix.`,
+  `Schedule a recurring or one-off agent task with access to all tools. Returns its ID. Use update_task for changes.
+Choose group for reminders or follow-ups that need the conversation history. Choose isolated for independent checks or reports and supply all context in the prompt. Ask the user if unsure.
+The group receives the result by default. Specify when to notify the user, use send_message for immediate delivery or wrap private output in <internal> tags to suppress it. All times are local.`,
   {
-    prompt: z.string().describe('What the agent should do when the task runs. For isolated mode, include all necessary context here.'),
-    schedule_type: z.enum(['cron', 'interval', 'once']).describe('cron=recurring at specific times, interval=recurring every N ms, once=run once at specific time'),
-    schedule_value: z.string().describe('cron: "*/5 * * * *" | interval: milliseconds like "300000" | once: local timestamp like "2026-02-01T15:30:00" (no Z suffix!)'),
-    context_mode: z.enum(['group', 'isolated']).default('group').describe('group=runs with chat history and memory, isolated=fresh session (include context in prompt)'),
-    target_group_jid: z.string().optional().describe('(Main group only) JID of the group to schedule the task for. Defaults to the current group.'),
+    prompt: z
+      .string()
+      .describe('Instructions for the task, including when to send a message.'),
+    schedule_type: scheduleType,
+    schedule_value: scheduleValue,
+    context_mode: z.enum(['group', 'isolated']).default('group'),
+    target_group_jid: z
+      .string()
+      .optional()
+      .describe('Target JID for the main group only. Defaults to this chat.'),
   },
-  async (args) => {
-    const error = validateSchedule(args.schedule_type, args.schedule_value);
+  async ({ target_group_jid, ...task }) => {
+    const error = validateSchedule(task.schedule_type, task.schedule_value);
     if (error) return error;
-
-    // Non-main groups can only schedule for themselves
-    const targetJid = isMain && args.target_group_jid ? args.target_group_jid : chatJid;
-
-    const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-    const data = {
-      type: 'schedule_task',
-      taskId,
-      prompt: args.prompt,
-      schedule_type: args.schedule_type,
-      schedule_value: args.schedule_value,
-      context_mode: args.context_mode || 'group',
-      targetJid,
-      createdBy: groupFolder,
-      timestamp: new Date().toISOString(),
-    };
-
-    writeIpcFile(TASKS_DIR, data);
-
-    return {
-      content: [{ type: 'text' as const, text: `Task ${taskId} scheduled: ${args.schedule_type} - ${args.schedule_value}` }],
-    };
+    const taskId = `task-${id()}`;
+    return enqueue(
+      'schedule_task',
+      {
+        taskId,
+        ...task,
+        context_mode: task.context_mode || 'group',
+        targetJid: isMain && target_group_jid ? target_group_jid : chatJid,
+        createdBy: groupFolder,
+      },
+      `Task ${taskId} scheduled: ${task.schedule_type} - ${task.schedule_value}`,
+    );
   },
 );
 
+interface Task {
+  id: string;
+  groupFolder: string;
+  prompt: string;
+  schedule_type: string;
+  schedule_value: string;
+  status: string;
+  next_run: string | null;
+}
+
+function readSnapshot() {
+  return fs.readFileSync(snapshot, 'utf8');
+}
+
 server.tool(
   'list_tasks',
-  "List all scheduled tasks. From main: shows all tasks. From other groups: shows only that group's tasks.",
+  'List scheduled tasks for this group, or all groups from main.',
   {},
   async () => {
-    const tasksFile = path.join(IPC_DIR, 'current_tasks.json');
-
     try {
-      if (!fs.existsSync(tasksFile)) {
-        return { content: [{ type: 'text' as const, text: 'No scheduled tasks found.' }] };
-      }
-
-      const allTasks = JSON.parse(fs.readFileSync(tasksFile, 'utf-8'));
-
-      const tasks = isMain
-        ? allTasks
-        : allTasks.filter((t: { groupFolder: string }) => t.groupFolder === groupFolder);
-
-      if (tasks.length === 0) {
-        return { content: [{ type: 'text' as const, text: 'No scheduled tasks found.' }] };
-      }
-
-      const formatted = tasks
+      const tasks: Task[] = fs.existsSync(snapshot)
+        ? JSON.parse(readSnapshot())
+        : [];
+      const lines = tasks
+        .filter((task) => isMain || task.groupFolder === groupFolder)
         .map(
-          (t: { id: string; prompt: string; schedule_type: string; schedule_value: string; status: string; next_run: string }) =>
-            `- [${t.id}] ${t.prompt.slice(0, 50)}... (${t.schedule_type}: ${t.schedule_value}) - ${t.status}, next: ${t.next_run || 'N/A'}`,
-        )
-        .join('\n');
-
-      return { content: [{ type: 'text' as const, text: `Scheduled tasks:\n${formatted}` }] };
-    } catch (err) {
-      return {
-        content: [{ type: 'text' as const, text: `Error reading tasks: ${err instanceof Error ? err.message : String(err)}` }],
-      };
+          (task) =>
+            `- [${task.id}] ${task.prompt.slice(0, 50)}... (${task.schedule_type}: ${task.schedule_value}) - ${task.status}, next: ${task.next_run || 'N/A'}`,
+        );
+      return reply(
+        lines.length
+          ? `Scheduled tasks:\n${lines.join('\n')}`
+          : 'No scheduled tasks found.',
+      );
+    } catch (error) {
+      return reply(
+        `Error reading tasks: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   },
 );
 
-server.tool(
-  'pause_task',
-  'Pause a scheduled task. It will not run until resumed.',
-  { task_id: z.string().describe('The task ID to pause') },
-  async (args) => {
-    const data = {
-      type: 'pause_task',
-      taskId: args.task_id,
-      groupFolder,
-      isMain,
-      timestamp: new Date().toISOString(),
-    };
-
-    writeIpcFile(TASKS_DIR, data);
-
-    return { content: [{ type: 'text' as const, text: `Task ${args.task_id} pause requested.` }] };
-  },
-);
-
-server.tool(
-  'resume_task',
-  'Resume a paused task.',
-  { task_id: z.string().describe('The task ID to resume') },
-  async (args) => {
-    const data = {
-      type: 'resume_task',
-      taskId: args.task_id,
-      groupFolder,
-      isMain,
-      timestamp: new Date().toISOString(),
-    };
-
-    writeIpcFile(TASKS_DIR, data);
-
-    return { content: [{ type: 'text' as const, text: `Task ${args.task_id} resume requested.` }] };
-  },
-);
-
-server.tool(
-  'cancel_task',
-  'Cancel and delete a scheduled task.',
-  { task_id: z.string().describe('The task ID to cancel') },
-  async (args) => {
-    const data = {
-      type: 'cancel_task',
-      taskId: args.task_id,
-      groupFolder,
-      isMain,
-      timestamp: new Date().toISOString(),
-    };
-
-    writeIpcFile(TASKS_DIR, data);
-
-    return { content: [{ type: 'text' as const, text: `Task ${args.task_id} cancellation requested.` }] };
-  },
-);
+const taskIdSchema = z.string().describe('Scheduled task ID');
+for (const [name, description, action] of [
+  ['pause_task', 'Pause a scheduled task until resumed.', 'pause'],
+  ['resume_task', 'Resume a paused task.', 'resume'],
+  ['cancel_task', 'Cancel and delete a scheduled task.', 'cancellation'],
+]) {
+  server.tool(
+    name,
+    description,
+    { task_id: taskIdSchema },
+    async ({ task_id }) =>
+      enqueue(
+        name,
+        { taskId: task_id, groupFolder, isMain },
+        `Task ${task_id} ${action} requested.`,
+      ),
+  );
+}
 
 server.tool(
   'update_task',
-  'Update an existing scheduled task. Only provided fields are changed; omitted fields stay the same.',
+  'Change only the supplied fields of a scheduled task. Supply a matching value when changing the schedule type.',
   {
-    task_id: z.string().describe('The task ID to update'),
-    prompt: z.string().optional().describe('New prompt for the task'),
-    schedule_type: z.enum(['cron', 'interval', 'once']).optional().describe('New schedule type'),
-    schedule_value: z.string().optional().describe('New schedule value (see schedule_task for format)'),
+    task_id: taskIdSchema,
+    prompt: z.string().optional(),
+    schedule_type: scheduleType.optional(),
+    schedule_value: scheduleValue.optional(),
   },
   async (args) => {
-    const error = validateUpdate(args, () =>
-      fs.readFileSync(path.join(IPC_DIR, 'current_tasks.json'), 'utf8'),
-    );
+    const error = validateUpdate(args, readSnapshot);
     if (error) return error;
-
-    const data: Record<string, string | undefined> = {
-      type: 'update_task',
-      taskId: args.task_id,
-      groupFolder,
-      isMain: String(isMain),
-      timestamp: new Date().toISOString(),
-    };
-    if (args.prompt !== undefined) data.prompt = args.prompt;
-    if (args.schedule_type !== undefined) data.schedule_type = args.schedule_type;
-    if (args.schedule_value !== undefined) data.schedule_value = args.schedule_value;
-
-    writeIpcFile(TASKS_DIR, data);
-
-    return { content: [{ type: 'text' as const, text: `Task ${args.task_id} update requested.` }] };
+    const { task_id, ...changes } = args;
+    return enqueue(
+      'update_task',
+      {
+        taskId: task_id,
+        groupFolder,
+        isMain: String(isMain),
+        ...changes,
+      },
+      `Task ${task_id} update requested.`,
+    );
   },
 );
 
 server.tool(
   'register_group',
-  `Register a new chat/group so the agent can respond to messages there. Main group only.
-
-Use available_groups.json to find the JID for a group. The folder name must be channel-prefixed: "{channel}_{group-name}" (e.g., "whatsapp_family-chat", "telegram_dev-team", "discord_general"). Use lowercase with hyphens for the group name part.`,
+  'Register a chat to receive replies. Only the main group can do this. Look up the JID in available_groups.json.',
   {
-    jid: z.string().describe('The chat JID (e.g., "120363336345536173@g.us", "tg:-1001234567890", "dc:1234567890123456")'),
-    name: z.string().describe('Display name for the group'),
-    folder: z.string().describe('Channel-prefixed folder name (e.g., "whatsapp_family-chat", "telegram_dev-team")'),
-    trigger: z.string().describe('Trigger word (e.g., "@Andy")'),
+    jid: z
+      .string()
+      .describe(
+        'Chat JID, e.g. 120363336345536173@g.us, tg:-1001234567890 or dc:1234567890123456',
+      ),
+    name: z.string().describe('Group display name'),
+    folder: z
+      .string()
+      .describe(
+        'Channel prefix and lowercase hyphenated name, e.g. whatsapp_family-chat or telegram_dev-team',
+      ),
+    trigger: z.string().describe('Trigger word, e.g. @Andy'),
   },
-  async (args) => {
-    if (!isMain) {
+  async (group) => {
+    if (!isMain)
       return {
-        content: [{ type: 'text' as const, text: 'Only the main group can register new groups.' }],
+        ...reply('Only the main group can register new groups.'),
         isError: true,
       };
-    }
-
-    const data = {
-      type: 'register_group',
-      jid: args.jid,
-      name: args.name,
-      folder: args.folder,
-      trigger: args.trigger,
-      timestamp: new Date().toISOString(),
-    };
-
-    writeIpcFile(TASKS_DIR, data);
-
-    return {
-      content: [{ type: 'text' as const, text: `Group "${args.name}" registered. It will start receiving messages immediately.` }],
-    };
+    return enqueue(
+      'register_group',
+      group,
+      `Group "${group.name}" registered. It will start receiving messages immediately.`,
+    );
   },
 );
 
-// Start the stdio transport
-const transport = new StdioServerTransport();
-await server.connect(transport);
+await server.connect(new StdioServerTransport());

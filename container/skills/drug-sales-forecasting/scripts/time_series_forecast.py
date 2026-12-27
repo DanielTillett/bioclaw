@@ -1,25 +1,10 @@
-"""Time-series forecasting module with patent cliff modeling.
+"""Project sales using trend, patent erosion and optional Prophet regressors."""
 
-Uses Prophet for forecasting with external regressors for:
-- Patent status (active/expired)
-- Competitor count (generic entries)
-- Market size growth
+from datetime import datetime
+from typing import Dict, Any, List
 
-Also includes erosion curve modeling for post-patent scenarios.
-"""
+INDUSTRY_MAX_SALES = 30_000_000_000
 
-import sys
-import os
-from typing import Dict, Any, Optional, List
-from datetime import datetime, timedelta
-import json
-
-# Add parent directories to path for imports
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-_claude_dir = os.path.dirname(os.path.dirname(os.path.dirname(_script_dir)))
-sys.path.insert(0, _claude_dir)
-
-# Try to import Prophet, fall back to simple model if not available
 try:
     from prophet import Prophet
     PROPHET_AVAILABLE = True
@@ -73,6 +58,21 @@ def calculate_erosion_curve(
     return min_share + decay
 
 
+def _expiry(date):
+    try:
+        return datetime.strptime(date, '%Y-%m-%d')
+    except (TypeError, ValueError):
+        return None
+
+
+def _cagr(history):
+    if not history or len(history) < 2:
+        return None
+    initial = history[0].get('sales', 0)
+    if initial > 0:
+        return (history[-1].get('sales', 0) / initial) ** (1 / (len(history) - 1)) - 1
+
+
 def generate_forecast_simple(
     current_sales: float,
     patent_expiry_date: str,
@@ -82,107 +82,33 @@ def generate_forecast_simple(
     scenario: str = "base",
     historical_cagr: float = None
 ) -> Dict[str, Any]:
-    """
-    Simple forecasting model (no Prophet required).
+    is_mature_generic = patent_expiry_date == 'EXPIRED'
+    expiry = _expiry(patent_expiry_date)
+    growth_mult, erosion_mult = {
+        'optimistic': (1.3, 0.7), 'pessimistic': (0.7, 1.3),
+    }.get(scenario, (1.0, 1.0))
+    erosion = 0.15 * erosion_mult
+    growth = market_growth_rate
+    if is_mature_generic:
+        growth = historical_cagr if historical_cagr is not None else 0.03
 
-    Uses:
-    - Market growth rate for pre-expiry growth
-    - Erosion curve for post-expiry decline
-    - CRITICAL FIX (2026-01-21): For already-expired patents (mature generics),
-      use historical CAGR instead of erosion model
-
-    Args:
-        current_sales: Current annual sales (USD)
-        patent_expiry_date: Patent expiry date (YYYY-MM-DD)
-        forecast_years: Years to forecast
-        market_growth_rate: Annual market growth rate
-        is_biologic: Whether drug is a biologic
-        scenario: "base", "optimistic", "pessimistic"
-        historical_cagr: Historical compound annual growth rate (for mature generics)
-
-    Returns:
-        dict: Forecast with yearly projections
-    """
-    # CRITICAL FIX: Industry maximum - no drug has ever exceeded ~$30B
-    INDUSTRY_MAX_SALES = 30_000_000_000
-
-    # Parse patent expiry
-    # CRITICAL FIX: Distinguish already-expired (mature generic) from specific expiry date
-    is_mature_generic = False
-    try:
-        if patent_expiry_date == 'EXPIRED':
-            # CRITICAL FIX: Don't apply erosion for mature generics
-            # They have stable markets - use historical CAGR instead
-            is_mature_generic = True
-            expiry = None  # Don't trigger erosion
-        else:
-            expiry = datetime.strptime(patent_expiry_date, '%Y-%m-%d')
-    except (ValueError, TypeError):
-        expiry = None
-
-    # Scenario adjustments
-    scenario_adjustments = {
-        'optimistic': {'growth_mult': 1.3, 'erosion_mult': 0.7},
-        'base': {'growth_mult': 1.0, 'erosion_mult': 1.0},
-        'pessimistic': {'growth_mult': 0.7, 'erosion_mult': 1.3}
-    }
-    adj = scenario_adjustments.get(scenario, scenario_adjustments['base'])
-
-    # Generate yearly forecasts
-    current_year = datetime.now().year
+    first_year = datetime.now().year
     forecasts = {}
     running_sales = current_sales
     was_capped = False
-
-    for year_offset in range(forecast_years + 1):
-        year = current_year + year_offset
-        year_date = datetime(year, 6, 30)  # Mid-year
-
-        if is_mature_generic:
-            # CRITICAL FIX: For mature generics, use historical CAGR or stable market assumption
-            if historical_cagr is not None:
-                # Use actual historical trend (can be positive or negative)
-                growth_rate = historical_cagr * adj['growth_mult']
-            else:
-                # Assume stable market with small growth (generic utilization tends to grow)
-                growth_rate = 0.03 * adj['growth_mult']  # 3% default for mature generics
-
-            running_sales *= (1 + growth_rate)
-            # Floor at 50% of current (market can't collapse completely for mature generic)
-            running_sales = max(running_sales, current_sales * 0.5)
-            # Ceiling at 150% of current (limited upside for mature generic)
-            running_sales = min(running_sales, current_sales * 1.5)
+    for year in range(first_year, first_year + forecast_years + 1):
+        months = (year - expiry.year) * 12 + 6 - expiry.month if expiry else -1
+        if months < 0:
+            running_sales *= 1 + growth * growth_mult
+            if is_mature_generic:
+                running_sales = min(max(running_sales, current_sales * 0.5), current_sales * 1.5)
         else:
-            # Original logic for patent-protected or specific expiry date
-            if expiry:
-                months_since_expiry = (year_date.year - expiry.year) * 12 + (year_date.month - expiry.month)
-            else:
-                months_since_expiry = -999  # Far in the future
-
-            if months_since_expiry < 0:
-                # Pre-expiry: Apply market growth
-                growth = 1 + (market_growth_rate * adj['growth_mult'])
-                running_sales *= growth
-            else:
-                # Post-expiry: Apply erosion (only for specific expiry date)
-                erosion_rate = 0.15 * adj['erosion_mult']
-                market_share = calculate_erosion_curve(
-                    months_since_expiry,
-                    erosion_rate=erosion_rate,
-                    is_biologic=is_biologic
-                )
-                # First year post-expiry, calculate from peak
-                if year_offset > 0 and months_since_expiry <= 12:
-                    peak_sales = forecasts.get(str(year - 1), current_sales)
-                    running_sales = peak_sales * market_share
-                else:
-                    running_sales = running_sales * market_share
-
-        # CRITICAL FIX: Apply industry ceiling
+            if months <= 12 and year > first_year:
+                running_sales = forecasts[str(year - 1)]
+            running_sales *= calculate_erosion_curve(months, erosion_rate=erosion, is_biologic=is_biologic)
         if running_sales > INDUSTRY_MAX_SALES:
-            running_sales = INDUSTRY_MAX_SALES
             was_capped = True
-
+            running_sales = INDUSTRY_MAX_SALES
         forecasts[str(year)] = round(running_sales, 0)
 
     return {
@@ -193,7 +119,7 @@ def generate_forecast_simple(
         'was_capped_at_industry_max': was_capped,
         'assumptions': {
             'market_growth_rate': market_growth_rate if not is_mature_generic else (historical_cagr or 0.03),
-            'erosion_rate': 0.15 * adj['erosion_mult'] if not is_mature_generic else None,
+            'erosion_rate': erosion if not is_mature_generic else None,
             'is_biologic': is_biologic,
             'patent_expiry_date': patent_expiry_date,
             'historical_cagr': historical_cagr,
@@ -267,7 +193,7 @@ def generate_forecast_prophet(
     if patent_expiry_date and patent_expiry_date != 'EXPIRED':
         try:
             expiry = pd.to_datetime(patent_expiry_date)
-        except:
+        except (TypeError, ValueError):
             pass
     elif patent_expiry_date == 'EXPIRED':
         expiry = pd.to_datetime('2020-01-01')  # Past date
@@ -303,27 +229,11 @@ def generate_forecast_prophet(
     df['patent_status'] = df['ds'].apply(calc_patent_status)
     df['market_growth'] = df['ds'].apply(calc_market_growth)
 
-    # Initialize Prophet with appropriate settings
-    if is_annual_data:
-        # For annual data: disable seasonality, use linear growth
-        model = Prophet(
-            growth='linear',
-            yearly_seasonality=False,
-            weekly_seasonality=False,
-            daily_seasonality=False,
-            seasonality_mode='multiplicative',
-            interval_width=0.80 * adj['uncertainty']
-        )
-    else:
-        # For monthly+ data: enable yearly seasonality
-        model = Prophet(
-            growth='linear',
-            yearly_seasonality=True,
-            weekly_seasonality=False,
-            daily_seasonality=False,
-            seasonality_mode='multiplicative',
-            interval_width=0.80 * adj['uncertainty']
-        )
+    model = Prophet(
+        growth='linear', yearly_seasonality=not is_annual_data,
+        weekly_seasonality=False, daily_seasonality=False,
+        seasonality_mode='multiplicative', interval_width=0.80 * adj['uncertainty'],
+    )
 
     # Add regressors
     model.add_regressor('patent_status', mode='multiplicative')
@@ -361,42 +271,27 @@ def generate_forecast_prophet(
     forecast['year'] = forecast['ds'].dt.year
     current_year = datetime.now().year
 
-    # Get unique future years
-    future_years = sorted(forecast[forecast['year'] >= current_year]['year'].unique())
-
-    # CRITICAL FIX (2026-01-21): Cap forecasts at industry maximum
-    # No single drug has ever exceeded ~$25-30B in annual sales
-    # Examples: Humira peaked at ~$21B, Keytruda at ~$25B
-    INDUSTRY_MAX_SALES = 30_000_000_000  # $30B ceiling
-
-    # Build yearly forecasts dict
-    yearly_forecasts = {}
+    years = sorted(forecast.loc[forecast['year'] >= current_year, 'year'].unique())
+    forecasts, intervals = {}, {}
     was_capped = False
-    for year in future_years[:forecast_years + 1]:
-        year_data = forecast[forecast['year'] == year]
-        if not year_data.empty:
-            # Use mean for the year, ensuring positive values
-            yhat = max(0, year_data['yhat'].mean())
-            # CRITICAL FIX: Apply industry ceiling
-            if yhat > INDUSTRY_MAX_SALES:
-                yhat = INDUSTRY_MAX_SALES
-                was_capped = True
-            yearly_forecasts[str(year)] = round(yhat, 0)
+    for year in years[:forecast_years + 1]:
+        rows = forecast[forecast['year'] == year]
+        mean = max(0, rows['yhat'].mean())
+        if mean > INDUSTRY_MAX_SALES:
+            was_capped = True
+        forecasts[str(year)] = round(min(mean, INDUSTRY_MAX_SALES), 0)
+        intervals[str(year)] = {
+            'lower': round(max(0, rows['yhat_lower'].mean()), 0),
+            'upper': round(min(INDUSTRY_MAX_SALES, rows['yhat_upper'].mean()), 0),
+        }
 
     return {
-        'forecasts': yearly_forecasts,
+        'forecasts': forecasts,
         'model': 'prophet',
         'scenario': scenario,
         'was_capped_at_industry_max': was_capped,
         'industry_max': INDUSTRY_MAX_SALES if was_capped else None,
-        'confidence_intervals': {
-            str(year): {
-                'lower': round(max(0, forecast[forecast['year'] == year]['yhat_lower'].mean()), 0),
-                'upper': round(min(INDUSTRY_MAX_SALES, forecast[forecast['year'] == year]['yhat_upper'].mean()), 0)
-            }
-            for year in future_years[:forecast_years + 1]
-            if not forecast[forecast['year'] == year].empty
-        },
+        'confidence_intervals': intervals,
         'assumptions': {
             'market_growth_rate': market_growth_rate,
             'is_biologic': is_biologic,
@@ -418,88 +313,30 @@ def forecast_drug_sales(
     is_biologic: bool = False,
     scenario: str = "base"
 ) -> Dict[str, Any]:
-    """
-    Main forecasting function.
-
-    Args:
-        drug_name: Drug name for reporting
-        current_sales: Current annual sales (if no historical data)
-        historical_sales: List of {'date': 'YYYY-MM-DD', 'sales': float}
-        patent_expiry_date: Patent expiry date (YYYY-MM-DD)
-        forecast_years: Years to forecast
-        market_growth_rate: Annual market growth rate
-        is_biologic: Whether drug is a biologic
-        scenario: "base", "optimistic", "pessimistic"
-
-    Returns:
-        dict: Complete forecast with projections and assumptions
-    """
-    result = {
-        'drug_name': drug_name,
-        'forecast_period': f"{datetime.now().year}-{datetime.now().year + forecast_years}",
-        'patent_expiry': patent_expiry_date,
-        'is_biologic': is_biologic,
-        'scenario': scenario
+    options = dict(patent_expiry_date=patent_expiry_date, forecast_years=forecast_years,
+                   market_growth_rate=market_growth_rate, is_biologic=is_biologic, scenario=scenario)
+    if PROPHET_AVAILABLE and historical_sales and len(historical_sales) >= 3:
+        model = generate_forecast_prophet(historical_sales=historical_sales, **options)
+    else:
+        model = generate_forecast_simple(current_sales=current_sales or 1_000_000_000,
+                                         historical_cagr=_cagr(historical_sales), **options)
+    risks = []
+    today = datetime.now()
+    expiry = _expiry(patent_expiry_date)
+    if expiry:
+        years = (expiry - today).days / 365.25
+        if years < 2:
+            risks.append('High risk: Patent expiry within 2 years')
+        elif years < 5:
+            risks.append('Medium risk: Patent expiry within 5 years')
+    risks.append('Biologic: Biosimilar erosion typically slower than generics' if is_biologic
+                 else 'Small molecule: Rapid generic erosion expected post-expiry')
+    return {
+        'drug_name': drug_name, 'forecast_period': f'{today.year}-{today.year + forecast_years}',
+        'patent_expiry': patent_expiry_date, 'is_biologic': is_biologic, 'scenario': scenario,
+        'forecasts': model['forecasts'], 'model_used': model['model'],
+        'assumptions': model['assumptions'], 'risk_factors': risks,
     }
-
-    # Calculate historical CAGR if we have historical data (critical for mature generics)
-    historical_cagr = None
-    if historical_sales and len(historical_sales) >= 2:
-        first_sales = historical_sales[0].get('sales', 0)
-        last_sales = historical_sales[-1].get('sales', 0)
-        n_years = len(historical_sales) - 1
-        if first_sales > 0 and n_years > 0:
-            historical_cagr = (last_sales / first_sales) ** (1 / n_years) - 1
-
-    # Use Prophet if historical data available (3+ points) and Prophet installed
-    # Prophet can work with annual data (3-5 years from Medicare) or monthly data
-    if historical_sales and len(historical_sales) >= 3 and PROPHET_AVAILABLE:
-        forecast_result = generate_forecast_prophet(
-            historical_sales=historical_sales,
-            patent_expiry_date=patent_expiry_date,
-            forecast_years=forecast_years,
-            market_growth_rate=market_growth_rate,
-            is_biologic=is_biologic,
-            scenario=scenario
-        )
-    else:
-        # Use simple model
-        sales = current_sales or 1_000_000_000  # Default $1B if unknown
-        forecast_result = generate_forecast_simple(
-            current_sales=sales,
-            patent_expiry_date=patent_expiry_date,
-            forecast_years=forecast_years,
-            market_growth_rate=market_growth_rate,
-            is_biologic=is_biologic,
-            scenario=scenario,
-            historical_cagr=historical_cagr  # Pass CAGR for mature generic handling
-        )
-
-    result['forecasts'] = forecast_result['forecasts']
-    result['model_used'] = forecast_result['model']
-    result['assumptions'] = forecast_result['assumptions']
-
-    # Add risk factors
-    result['risk_factors'] = []
-
-    if patent_expiry_date:
-        try:
-            expiry = datetime.strptime(patent_expiry_date, '%Y-%m-%d')
-            years_to_expiry = (expiry - datetime.now()).days / 365.25
-
-            if years_to_expiry < 2:
-                result['risk_factors'].append('High risk: Patent expiry within 2 years')
-            elif years_to_expiry < 5:
-                result['risk_factors'].append('Medium risk: Patent expiry within 5 years')
-        except:
-            pass
-
-    if is_biologic:
-        result['risk_factors'].append('Biologic: Biosimilar erosion typically slower than generics')
-    else:
-        result['risk_factors'].append('Small molecule: Rapid generic erosion expected post-expiry')
-
-    return result
 
 
 def estimate_carrying_capacity(
@@ -508,58 +345,15 @@ def estimate_carrying_capacity(
     tam: float = None,
     historical_cagr: float = None
 ) -> tuple:
-    """
-    Estimate carrying capacity (market ceiling) for logistic growth model.
-
-    Uses multiple signals to estimate a reasonable market ceiling:
-    1. Segment revenue (if available) - drug can capture portion of segment
-    2. TAM (total addressable market) - theoretical maximum
-    3. Historical CAGR - if growth is explosive, ceiling is higher
-    4. Industry benchmarks - largest drugs historically peak at ~$20-25B
-
-    Returns:
-        tuple: (cap_mean, cap_std) for Monte Carlo sampling
-    """
-    estimates = []
-
-    # Signal 1: Segment revenue - drug could capture 30-70% of segment
+    estimates = [25_000_000_000, current_sales * 1.5]
     if segment_revenue and segment_revenue > current_sales:
-        cap_from_segment = segment_revenue * 0.5  # Assume 50% capture on average
-        estimates.append(cap_from_segment)
-
-    # Signal 2: TAM - drug could capture 5-20% of TAM
+        estimates.append(segment_revenue * 0.5)
     if tam and tam > current_sales:
-        cap_from_tam = tam * 0.10  # Assume 10% capture on average
-        estimates.append(cap_from_tam)
-
-    # Signal 3: Historical CAGR suggests growth trajectory
-    if historical_cagr and historical_cagr > 0.3:  # High-growth drug (>30% CAGR)
-        # High-growth drugs can reach larger peaks
-        # But growth eventually slows - estimate 3-5x current sales
-        cap_from_growth = current_sales * 4
-        estimates.append(cap_from_growth)
-
-    # Signal 4: Industry benchmark - largest single drugs peak ~$20-25B
-    # Humira peaked at ~$21B, Keytruda at ~$25B
-    industry_benchmark = 25_000_000_000  # $25B
-    estimates.append(industry_benchmark)
-
-    # Signal 5: Current sales floor - ceiling must be > current
-    # Minimum ceiling is 1.5x current sales
-    min_ceiling = current_sales * 1.5
-    estimates.append(min_ceiling)
-
-    if estimates:
-        # Use median of estimates as mean, with reasonable uncertainty
-        cap_mean = float(np.median(estimates))
-        # Ensure ceiling is at least 1.2x current sales
-        cap_mean = max(cap_mean, current_sales * 1.2)
-        # Standard deviation is 30% of mean (significant uncertainty)
-        cap_std = cap_mean * 0.30
-        return cap_mean, cap_std
-    else:
-        # Fallback: 3x current sales with high uncertainty
-        return current_sales * 3, current_sales * 1.0
+        estimates.append(tam * 0.1)
+    if historical_cagr and historical_cagr > 0.3:
+        estimates.append(current_sales * 4)
+    mean = max(float(np.median(estimates)), current_sales * 1.2)
+    return mean, mean * 0.3
 
 
 def run_monte_carlo_simulation(
@@ -647,7 +441,7 @@ def run_monte_carlo_simulation(
     if patent_expiry_date and patent_expiry_date != 'EXPIRED':
         try:
             expiry_year = int(patent_expiry_date[:4])
-        except:
+        except (TypeError, ValueError):
             pass
     elif patent_expiry_date == 'EXPIRED':
         # CRITICAL FIX: For already-expired patents, DON'T apply erosion model
@@ -748,32 +542,17 @@ def run_monte_carlo_simulation(
     # Convert to DataFrame for percentile calculations
     sim_df = pd.DataFrame(all_simulations)
 
-    # Calculate percentiles for each year
+    levels = (5, 10, 25, 50, 75, 90, 95)
     percentiles = {}
-    for year in years:
-        year_str = str(year)
-        year_data = sim_df[year_str]
-        percentiles[year_str] = {
-            'p5': float(np.percentile(year_data, 5)),
-            'p10': float(np.percentile(year_data, 10)),
-            'p25': float(np.percentile(year_data, 25)),
-            'p50': float(np.percentile(year_data, 50)),  # Median
-            'p75': float(np.percentile(year_data, 75)),
-            'p90': float(np.percentile(year_data, 90)),
-            'p95': float(np.percentile(year_data, 95)),
-            'mean': float(year_data.mean()),
-            'std': float(year_data.std())
+    for key, values in sim_df.items():
+        quantiles = np.percentile(values, levels)
+        percentiles[key] = {
+            **{f'p{p}': float(q) for p, q in zip(levels, quantiles)},
+            'mean': float(values.mean()), 'std': float(values.std()),
         }
-
-    # Calculate summary statistics
     final_year = str(years[-1])
-    final_dist = sim_df[final_year]
-
-    # Determine model type for transparency
-    if is_already_expired:
-        model_type = 'mature_generic_cagr'  # Uses historical CAGR, stable market
-    else:
-        model_type = 'logistic_monte_carlo'  # Uses S-curve growth + patent erosion
+    final = percentiles[final_year]
+    model_type = 'mature_generic_cagr' if is_already_expired else 'logistic_monte_carlo'
 
     return {
         'n_simulations': n_simulations,
@@ -786,10 +565,10 @@ def run_monte_carlo_simulation(
         'summary': {
             'current_sales': current_sales,
             'final_year': final_year,
-            'final_year_median': float(np.percentile(final_dist, 50)),
-            'final_year_p10_p90': (float(np.percentile(final_dist, 10)), float(np.percentile(final_dist, 90))),
-            'final_year_p5_p95': (float(np.percentile(final_dist, 5)), float(np.percentile(final_dist, 95))),
-            'coefficient_of_variation': float(final_dist.std() / final_dist.mean()) if final_dist.mean() > 0 else 0
+            'final_year_median': final['p50'],
+            'final_year_p10_p90': (final['p10'], final['p90']),
+            'final_year_p5_p95': (final['p5'], final['p95']),
+            'coefficient_of_variation': final['std'] / final['mean'] if final['mean'] > 0 else 0
         },
         'carrying_capacity': {
             'mean': carrying_capacity_mean,
@@ -820,90 +599,29 @@ def generate_all_scenarios(
     segment_revenue: float = None,
     tam: float = None
 ) -> Dict[str, Any]:
-    """
-    Generate forecasts for all scenarios (base, optimistic, pessimistic).
-
-    Runs Monte Carlo simulation with LOGISTIC GROWTH for realistic forecasting.
-    The Monte Carlo model uses:
-    - S-curve growth toward a carrying capacity (market ceiling)
-    - Uncertainty on the ceiling itself (sampled from distribution)
-    - Patent erosion modeling post-expiry
-
-    Args:
-        drug_name: Drug name
-        current_sales: Current annual sales
-        patent_expiry_date: Patent expiry date (YYYY-MM-DD) or "EXPIRED"
-        forecast_years: Years to forecast
-        is_biologic: Whether drug is a biologic
-        historical_sales: Optional list of {'date': 'YYYY-MM-DD', 'sales': float}
-                         If provided and Prophet available, uses ML-based forecasting
-        run_monte_carlo: Whether to run Monte Carlo simulation (default True)
-        competitive_pressure: Additional competitive pressure (0-1) based on active trials
-        segment_revenue: Manufacturer segment revenue (for ceiling estimation)
-        tam: Total addressable market (for ceiling estimation)
-
-    Returns:
-        dict: Forecasts for all three scenarios plus Monte Carlo results with logistic growth
-    """
+    options = dict(current_sales=current_sales, patent_expiry_date=patent_expiry_date,
+                   forecast_years=forecast_years, is_biologic=is_biologic)
     scenarios = {}
-    model_used = 'simple_erosion'
-
-    for scenario in ['base', 'optimistic', 'pessimistic']:
-        forecast = forecast_drug_sales(
-            drug_name=drug_name,
-            current_sales=current_sales,
-            historical_sales=historical_sales,
-            patent_expiry_date=patent_expiry_date,
-            forecast_years=forecast_years,
-            is_biologic=is_biologic,
-            scenario=scenario
-        )
-        scenarios[scenario] = forecast['forecasts']
-        model_used = forecast.get('model_used', 'simple_erosion')
-
+    for scenario in ('base', 'optimistic', 'pessimistic'):
+        model = forecast_drug_sales(drug_name=drug_name, historical_sales=historical_sales,
+                                    scenario=scenario, **options)
+        scenarios[scenario] = model['forecasts']
+    peak = max(scenarios['base'], key=scenarios['base'].get)
     result = {
-        'drug_name': drug_name,
-        'current_sales': current_sales,
-        'patent_expiry': patent_expiry_date,
-        'forecast_years': forecast_years,
-        'model_used': model_used,
-        'historical_data_points': len(historical_sales) if historical_sales else 0,
-        'scenarios': scenarios,
+        'drug_name': drug_name, 'current_sales': current_sales, 'patent_expiry': patent_expiry_date,
+        'forecast_years': forecast_years, 'model_used': model.get('model_used', 'simple_erosion'),
+        'historical_data_points': len(historical_sales or []), 'scenarios': scenarios,
         'summary': {
-            'peak_year': max(scenarios['base'].items(), key=lambda x: x[1])[0],
-            'peak_sales_base': max(scenarios['base'].values()),
-            'final_year_range': {
-                'pessimistic': list(scenarios['pessimistic'].values())[-1],
-                'base': list(scenarios['base'].values())[-1],
-                'optimistic': list(scenarios['optimistic'].values())[-1]
-            }
-        }
+            'peak_year': peak, 'peak_sales_base': scenarios['base'][peak],
+            'final_year_range': {name: next(reversed(scenarios[name].values()))
+                                 for name in ('pessimistic', 'base', 'optimistic')},
+        },
     }
-
-    # Calculate historical CAGR if we have historical data
-    historical_cagr = None
-    if historical_sales and len(historical_sales) >= 2:
-        first_sales = historical_sales[0]['sales']
-        last_sales = historical_sales[-1]['sales']
-        n_years = len(historical_sales) - 1
-        if first_sales > 0 and n_years > 0:
-            historical_cagr = (last_sales / first_sales) ** (1 / n_years) - 1
-
-    # Run Monte Carlo simulation with logistic growth if requested
     if run_monte_carlo and PANDAS_AVAILABLE:
-        mc_result = run_monte_carlo_simulation(
-            current_sales=current_sales,
-            patent_expiry_date=patent_expiry_date,
-            forecast_years=forecast_years,
-            is_biologic=is_biologic,
-            n_simulations=1000,
-            competitive_pressure=competitive_pressure,
-            segment_revenue=segment_revenue,
-            tam=tam,
-            historical_cagr=historical_cagr
+        result['monte_carlo'] = run_monte_carlo_simulation(
+            n_simulations=1000, competitive_pressure=competitive_pressure, segment_revenue=segment_revenue,
+            tam=tam, historical_cagr=_cagr(historical_sales), **options,
         )
-        result['monte_carlo'] = mc_result
-
     return result
 
 

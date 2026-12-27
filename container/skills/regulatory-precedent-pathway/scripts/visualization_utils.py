@@ -25,76 +25,50 @@ _ACRONYM_PRESERVES = {
 
 
 def _smart_title(text: str) -> str:
-    """Title-case text while preserving known acronyms."""
     if not text:
         return text
-    words = text.split()
-    result = []
-    for word in words:
+
+    def title(word):
         if word.lower() in _ACRONYM_PRESERVES:
-            result.append(word.upper() if word.lower() == word else word)
-        else:
-            result.append(word.title() if word == word.lower() or word == word.upper() else word)
-    return ' '.join(result)
+            return word.upper() if word.lower() == word else word
+        return word.title() if word in (word.lower(), word.upper()) else word
+
+    return ' '.join(map(title, text.split()))
 
 
 def generate_report(result: Dict[str, Any]) -> str:
-    """Generate full ASCII report from analysis results."""
-    lines = []
-
-    # Handle error mode (e.g., empty indication)
-    if result.get('mode') == 'error':
+    mode = result.get('mode', 'precedent')
+    if mode == 'error':
         return result.get('error', 'An error occurred.')
 
-    indication = result.get('indication', 'Unknown')
-    modality = result.get('modality', 'Not specified')
     regions = result.get('target_regions', ['US', 'EU'])
-    mode = result.get('mode', 'precedent')
-    date_str = datetime.now().strftime('%Y-%m-%d')
-
-    # Header
-    lines.append(REPORT_SEPARATOR)
-    lines.append(f"REGULATORY PRECEDENT & PATHWAY ANALYSIS: {indication.upper()}")
-    lines.append(f"Modality: {_smart_title(modality)} | Regions: {', '.join(regions)} | Date: {date_str}")
-    lines.append(REPORT_SEPARATOR)
-    lines.append("")
-
-    # Section 1: Precedents or Benchmarks
+    modality = _smart_title(result.get('modality', 'Not specified'))
+    lines = [
+        REPORT_SEPARATOR,
+        f"REGULATORY PRECEDENT & PATHWAY ANALYSIS: {result.get('indication', 'Unknown').upper()}",
+        f"Modality: {modality} | Regions: {', '.join(regions)} | Date: {datetime.now():%Y-%m-%d}",
+        REPORT_SEPARATOR, "",
+    ]
     if mode == 'precedent':
         lines.extend(_render_precedents(result.get('precedent_data', {})))
     else:
         lines.extend(_render_benchmarks(result.get('benchmark_data', {})))
 
-    # Section 1.5: Patent Landscape
-    patent_data = result.get('patent_data', {})
-    if patent_data and patent_data.get('drug_patents'):
-        lines.extend(_render_patent_landscape(patent_data))
+    patents = result.get('patent_data') or {}
+    if patents.get('drug_patents'):
+        lines.extend(_render_patent_landscape(patents))
+    if result.get('pathway_data'):
+        lines.extend(_render_pathways(result['pathway_data'], regions))
 
-    # Section 2: Pathway Analysis
-    pathways = result.get('pathway_data', {})
-    if pathways:
-        lines.extend(_render_pathways(pathways, regions))
-
-    # Section 3: Designations
-    designation_data = result.get('designation_data', {})
-    if designation_data:
-        lines.extend(_render_designations(designation_data))
-
-    # Section 4: Pediatric
-    pediatric = designation_data.get('pediatric', {})
-    if pediatric:
-        lines.extend(_render_pediatric(pediatric))
-
-    # Section 5: Companion Diagnostic
-    cdx = designation_data.get('companion_diagnostic', {})
-    if cdx:
-        lines.extend(_render_cdx(cdx))
-
-    # Sources
-    lines.extend(_render_sources(result))
-
-    lines.append(REPORT_SEPARATOR)
-    return '\n'.join(lines)
+    designations = result.get('designation_data') or {}
+    for data, render in (
+        (designations, _render_designations),
+        (designations.get('pediatric'), _render_pediatric),
+        (designations.get('companion_diagnostic'), _render_cdx),
+    ):
+        if data:
+            lines.extend(render(data))
+    return '\n'.join([*lines, *_render_sources(result), REPORT_SEPARATOR])
 
 
 def _render_precedents(prec_data: Dict[str, Any]) -> List[str]:

@@ -5,7 +5,7 @@ description: Use when the user wants local voice transcription instead of OpenAI
 
 # Use Local Whisper
 
-Switches voice transcription from OpenAI's Whisper API to local whisper.cpp. Runs entirely on-device — no API key, no network, no cost.
+Switches voice transcription from OpenAI's Whisper API to local whisper.cpp. Transcription runs on the host. WhatsApp still needs a connection to download audio.
 
 **Channel support:** Currently WhatsApp only. The transcription module (`src/transcription.ts`) uses Baileys types for audio download. Other channels (Telegram, Discord, etc.) would need their own audio-download logic before this skill can serve them.
 
@@ -13,7 +13,7 @@ Switches voice transcription from OpenAI's Whisper API to local whisper.cpp. Run
 
 ## Prerequisites
 
-- `voice-transcription` skill must be applied first (WhatsApp channel)
+- Register the built-in voice capability first if `voice-transcription` is missing from the skill state. Run `node --import tsx scripts/apply-skill.ts .claude/skills/add-voice-transcription` from the project root. This local check requires no API key.
 - macOS with Apple Silicon (M1+) recommended
 - `whisper-cpp` installed: `brew install whisper-cpp` (provides the `whisper-cli` binary)
 - `ffmpeg` installed: `brew install ffmpeg`
@@ -54,7 +54,7 @@ For better accuracy at the cost of speed, use `ggml-small.bin` (466MB) or `ggml-
 ## Phase 2: Apply Code Changes
 
 ```bash
-npx tsx scripts/apply-skill.ts .claude/skills/use-local-whisper
+node --import tsx scripts/apply-skill.ts .claude/skills/use-local-whisper
 ```
 
 This modifies `src/transcription.ts` to use the `whisper-cli` binary instead of the OpenAI API.
@@ -101,12 +101,11 @@ tail -f logs/nanoclaw.log | grep -i -E "voice|transcri|whisper"
 ```
 
 Look for:
-- `Transcribed voice message` — successful transcription
-- `whisper.cpp transcription failed` — check model path, ffmpeg, or PATH
+- `Voice message download or whisper.cpp transcription failed` — check model path, ffmpeg, or PATH
 
 ## Configuration
 
-Environment variables (optional, set in `.env`):
+Set these optional variables in the host process environment.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

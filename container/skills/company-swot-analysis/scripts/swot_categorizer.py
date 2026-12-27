@@ -1,35 +1,26 @@
 #!/usr/bin/env python3
-"""
-SWOT categorization logic for company SWOT analysis.
-
-This module provides the core business logic for categorizing
-collected data into Strengths, Weaknesses, Opportunities, and Threats.
-"""
-
-from typing import Any, Dict, List, Optional
+"""Group company evidence into the four sections of the SWOT report."""
 
 
 def categorize_swot(clinical_data, financial_data, fda_data, market_data,
                     ema_data=None, company_name=None, peer_data=None):
-    """Categorize data into SWOT framework with specific, named insights.
-
-    Args:
-        clinical_data: Clinical trial pipeline data (with lead_drugs, notable_trials)
-        financial_data: SEC EDGAR financial data (with multi-year trends)
-        fda_data: FDA approved products data
-        peer_data: Peer comparison data (optional)
-        market_data: Yahoo Finance market data
-        ema_data: EMA approved products data (optional)
-        company_name: Company name (optional)
-    """
     print("\n🎯 Categorizing into SWOT framework...")
-
     swot = {'strengths': [], 'weaknesses': [], 'opportunities': [], 'threats': []}
+    revenue = _strengths(swot, clinical_data, financial_data, fda_data, market_data, ema_data)
+    _weaknesses(swot, clinical_data, financial_data, fda_data, market_data, peer_data)
+    areas = _opportunities(swot, clinical_data, financial_data, market_data, revenue)
+    _threats(swot, clinical_data, financial_data, fda_data, market_data, areas)
+    # Empty SWOT guard: when all quadrants are nearly empty, flag insufficient data
+    total_points = sum(len(v) for v in swot.values())
+    if total_points <= 1:
+        swot['_insufficient_data'] = True
+        company_str = f" for {company_name}" if company_name else ""
+        print(f"   Warning: Insufficient data{company_str} — SWOT analysis may be unreliable")
 
-    # =========================================================================
-    # STRENGTHS - Specific, named insights
-    # =========================================================================
+    return swot
 
+
+def _strengths(swot, clinical_data, financial_data, fda_data, market_data, ema_data):
     # Lead drug franchise
     lead_drugs = clinical_data.get('lead_drugs', [])
     if lead_drugs:
@@ -194,13 +185,10 @@ def categorize_swot(clinical_data, financial_data, fda_data, market_data,
                 'point': f"Market capitalization of ${cap_b:.1f}B",
                 'evidence': "Public company with established investor base"
             })
+    return actual_revenue
 
-    # NOTE: EMA strength entry is consolidated above in "Global Regulatory" — no duplicate here
 
-    # =========================================================================
-    # WEAKNESSES - Data-driven concerns
-    # =========================================================================
-
+def _weaknesses(swot, clinical_data, financial_data, fda_data, market_data, peer_data):
     # Limited late-stage pipeline
     # Helper to count Phase 3 trials including combined phases (Phase2, Phase3)
     phase_dist = clinical_data.get('phase_distribution', {})
@@ -423,10 +411,8 @@ def categorize_swot(clinical_data, financial_data, fda_data, market_data,
             'evidence': f"{len(peers)} comparable companies identified"
         })
 
-    # =========================================================================
-    # OPPORTUNITIES - Growth potential
-    # =========================================================================
 
+def _opportunities(swot, clinical_data, financial_data, market_data, actual_revenue):
     # Notable late-stage trials (named)
     notable = clinical_data.get('notable_trials', [])
     if notable:
@@ -522,16 +508,15 @@ def categorize_swot(clinical_data, financial_data, fda_data, market_data,
             'point': f"Active clinical pipeline with {total_trials} trials{lead_str}",
             'evidence': f"Pipeline advancement across {len(filtered_areas)} therapeutic areas represents near-term value creation"
         })
+    return filtered_areas
 
-    # =========================================================================
-    # THREATS - External risks
-    # =========================================================================
 
+def _threats(swot, clinical_data, financial_data, fda_data, market_data, filtered_areas):
+    segment_revenue = financial_data.get('segment_revenue', {})
     # Competition in key therapeutic areas
     # Always add a competitive threat if they have clinical programs
     if filtered_areas:
         top_area = filtered_areas[0]
-        area_trials = therapeutic_areas.get(top_area, 0)
         # Shorten long indication names
         top_area_short = top_area[:50] + '...' if len(top_area) > 50 else top_area
         swot['threats'].append({
@@ -659,12 +644,3 @@ def categorize_swot(clinical_data, financial_data, fda_data, market_data,
             'point': "Pharmaceutical sector faces ongoing pricing and regulatory pressure",
             'evidence': "IRA drug pricing provisions, global reference pricing trends, and payer consolidation"
         })
-
-    # Empty SWOT guard: when all quadrants are nearly empty, flag insufficient data
-    total_points = sum(len(v) for v in swot.values())
-    if total_points <= 1:
-        swot['_insufficient_data'] = True
-        company_str = f" for {company_name}" if company_name else ""
-        print(f"   Warning: Insufficient data{company_str} — SWOT analysis may be unreliable")
-
-    return swot

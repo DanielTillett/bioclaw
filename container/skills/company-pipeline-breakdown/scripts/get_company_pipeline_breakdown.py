@@ -17,8 +17,11 @@ Usage:
 from pathlib import Path
 import sys
 import os
+import itertools
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from contextlib import ExitStack
+from functools import partial
 from typing import Dict, List, Optional, Callable
 
 # Add script directory to path for local imports
@@ -86,48 +89,122 @@ def get_company_pipeline_breakdown(
             - device_pipeline: (if include_devices=True) Medical device pipeline
             - marketed_products: (if include_marketed=True) FDA-approved marketed drugs/devices
     """
-    # Initialize MCP clients (BioClaw container adaptation)
-    # In riot-flames, these were injected via mcp_funcs dict.
-    # In BioClaw, we call the MCP servers directly via stdio.
-    _ctgov_client = McpClient(ctgov_server)
-    _fda_client = McpClient(fda_server)
-    _ema_client = McpClient(ema_server)
+    with ExitStack() as stack:
+        funcs = dict(mcp_funcs or {})
+        try:
+            if not (funcs.get('ctgov_search') and funcs.get('ctgov_get_study')):
+                ctgov = stack.enter_context(McpClient(ctgov_server))
+                for name, method in [('ctgov_search', 'search'), ('ctgov_get_study', 'get')]:
+                    if not funcs.get(name):
+                        funcs[name] = partial(ctgov.call, 'ct_gov_studies', method=method)
+        except Exception as exc:
+            return {'error': f'ClinicalTrials.gov MCP not available: {exc}', 'success': False}
 
+        check_drugs = include_drugs and not skip_regulatory
+        for needed, key, server, tool, method in [
+            (include_marketed or check_drugs, 'fda_lookup', fda_server, 'fda_info', 'lookup_drug'),
+            (check_drugs, 'ema_search', ema_server, 'ema_info', 'search_medicines'),
+        ]:
+            if needed and not funcs.get(key):
+                try:
+                    client = stack.enter_context(McpClient(server))
+                    funcs[key] = partial(client.call, tool, method=method)
+                except Exception:
+                    continue
+        return _analyse_pipeline(company, include_subsidiaries, skip_regulatory, max_trials,
+                                 include_drugs, include_devices, include_marketed, progress_callback, funcs)
+
+
+def _search_trials(search, lead, intervention, ids, counts, pages=1, *, fallback=False):
+    """Keep partial results on failure and report first-page counts by sponsor."""
+    query = dict(lead=lead, studyType='interventional', interventionType=intervention,
+                 status='RECRUITING OR ACTIVE_NOT_RECRUITING', pageSize=1000)
+    if fallback:
+        query['status'] = 'recruiting OR active_not_recruiting'
+    for page in range(pages):
+        result = search(**query)
+        text = result if isinstance(result, str) else result.get('text', str(result))
+        matches = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', text, re.MULTILINE)
+        ids.update(matches)
+        if not page and matches:
+            counts[lead] = len(matches)
+        token = re.search(r'`pageToken:\s*"([^"]+)"', text)
+        if not token:
+            break
+        query['pageToken'] = token.group(1)
+
+
+def _drug_trials(search, company, names, subsidiaries, progress):
+    ids, counts = set(), {}
+    progress.report_search_progress(1, f"Searching for sponsors containing '{company}'...")
     try:
-        _ctgov_client.connect()
-    except Exception as e:
-        return {'error': f'ClinicalTrials.gov MCP not available: {e}', 'success': False}
+        _search_trials(search, company, 'drug OR biological', ids, counts, pages=10)
+    except Exception as exc:
+        print(f"    Warning: Error in primary search: {exc}")
 
-    try:
-        _fda_client.connect()
-    except Exception:
-        pass  # FDA is optional (skip_regulatory)
+    if not ids and len(names) > 1:
+        print(f"    Primary search found 0 results, trying {len(names) - 1} name variations...")
+        for index, name in enumerate(names, 1):
+            if name == company:
+                continue
+            progress.report_search_progress(index, f"Trying '{name}'...")
+            try:
+                _search_trials(search, name, 'drug OR biological', ids, counts)
+                if name in counts:
+                    print(f"    Found {counts[name]} trials via '{name}'")
+            except Exception as exc:
+                print(f"    Warning: Error searching for '{name}': {exc}")
+    for name in subsidiaries:
+        if company.lower() not in name.lower():
+            progress.report_search_progress(1, f"Searching subsidiary '{name}'...")
+            try:
+                _search_trials(search, name, 'drug OR biological', ids, counts)
+            except Exception as exc:
+                print(f"    Warning: Error searching for '{name}': {exc}")
+    return list(ids), counts
 
-    try:
-        _ema_client.connect()
-    except Exception:
-        pass  # EMA is optional
 
-    # Wrap MCP calls to match riot-flames function signatures.
-    # riot-flames callers pass method="search" or method="suggest" etc.
-    # We pass those through to the MCP tool as-is.
-    def ct_search(**kwargs):
-        method = kwargs.pop("method", "search")
-        return _ctgov_client.call("ct_gov_studies", method=method, **kwargs)
+def _asset_tables(assets, kind, statuses):
+    """Rank each asset once. Late-stage rows include all assets, even beyond the device limit."""
+    if kind == 'drug':
+        field, highest = 'phase', _get_highest_phase
+        order = ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4']
+    else:
+        field, highest = 'stage', _get_highest_device_stage
+        order = ['Feasibility', 'Pivotal', 'Post-Market']
+    rank = {label: i for i, label in enumerate(order, 1)}
+    rows, late = {}, []
+    for name, asset in assets.items():
+        stages = asset[field + 's']
+        level = highest(stages)
+        indications = sorted(asset['indications'])
+        areas = sorted(asset['therapeutic_areas'])
+        trials, enrollment = asset['total_trials'], asset['total_enrollment']
+        flags = statuses(name)
+        rows[name] = {
+            'indications': indications[:5], 'therapeutic_areas': areas,
+            field + 's': sorted(stages), 'highest_' + field: level,
+            'total_trials': trials, 'total_enrollment': enrollment, **flags,
+        }
+        if level in order[-2:]:
+            late.append({
+                kind: name, 'indications': indications[:3], 'therapeutic_areas': areas,
+                field: level, 'trials': trials, 'enrollment': enrollment, **flags,
+            })
+    late.sort(key=lambda row: -row['enrollment'])
+    ranked = sorted(rows, key=lambda name: (
+        -rank.get(rows[name]['highest_' + field], 0), -rows[name]['total_trials']
+    ))
+    if kind == 'device':
+        ranked = ranked[:30]
+    return {name: rows[name] for name in ranked}, late
 
-    def get_study(**kwargs):
-        method = kwargs.pop("method", "get")
-        return _ctgov_client.call("ct_gov_studies", method=method, **kwargs)
 
-    def fda_lookup(**kwargs):
-        method = kwargs.pop("method", "lookup_drug")
-        return _fda_client.call("fda_info", method=method, **kwargs)
-
-    fda_device_lookup = None  # Device lookup not yet implemented
-
-    def ema_search(**kwargs):
-        method = kwargs.pop("method", "search_medicines")
-        return _ema_client.call("ema_info", method=method, **kwargs)
+def _analyse_pipeline(company, include_subsidiaries, skip_regulatory, max_trials, include_drugs,
+                      include_devices, include_marketed, progress_callback, funcs):
+    ct_search, get_study = funcs['ctgov_search'], funcs['ctgov_get_study']
+    fda_lookup, ema_search = funcs.get('fda_lookup'), funcs.get('ema_search')
+    fda_device_lookup = funcs.get('fda_device_lookup')
 
     # Create progress tracker with mode awareness
     progress = create_progress_tracker(
@@ -142,11 +219,10 @@ def get_company_pipeline_breakdown(
     print(f"\n🔍 Analyzing {pipeline_type} pipeline for: {company}")
     print("=" * 80)
 
-    # Dynamic step counter for console output
-    step_num = [0]  # Use list to allow mutation in nested functions
+    steps = itertools.count(1)
+
     def next_step():
-        step_num[0] += 1
-        return step_num[0]
+        return next(steps)
 
     progress.start_step('init', f"Resolving company name: {company}")
 
@@ -164,7 +240,6 @@ def get_company_pipeline_breakdown(
     progress.complete_step(f"Company resolved: {normalized_company}")
 
     # Initialize variables for drug pipeline
-    all_nct_ids = set()
     search_results = {}
     total_trials = 0
     sample_size = 0
@@ -209,103 +284,10 @@ def get_company_pipeline_breakdown(
         print(f"\n📊 Step {next_step()}: Searching ClinicalTrials.gov for drug trials...")
         progress.start_step('search', "Searching CT.gov for drug trials...")
 
-        # Use complexQuery with AREA[LeadSponsorName] for partial matching
-        # This finds all sponsors CONTAINING the company name in a single query
-        # Much more efficient than iterating through exact name matches
-        progress.report_search_progress(1, f"Searching for sponsors containing '{normalized_company}'...")
-
-        try:
-            # Use simple parameter query instead of complexQuery (which causes 400 errors)
-            # Search for lead sponsor with drug/biological interventions and active status
-            result = ct_search(
-                lead=normalized_company,
-                studyType="interventional",
-                interventionType="drug OR biological",
-                status="RECRUITING OR ACTIVE_NOT_RECRUITING",
-                pageSize=1000
-            )
-
-            result_text = result if isinstance(result, str) else result.get('text', str(result))
-            nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
-            all_nct_ids.update(nct_ids)
-
-            if nct_ids:
-                search_results[normalized_company] = len(nct_ids)
-
-            # Handle pagination
-            page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
-            page = 1
-            while page_token_match and page < 10:  # Max 10 pages
-                page += 1
-                page_token = page_token_match.group(1)
-                result = ct_search(
-                    lead=normalized_company,
-                    studyType="interventional",
-                    interventionType="drug OR biological",
-                    status="RECRUITING OR ACTIVE_NOT_RECRUITING",
-                    pageSize=1000,
-                    pageToken=page_token
-                )
-                result_text = result if isinstance(result, str) else result.get('text', str(result))
-                nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
-                all_nct_ids.update(nct_ids)
-                page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
-
-        except Exception as e:
-            print(f"    Warning: Error in primary search: {e}")
-
-        # If primary search found nothing, try all discovered/alias names
-        # This handles cases where the CT.gov sponsor name differs from common name
-        # (e.g., "Moderna" vs "ModernaTX, Inc.", "BioNTech" vs "BioNTech SE")
-        if not all_nct_ids and len(search_names) > 1:
-            print(f"    Primary search found 0 results, trying {len(search_names) - 1} name variations...")
-            for i, lead_name in enumerate(search_names):
-                if lead_name == normalized_company:
-                    continue  # Already tried
-                progress.report_search_progress(i + 1, f"Trying '{lead_name}'...")
-                try:
-                    result = ct_search(
-                        lead=lead_name,
-                        studyType="interventional",
-                        interventionType="drug OR biological",
-                        status="RECRUITING OR ACTIVE_NOT_RECRUITING",
-                        pageSize=1000
-                    )
-                    result_text = result if isinstance(result, str) else result.get('text', str(result))
-                    nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
-                    all_nct_ids.update(nct_ids)
-                    if nct_ids:
-                        search_results[lead_name] = len(nct_ids)
-                        print(f"    Found {len(nct_ids)} trials via '{lead_name}'")
-                except Exception as e2:
-                    print(f"    Warning: Error searching for '{lead_name}': {e2}")
-                    continue
-
-        # Also search for subsidiaries if they have different base names
-        if include_subsidiaries and subsidiaries:
-            for sub in subsidiaries:
-                # Only search if subsidiary name doesn't contain the main company name
-                if normalized_company.lower() not in sub.lower():
-                    progress.report_search_progress(1, f"Searching subsidiary '{sub}'...")
-                    try:
-                        # Use simple parameter query instead of complexQuery
-                        result = ct_search(
-                            lead=sub,
-                            studyType="interventional",
-                            interventionType="drug OR biological",
-                            status="RECRUITING OR ACTIVE_NOT_RECRUITING",
-                            pageSize=1000
-                        )
-                        result_text = result if isinstance(result, str) else result.get('text', str(result))
-                        nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
-                        all_nct_ids.update(nct_ids)
-                        if nct_ids:
-                            search_results[sub] = len(nct_ids)
-                    except Exception as e:
-                        print(f"    Warning: Error searching for '{sub}': {e}")
-
-        total_trials = len(all_nct_ids)
-        nct_id_list = list(all_nct_ids)
+        nct_id_list, search_results = _drug_trials(
+            ct_search, normalized_company, search_names, subsidiaries if include_subsidiaries else [], progress
+        )
+        total_trials = len(nct_id_list)
 
         print(f"\n✓ Found {total_trials} active drug trials")
         for name, count in sorted(search_results.items(), key=lambda x: -x[1])[:5]:
@@ -527,7 +509,7 @@ def get_company_pipeline_breakdown(
         for phase, phase_data in ta_data['phase_breakdown'].items():
             phase_breakdown[phase] = {
                 'trials': phase_data['trials'],
-                'drugs': sorted(list(phase_data['drugs']))[:10],
+                'drugs': sorted(phase_data['drugs'])[:10],
             }
 
         ta_output[ta_name] = {
@@ -535,7 +517,7 @@ def get_company_pipeline_breakdown(
             'unique_drugs': len(ta_data['unique_drugs']),
             'enrollment': ta_data['enrollment'],
             'phase_breakdown': phase_breakdown,
-            'sample_conditions': sorted(list(ta_data['conditions']))[:5],
+            'sample_conditions': sorted(ta_data['conditions'])[:5],
         }
 
     progress.update_step(0.3, "Building phase summary...")
@@ -548,7 +530,7 @@ def get_company_pipeline_breakdown(
             phase_output[phase] = {
                 'trials': phase_data['trials'],
                 'drugs': len(phase_data['drugs']),
-                'areas': sorted(list(phase_data['areas'])),
+                'areas': sorted(phase_data['areas']),
                 'enrollment': phase_data['enrollment'],
             }
         else:
@@ -556,52 +538,11 @@ def get_company_pipeline_breakdown(
 
     progress.update_step(0.5, "Building late-stage pipeline...")
 
-    # Build late-stage pipeline (Phase 3+)
-    late_stage = []
-    for drug_name, drug_data in drugs.items():
-        if 'Phase 3' in drug_data['phases'] or 'Phase 4' in drug_data['phases']:
-            highest_phase = 'Phase 4' if 'Phase 4' in drug_data['phases'] else 'Phase 3'
-            late_stage.append({
-                'drug': drug_name,
-                'indications': sorted(list(drug_data['indications']))[:3],
-                'therapeutic_areas': sorted(list(drug_data['therapeutic_areas'])),
-                'phase': highest_phase,
-                'trials': drug_data['total_trials'],
-                'enrollment': drug_data['total_enrollment'],
-                'fda_approved': drug_name in fda_approved_drugs,
-                'ema_approved': drug_name in ema_approved_drugs if drug_name in ema_checked else None,
-            })
-
-    # Sort by enrollment (proxy for investment)
-    late_stage.sort(key=lambda x: -x['enrollment'])
-
+    drugs_output, late_stage = _asset_tables(drugs, 'drug', lambda name: {
+        'fda_approved': name in fda_approved_drugs,
+        'ema_approved': name in ema_approved_drugs if name in ema_checked else None,
+    })
     progress.update_step(0.7, "Building drug details...")
-
-    # Phase ranking for sorting (higher = more advanced)
-    phase_rank = {'Phase 4': 4, 'Phase 3': 3, 'Phase 2': 2, 'Phase 1': 1}
-
-    # Format drug details (sorted by highest phase, then by trials)
-    drugs_with_phase = []
-    for drug_name, drug_data in drugs.items():
-        highest_phase = _get_highest_phase(drug_data['phases'])
-        drugs_with_phase.append((drug_name, drug_data, phase_rank.get(highest_phase, 0)))
-
-    # Sort by phase rank (descending), then by trials (descending) - include ALL drugs
-    drugs_sorted = sorted(drugs_with_phase, key=lambda x: (-x[2], -x[1]['total_trials']))
-
-    drugs_output = {}
-    for drug_name, drug_data, _ in drugs_sorted:
-        highest_phase = _get_highest_phase(drug_data['phases'])
-        drugs_output[drug_name] = {
-            'indications': sorted(list(drug_data['indications']))[:5],
-            'therapeutic_areas': sorted(list(drug_data['therapeutic_areas'])),
-            'phases': sorted(list(drug_data['phases'])),
-            'highest_phase': highest_phase,
-            'total_trials': drug_data['total_trials'],
-            'total_enrollment': drug_data['total_enrollment'],
-            'fda_approved': drug_name in fda_approved_drugs,
-            'ema_approved': drug_name in ema_approved_drugs if drug_name in ema_checked else None,
-        }
 
     progress.update_step(0.9, "Building collaboration details...")
 
@@ -617,16 +558,11 @@ def get_company_pipeline_breakdown(
         collab_output.append({
             'partner': partner,
             'trials': collab_data['trials'],
-            'drugs': sorted(list(collab_data['drugs']))[:5],
-            'therapeutic_areas': sorted(list(collab_data['therapeutic_areas'])),
+            'drugs': sorted(collab_data['drugs'])[:5],
+            'therapeutic_areas': sorted(collab_data['therapeutic_areas']),
         })
 
     progress.complete_step("Analysis complete!")
-
-    # Cleanup MCP clients
-    _ctgov_client.close()
-    _fda_client.close()
-    _ema_client.close()
 
     # Build final output
     return {
@@ -670,8 +606,8 @@ def get_company_pipeline_breakdown(
         'regulatory_summary': {
             'fda_approved_count': len(fda_approved_drugs),
             'ema_approved_count': len(ema_approved_drugs),
-            'fda_approved_drugs': sorted(list(fda_approved_drugs)),
-            'ema_approved_drugs': sorted(list(ema_approved_drugs)),
+            'fda_approved_drugs': sorted(fda_approved_drugs),
+            'ema_approved_drugs': sorted(ema_approved_drugs),
         },
 
         # Medical device pipeline (if requested)
@@ -829,19 +765,10 @@ def _get_marketed_products(
     marketed_devices_pma.sort(key=lambda x: x.get('approval_date', ''), reverse=True)
     marketed_devices_510k.sort(key=lambda x: x.get('clearance_date', ''), reverse=True)
 
-    # Aggregate PMA devices by category (advisory_committee)
-    pma_category_counts = {}
-    for device in marketed_devices_pma:
-        category = device.get('advisory_committee', '') or 'Unknown'
-        if category not in pma_category_counts:
-            pma_category_counts[category] = 0
-        pma_category_counts[category] += 1
-
-    # Sort categories by count descending
-    pma_categories_sorted = sorted(
-        [{'category': k, 'count': v} for k, v in pma_category_counts.items()],
-        key=lambda x: -x['count']
-    )
+    categories = Counter(device.get('advisory_committee') or 'Unknown' for device in marketed_devices_pma)
+    pma_categories_sorted = [
+        {'category': category, 'count': number} for category, number in categories.most_common()
+    ]
 
     return {
         'drugs': {
@@ -1072,63 +999,14 @@ def _get_device_pipeline(
     if progress:
         progress.start_step('device_search', "Searching CT.gov for device trials...")
 
-    # Search CT.gov for device trials using partial sponsor name match
-    all_device_nct_ids = set()
-    device_search_results = {}
-
+    all_device_nct_ids, device_search_results = set(), {}
     try:
-        # Use simple parameter query instead of complexQuery
-        result = ct_search(
-            lead=normalized_company,
-            studyType="interventional",
-            interventionType="device",
-            status="RECRUITING OR ACTIVE_NOT_RECRUITING",
-            pageSize=1000
-        )
-
-        result_text = result if isinstance(result, str) else result.get('text', str(result))
-        nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
-        all_device_nct_ids.update(nct_ids)
-
-        if nct_ids:
-            device_search_results[normalized_company] = len(nct_ids)
-
-        # Handle pagination
-        page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
-        page = 1
-        while page_token_match and page < 5:  # Max 5 pages for devices
-            page += 1
-            page_token = page_token_match.group(1)
-            result = ct_search(
-                lead=normalized_company,
-                studyType="interventional",
-                interventionType="device",
-                status="RECRUITING OR ACTIVE_NOT_RECRUITING",
-                pageSize=1000,
-                pageToken=page_token
-            )
-            result_text = result if isinstance(result, str) else result.get('text', str(result))
-            nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
-            all_device_nct_ids.update(nct_ids)
-            page_token_match = re.search(r'`pageToken:\s*"([^"]+)"', result_text)
-
-    except Exception as e:
-        print(f"    Warning: Error in device search: {e}")
-        # Fallback to individual name searches
-        for lead_name in search_names:
+        _search_trials(ct_search, normalized_company, 'device', all_device_nct_ids, device_search_results, pages=5)
+    except Exception as exc:
+        print(f"    Warning: Error in device search: {exc}")
+        for name in search_names:
             try:
-                result = ct_search(
-                    lead=lead_name,
-                    studyType="interventional",
-                    interventionType="device",
-                    status="recruiting OR active_not_recruiting",
-                    pageSize=1000
-                )
-                result_text = result if isinstance(result, str) else result.get('text', str(result))
-                nct_ids = re.findall(r'^###\s+\d+\.\s+(NCT\d{8})\b', result_text, re.MULTILINE)
-                all_device_nct_ids.update(nct_ids)
-                if nct_ids:
-                    device_search_results[lead_name] = len(nct_ids)
+                _search_trials(ct_search, name, 'device', all_device_nct_ids, device_search_results, fallback=True)
             except Exception:
                 continue
 
@@ -1260,7 +1138,7 @@ def _get_device_pipeline(
             'trials': ta_data['trials'],
             'unique_devices': len(ta_data['devices']),
             'enrollment': ta_data['enrollment'],
-            'sample_conditions': sorted(list(ta_data['conditions']))[:5],
+            'sample_conditions': sorted(ta_data['conditions'])[:5],
         }
 
     # Stage summary with proper ordering
@@ -1388,45 +1266,10 @@ def _get_device_pipeline(
         if progress:
             progress.complete_step(f"FDA checks: {len(fda_cleared_devices)} cleared, {len(fda_approved_devices)} approved")
 
-    # Build late-stage devices (Pivotal + Post-Market)
-    late_stage_devices = []
-    for device_name, device_data in devices.items():
-        if 'Pivotal' in device_data['stages'] or 'Post-Market' in device_data['stages']:
-            highest_stage = 'Post-Market' if 'Post-Market' in device_data['stages'] else 'Pivotal'
-            late_stage_devices.append({
-                'device': device_name,
-                'indications': sorted(list(device_data['indications']))[:3],
-                'therapeutic_areas': sorted(list(device_data['therapeutic_areas'])),
-                'stage': highest_stage,
-                'trials': device_data['total_trials'],
-                'enrollment': device_data['total_enrollment'],
-                'fda_cleared': device_name in fda_cleared_devices,
-                'fda_approved': device_name in fda_approved_devices,
-            })
-
-    late_stage_devices.sort(key=lambda x: -x['enrollment'])
-
-    # Format device details
-    stage_rank = {'Post-Market': 3, 'Pivotal': 2, 'Feasibility': 1, 'Unknown': 0}
-
-    devices_output = {}
-    devices_sorted = sorted(
-        devices.items(),
-        key=lambda x: (-max(stage_rank.get(s, 0) for s in x[1]['stages']), -x[1]['total_trials'])
-    )[:30]
-
-    for device_name, device_data in devices_sorted:
-        highest_stage = _get_highest_device_stage(device_data['stages'])
-        devices_output[device_name] = {
-            'indications': sorted(list(device_data['indications']))[:5],
-            'therapeutic_areas': sorted(list(device_data['therapeutic_areas'])),
-            'stages': sorted(list(device_data['stages'])),
-            'highest_stage': highest_stage,
-            'total_trials': device_data['total_trials'],
-            'total_enrollment': device_data['total_enrollment'],
-            'fda_cleared': device_name in fda_cleared_devices,
-            'fda_approved': device_name in fda_approved_devices,
-        }
+    devices_output, late_stage_devices = _asset_tables(devices, 'device', lambda name: {
+        'fda_cleared': name in fda_cleared_devices,
+        'fda_approved': name in fda_approved_devices,
+    })
 
     return {
         'total_trials': total_device_trials,
@@ -1440,8 +1283,8 @@ def _get_device_pipeline(
         'regulatory_summary': {
             'fda_cleared_count': len(fda_cleared_devices),
             'fda_approved_count': len(fda_approved_devices),
-            'fda_cleared_devices': sorted(list(fda_cleared_devices)),
-            'fda_approved_devices': sorted(list(fda_approved_devices)),
+            'fda_cleared_devices': sorted(fda_cleared_devices),
+            'fda_approved_devices': sorted(fda_approved_devices),
         },
     }
 

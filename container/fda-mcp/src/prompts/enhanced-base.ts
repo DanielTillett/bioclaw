@@ -1,8 +1,3 @@
-/**
- * Enhanced prompt base class with AI assistant execution guidance
- * Implements the AI Assistant Prompt Enhancement PRD specifications
- */
-
 import { BasePrompt } from './base.js';
 import { fieldValidator } from '../api/field-definitions.js';
 import { FdaSearchType } from '../types/fda.js';
@@ -23,59 +18,16 @@ export interface WorkingExample {
   notes: string;
 }
 
-/**
- * Enhanced prompt structure for AI assistant execution
- */
-export interface EnhancedPromptStructure {
-  instructionHeader: string;        // IMPORTANT: Execute exactly...
-  validationRules: string;          // Field validation rules
-  errorPrevention: string;          // Common mistakes to avoid
-  workingExamples: string[];        // Copy-paste examples
-  executionProtocol: string;        // Step-by-step validation
-  fieldReference: string;           // Valid fields list
-  debuggingSteps: string;           // Error resolution guide
-  promptContent: string;            // Original prompt logic
-}
+const schemaHeader = (icons: boolean) => `${icons ? '🚨 ' : ''}EXECUTE EXACTLY: Use the fda_info tool with the provided JSON parameters below.
 
-/**
- * Abstract enhanced prompt class with comprehensive AI assistant guidance
- */
-export abstract class EnhancedPrompt<TParams = Record<string, unknown>> extends BasePrompt<TParams> {
-
-  /**
-   * Build enhanced prompt with all AI assistant guidance
-   */
-  protected buildEnhancedPrompt(
-    basePrompt: string,
-    searchType: FdaSearchType = 'general',
-    examples: WorkingExample[] = []
-  ): string {
-    const validFields = fieldValidator.getValidFields(searchType);
-
-    return `
-${this.getInstructionHeader()}
-
-${this.getValidationRules(validFields, searchType)}
-
-${this.getErrorPrevention()}
-
-${this.getWorkingExamples(examples)}
-
-${this.getExecutionProtocol()}
-
-${this.getFieldReference(validFields, searchType)}
-
-${this.getDebuggingSteps()}
-
-${basePrompt}
+${icons ? '📋 ' : ''}SCHEMA REFERENCE:
+- Use the fda_info tool schema parameters: method, search_term, search_type, count, limit
+- For field validation, check the tool's built-in schema validation
+- Available search_type options: "general", "label", "adverse_events", "recalls", "shortages"
+- count parameter accepts field names from the FDA database
 `;
-  }
 
-  /**
-   * Critical execution instructions for AI assistants
-   */
-  private getInstructionHeader(): string {
-    return `
+const INSTRUCTIONS = `
 🚨 IMPORTANT: Execute these queries EXACTLY as specified. Do not modify parameter names, field names, or syntax.
 
 CRITICAL REQUIREMENTS:
@@ -85,33 +37,8 @@ CRITICAL REQUIREMENTS:
 - Follow exact search term escaping rules
 - Use only ONE field in fields_for_general parameter
 `;
-  }
 
-  /**
-   * Field validation rules specific to search type
-   */
-  private getValidationRules(validFields: string[], searchType: FdaSearchType): string {
-    const validCountFields = this.getValidCountFields(searchType);
-    const firstTenFields = validFields.slice(0, 10);
-
-    return `
-FIELD VALIDATION RULES FOR ${searchType.toUpperCase()}:
-- fields_for_general accepts ONE field only (not comma-separated)
-- count parameter must use exact field names from validation list
-- All search terms with spaces must be quoted: "sponsor_name:\\"Company\\""
-- Boolean operators require proper spacing: " AND ", " OR "
-
-VALID COUNT FIELDS: ${validCountFields.join(', ')}
-VALID ${searchType.toUpperCase()} FIELDS (first 10): ${firstTenFields.join(', ')}...
-TOTAL VALID FIELDS: ${validFields.length} available
-`;
-  }
-
-  /**
-   * Common error patterns to prevent
-   */
-  private getErrorPrevention(): string {
-    return `
+const PITFALLS = `
 COMMON MISTAKES TO AVOID:
 ❌ DON'T: "count": "sponsor_name.exact"
 ✅ DO: "count": "sponsor_name"
@@ -131,79 +58,8 @@ COMMON MISTAKES TO AVOID:
 ❌ DON'T: Use .exact suffix in count parameters
 ✅ DO: Use base field names only
 `;
-  }
 
-  /**
-   * Working examples with copy-paste JSON
-   */
-  private getWorkingExamples(examples: WorkingExample[]): string {
-    if (examples.length === 0) {
-      return this.getDefaultExamples();
-    }
-
-    let examplesText = '\nWORKING EXAMPLES (copy exactly):\n';
-
-    examples.forEach((example, index) => {
-      examplesText += `
-${index + 1}. ${example.name} - ${example.description}
-   COPY THIS JSON:
-   ${JSON.stringify(example.query, null, 2)}
-
-   Expected fields: ${example.expectedFields.join(', ')}
-   Notes: ${example.notes}
-`;
-    });
-
-    return examplesText;
-  }
-
-  /**
-   * Default working examples for general use
-   */
-  private getDefaultExamples(): string {
-    return `
-WORKING EXAMPLES (copy exactly):
-
-1. Simple Drug Search
-   COPY THIS JSON:
-   {
-     "method": "lookup_drug",
-     "search_term": "aspirin",
-     "search_type": "general",
-     "limit": 5,
-     "fields_for_general": "openfda.brand_name"
-   }
-   Notes: Basic drug search with single field
-
-2. Company Search with Boolean Logic
-   COPY THIS JSON:
-   {
-     "method": "lookup_drug",
-     "search_term": "sponsor_name:\\"PFIZER\\" AND products.marketing_status:Prescription",
-     "search_type": "general",
-     "limit": 10,
-     "count": "application_number"
-   }
-   Notes: Company search with escaped quotes and count parameter
-
-3. Marketing Status Count
-   COPY THIS JSON:
-   {
-     "method": "lookup_drug",
-     "search_term": "products.marketing_status:Prescription",
-     "search_type": "general",
-     "count": "sponsor_name",
-     "limit": 15
-   }
-   Notes: Count query to get sponsor distribution
-`;
-  }
-
-  /**
-   * Step-by-step execution protocol
-   */
-  private getExecutionProtocol(): string {
-    return `
+const PROTOCOL = `
 EXECUTION PROTOCOL:
 1. VALIDATE each query against FDA field definitions first
 2. TEST with limit=1 if unsure about syntax
@@ -220,36 +76,8 @@ VALIDATION CHECKLIST:
 □ Boolean operators have proper spacing
 □ Limit parameter is reasonable (1-50)
 `;
-  }
 
-  /**
-   * Field reference documentation
-   */
-  private getFieldReference(validFields: string[], searchType: FdaSearchType): string {
-    const validCountFields = this.getValidCountFields(searchType);
-
-    return `
-FIELD REFERENCE FOR ${searchType.toUpperCase()} SEARCHES:
-
-VALID COUNT FIELDS (use these exact names):
-${validCountFields.map(field => `- ${field}`).join('\n')}
-
-VALID fields_for_general OPTIONS (first 15):
-${validFields.slice(0, 15).map(field => `- ${field}`).join('\n')}
-... and ${Math.max(0, validFields.length - 15)} more
-
-FIELD VALIDATION SOURCE:
-- File: src/api/field-definitions.ts
-- Method: getValidFields('${searchType}')
-- Count fields: Base field names only, no .exact suffix
-`;
-  }
-
-  /**
-   * Debugging steps for common failures
-   */
-  private getDebuggingSteps(): string {
-    return `
+const DEBUGGING = `
 DEBUGGING STEPS FOR FAILURES:
 1. "Invalid field" error → Check field exists in getDrugsFDAFields() array
 2. "404 Not Found" error → Verify count parameter uses base field name
@@ -270,11 +98,65 @@ ERROR RESOLUTION:
 - Empty results → Try broader search terms
 - API timeout → Reduce limit parameter
 `;
+
+export abstract class SchemaPrompt<T> extends BasePrompt<T> {
+  protected withSchema(title: string, prompt: string, fields: string, icons = false) {
+    return this.createPromptResult(title, schemaHeader(icons) + fields + '\n\n' + prompt);
+  }
+}
+
+function formatExample(example: WorkingExample, index: number) {
+  return `
+${index + 1}. ${example.name} - ${example.description}
+   COPY THIS JSON:
+   ${JSON.stringify(example.query, null, 2)}
+
+   Expected fields: ${example.expectedFields.join(', ')}
+   Notes: ${example.notes}
+`;
+}
+
+export abstract class EnhancedPrompt<TParams = Record<string, unknown>> extends BasePrompt<TParams> {
+  protected abstract getPromptSpecificExamples(): WorkingExample[];
+  protected abstract getPrimarySearchType(): FdaSearchType;
+
+  protected withExamples(title: string, prompt: string) {
+    const searchType = this.getPrimarySearchType();
+    const validFields = fieldValidator.getValidFields(searchType);
+    const validCountFields = this.getValidCountFields(searchType);
+    const firstTenFields = validFields.slice(0, 10);
+    const rules = `
+FIELD VALIDATION RULES FOR ${searchType.toUpperCase()}:
+- fields_for_general accepts ONE field only (not comma-separated)
+- count parameter must use exact field names from validation list
+- All search terms with spaces must be quoted: "sponsor_name:\\"Company\\""
+- Boolean operators require proper spacing: " AND ", " OR "
+
+VALID COUNT FIELDS: ${validCountFields.join(', ')}
+VALID ${searchType.toUpperCase()} FIELDS (first 10): ${firstTenFields.join(', ')}...
+TOTAL VALID FIELDS: ${validFields.length} available
+`;
+    const reference = `
+FIELD REFERENCE FOR ${searchType.toUpperCase()} SEARCHES:
+
+VALID COUNT FIELDS (use these exact names):
+${validCountFields.map(field => `- ${field}`).join('\n')}
+
+VALID fields_for_general OPTIONS (first 15):
+${validFields.slice(0, 15).map(field => `- ${field}`).join('\n')}
+... and ${Math.max(0, validFields.length - 15)} more
+
+FIELD VALIDATION SOURCE:
+- File: src/api/field-definitions.ts
+- Method: getValidFields('${searchType}')
+- Count fields: Base field names only, no .exact suffix
+`;
+    const examples = '\nWORKING EXAMPLES (copy exactly):\n' +
+      this.getPromptSpecificExamples().map(formatExample).join('');
+    const sections = [INSTRUCTIONS, rules, PITFALLS, examples, PROTOCOL, reference, DEBUGGING, prompt];
+    return this.createPromptResult(title, '\n' + sections.join('\n\n') + '\n');
   }
 
-  /**
-   * Get valid count fields for the search type
-   */
   protected getValidCountFields(searchType: FdaSearchType = 'general'): string[] {
     switch (searchType) {
       case 'general':
@@ -313,14 +195,4 @@ ERROR RESOLUTION:
         return ['sponsor_name', 'application_number'];
     }
   }
-
-  /**
-   * Abstract method for getting prompt-specific working examples
-   */
-  protected abstract getPromptSpecificExamples(): WorkingExample[];
-
-  /**
-   * Abstract method for getting the primary search type for this prompt
-   */
-  protected abstract getPrimarySearchType(): FdaSearchType;
 }

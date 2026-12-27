@@ -5,11 +5,13 @@ A sophisticated analytical skill that predicts drug sales trajectories using:
 2. Phase 2: Time-Series Forecasting - Project sales with patent cliff modeling
 
 Usage:
-    python forecast_drug_sales.py "Ozempic" --indication "type 2 diabetes" --years 5
+    python drug_sales_forecasting.py "Ozempic" "type 2 diabetes" --years 5
 """
 
 import sys
 import os
+from contextlib import ExitStack
+from functools import partial
 
 # Add script directory to path for local imports
 _script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -17,12 +19,12 @@ sys.path.insert(0, _script_dir)
 
 from mcp_client import McpClient
 from progress_tracker import create_progress_tracker
-from patent_analysis import get_patent_exclusivity, get_patent_cliff_risk, is_biologic
-from market_sizing import estimate_market_size, get_drug_spending_data
+from patent_analysis import get_patent_exclusivity, get_patent_cliff_risk
+from market_sizing import estimate_market_size
 from comparable_drugs import find_comparable_drugs, get_drug_details, get_brand_name, get_generic_name
-from time_series_forecast import forecast_drug_sales as run_forecast, generate_all_scenarios
+from time_series_forecast import generate_all_scenarios
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 
 def drug_sales_forecasting(
@@ -64,55 +66,6 @@ def drug_sales_forecasting(
     Raises:
         ValueError: If indication is not provided
     """
-    # BioClaw adaptation: auto-init MCP functions via McpClient if not injected
-    if not mcp_funcs:
-        _clients = {}
-        mcp_funcs = {}
-        _server_map = {
-            'fda': ('fda_info', {
-                'fda_lookup': {'method': 'lookup_drug'},
-                'fda_patent_exclusivity': {'method': 'get_patent_exclusivity'},
-                'fda_analyze_patent_cliff': {'method': 'analyze_patent_cliff'},
-            }),
-            'medicare': ('medicare_info', {
-                'medicare_spending': {'method': 'search_spending'},
-                'medicare_prescribers': {'method': 'search_prescribers'},
-            }),
-            'medicaid': ('medicaid_info', {
-                'medicaid_info': {},
-            }),
-            'drugbank': ('drugbank_info', {
-                'drugbank_search': {},
-            }),
-            'ctgov': ('ct_gov_studies', {
-                'ctgov_search': {'method': 'search'},
-            }),
-            'financials': ('financial-intelligence', {
-                'financials_lookup': {},
-            }),
-            'sec': ('sec-edgar', {
-                'sec_search_companies': {'method': 'search_companies'},
-            }),
-            'cdc': ('cdc_health_data', {
-                'cdc_health_data': {},
-            }),
-        }
-        for srv_name, (tool_name, funcs) in _server_map.items():
-            try:
-                client = McpClient(srv_name)
-                client.connect()
-                _clients[srv_name] = client
-                for func_key, defaults in funcs.items():
-                    def make_fn(c, t, d):
-                        def fn(**kw):
-                            merged = {**d, **kw}
-                            return c.call(t, **merged)
-                        return fn
-                    mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
-            except Exception:
-                pass
-        print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
-
     # Validate required parameters
     if not indication or not indication.strip():
         raise ValueError(
@@ -120,9 +73,42 @@ def drug_sales_forecasting(
             "vastly different market sizes (e.g., semaglutide treats both 'type 2 diabetes' "
             "and 'obesity'). Please specify which indication to analyze."
         )
-    # Create progress tracker
-    progress = create_progress_tracker(callback=progress_callback)
+    with ExitStack() as stack:
+        funcs = mcp_funcs or _connect_sources(stack)
+        progress = create_progress_tracker(callback=progress_callback)
+        return _analyse(drug_name, indication, forecast_years, include_comparables, scenario, progress, funcs)
 
+
+def _connect_sources(stack):
+    sources = {
+        'fda': ('fda_info', {
+            'fda_lookup': 'lookup_drug', 'fda_patent_exclusivity': 'get_patent_exclusivity',
+            'fda_analyze_patent_cliff': 'analyze_patent_cliff',
+        }),
+        'medicare': ('medicare_info', {
+            'medicare_spending': 'search_spending', 'medicare_prescribers': 'search_prescribers',
+        }),
+        'medicaid': ('medicaid_info', {'medicaid_info': None}),
+        'drugbank': ('drugbank_info', {'drugbank_search': None}),
+        'ctgov': ('ct_gov_studies', {'ctgov_search': 'search'}),
+        'financials': ('financial-intelligence', {'financials_lookup': None}),
+        'sec': ('sec-edgar', {'sec_search_companies': 'search_companies'}),
+        'cdc': ('cdc_health_data', {'cdc_health_data': None}),
+    }
+    funcs = {}
+    for server, (tool, methods) in sources.items():
+        try:
+            client = stack.enter_context(McpClient(server))
+        except Exception:
+            continue
+        for key, method in methods.items():
+            defaults = {'method': method} if method else {}
+            funcs[key] = partial(client.call, tool, **defaults)
+    print(f"  BioClaw MCP: {len(funcs)} functions loaded")
+    return funcs
+
+
+def _analyse(drug_name, indication, forecast_years, include_comparables, scenario, progress, mcp_funcs):
     # Normalize drug name: try to get generic name if brand was provided
     # This ensures DrugBank lookups work (they need generic names)
     original_name = drug_name
@@ -150,10 +136,7 @@ def drug_sales_forecasting(
     print("=" * 70)
     progress.start_step('init', f"Analyzing {drug_name}...")
 
-    # ===========================================================================
-    # STEP 1: Drug Identification
-    # ===========================================================================
-    print(f"\n📋 Step 1: Identifying drug details...")
+    print("\n📋 Step 1: Identifying drug details...")
     progress.start_step('drug_id', "Identifying drug details from DrugBank...")
 
     try:
@@ -167,7 +150,7 @@ def drug_sales_forecasting(
             print(f"    Type: {drug_details.get('drug_type', 'Unknown')}")
             print(f"    Analyzing for indication: {indication}")
         else:
-            print(f"  ⚠ Drug not found in DrugBank, using provided name")
+            print("  ⚠ Drug not found in DrugBank, using provided name")
 
     except Exception as e:
         print(f"  ⚠ Could not identify drug: {e}")
@@ -175,10 +158,7 @@ def drug_sales_forecasting(
 
     progress.complete_step("Drug identification complete")
 
-    # ===========================================================================
-    # STEP 2: Patent & Exclusivity Analysis
-    # ===========================================================================
-    print(f"\n📜 Step 2: Analyzing patent and exclusivity...")
+    print("\n📜 Step 2: Analyzing patent and exclusivity...")
     progress.start_step('patent', "Analyzing patent and exclusivity status...")
 
     # Get drug_type from DrugBank (if found) for biologic detection
@@ -205,7 +185,7 @@ def drug_sales_forecasting(
             if risk_assessment.get('years_to_cliff'):
                 print(f"    Years to Cliff: {risk_assessment['years_to_cliff']:.1f}")
         else:
-            print(f"  ⚠ Limited patent data available")
+            print("  ⚠ Limited patent data available")
 
     except Exception as e:
         print(f"  ⚠ Patent analysis error: {e}")
@@ -213,67 +193,36 @@ def drug_sales_forecasting(
 
     progress.complete_step("Patent analysis complete")
 
-    # ===========================================================================
-    # STEP 3: Market Sizing
-    # ===========================================================================
-    print(f"\n📊 Step 3: Estimating market size...")
+    print("\n📊 Step 3: Estimating market size...")
     progress.start_step('market', "Estimating market size from prevalence and spending data...")
 
-    # Get brand name for better Medicare data lookup
-    brand_name = result.get('drug_info', {}).get('brand_name')
-    if not brand_name:
-        # Try to look up brand name from generic
-        generic_name = result.get('drug_info', {}).get('generic_name', drug_name)
-        brand_name = get_brand_name(generic_name, mcp_funcs)
-
-    # Get DrugBank indication text for refining broad indications
-    drug_indication_text = result.get('drug_info', {}).get('indication')
-
+    info = result['drug_info']
+    brand_name = info.get('brand_name') or get_brand_name(info.get('generic_name', drug_name), mcp_funcs)
     try:
-        if indication:
-            market_data = estimate_market_size(
-                drug_name, indication,
-                brand_name=brand_name,
-                drug_indication_text=drug_indication_text,
-                mcp_funcs=mcp_funcs
-            )
-            result['market_model'] = market_data
-
-            sizing = market_data.get('market_sizing', {})
-            if sizing.get('total_addressable_market_usd'):
-                result['data_quality']['spending_data_found'] = True
-                print(f"  ✓ Market sizing complete")
-                print(f"    US Patient Population: {sizing.get('us_patient_population', 0):,}")
-                print(f"    Addressable Patients: {sizing.get('addressable_patients', 0):,}")
-                if sizing.get('total_addressable_market_usd'):
-                    print(f"    TAM: ${sizing['total_addressable_market_usd']:,.0f}")
-
-            if market_data.get('prevalence_data', {}).get('us_prevalence_pct'):
-                result['data_quality']['prevalence_data_found'] = True
-
-            spending = market_data.get('spending_data', {})
-            if spending.get('total_spending'):
-                print(f"    Medicare Part D Spending: ${spending['total_spending']:,.0f}")
-        else:
-            # Just get spending data without full market sizing
-            spending = get_drug_spending_data(drug_name, brand_name=brand_name, mcp_funcs=mcp_funcs)
-            result['market_model'] = {'spending_data': spending}
-            if spending.get('total_spending'):
-                result['data_quality']['spending_data_found'] = True
-                print(f"  ✓ Spending data found")
-                print(f"    Medicare Part D Spending: ${spending['total_spending']:,.0f}")
-
+        market = estimate_market_size(
+            drug_name, indication, brand_name=brand_name, drug_indication_text=info.get('indication'),
+            mcp_funcs=mcp_funcs,
+        )
+        result['market_model'] = market
+        sizing = market.get('market_sizing', {})
+        if sizing.get('total_addressable_market_usd'):
+            result['data_quality']['spending_data_found'] = True
+            print("  ✓ Market sizing complete")
+            print(f"    US Patient Population: {sizing.get('us_patient_population', 0):,}")
+            print(f"    Addressable Patients: {sizing.get('addressable_patients', 0):,}")
+            print(f"    TAM: ${sizing['total_addressable_market_usd']:,.0f}")
+        result['data_quality']['prevalence_data_found'] = bool(market.get('prevalence_data', {}).get('us_prevalence_pct'))
+        spending = market.get('spending_data', {})
+        if spending.get('total_spending'):
+            print(f"    Medicare Part D Spending: ${spending['total_spending']:,.0f}")
     except Exception as e:
         print(f"  ⚠ Market sizing error: {e}")
         result['market_model'] = {'error': str(e)}
 
     progress.complete_step("Market sizing complete")
 
-    # ===========================================================================
-    # STEP 4: Comparable Drug Analysis
-    # ===========================================================================
     if include_comparables:
-        print(f"\n🔍 Step 4: Analyzing comparable drugs...")
+        print("\n🔍 Step 4: Analyzing comparable drugs...")
         progress.start_step('comparables', "Finding and analyzing comparable drugs...")
 
         try:
@@ -298,117 +247,15 @@ def drug_sales_forecasting(
 
         progress.complete_step("Comparable analysis complete")
     else:
-        print(f"\n🔍 Step 4: Skipping comparable analysis (disabled)")
+        print("\n🔍 Step 4: Skipping comparable analysis (disabled)")
         progress.start_step('comparables', "Skipping comparable analysis...")
         progress.complete_step()
 
-    # ===========================================================================
-    # STEP 5: Sales Forecasting
-    # ===========================================================================
-    print(f"\n📈 Step 5: Generating sales forecast...")
+    print("\n📈 Step 5: Generating sales forecast...")
     progress.start_step('forecast', "Running time-series forecast with patent cliff modeling...")
 
     try:
-        # Determine current sales from spending data
-        current_sales = None
-        historical_sales = None
-        spending_data = result.get('market_model', {}).get('spending_data', {})
-
-        if spending_data.get('total_spending'):
-            # Medicare Part D is ~30% of total market, so multiply
-            medicare_spend = spending_data['total_spending']
-            current_sales = medicare_spend * 3.3  # Rough multiplier
-
-        # Build historical sales from Medicare yearly data
-        historical_spending = spending_data.get('historical_spending', {})
-        if historical_spending:
-            historical_sales = []
-            for year, year_data in sorted(historical_spending.items()):
-                if year_data.get('total_spending'):
-                    # Scale Medicare to total market
-                    total_sales = year_data['total_spending'] * 3.3
-                    historical_sales.append({
-                        'date': f'{year}-06-30',  # Mid-year
-                        'sales': total_sales,
-                        'source': 'Medicare Part D (scaled)'
-                    })
-
-            if historical_sales:
-                print(f"    Historical data: {len(historical_sales)} years ({historical_sales[0]['date'][:4]}-{historical_sales[-1]['date'][:4]})")
-
-        # Get patent expiry for forecast
-        patent_expiry = result.get('patent_analysis', {}).get('patent_expiry_date')
-        is_biologic = result.get('patent_analysis', {}).get('is_biologic', False)
-
-        # Calculate competitive pressure from pipeline analysis
-        competitive_pressure = 0.0
-        landscape = result.get('comparable_drugs', {}).get('competitive_landscape', {})
-        total_trials = landscape.get('total_active_trials', 0)
-        if total_trials > 100:
-            competitive_pressure = 0.15  # High competition
-        elif total_trials > 50:
-            competitive_pressure = 0.10  # Medium competition
-        elif total_trials > 20:
-            competitive_pressure = 0.05  # Low competition
-
-        # Extract segment revenue and TAM for carrying capacity estimation
-        segment_revenue = None
-        tam = None
-        market_model = result.get('market_model', {})
-        segment_data = market_model.get('segment_revenue_data', {})
-        if segment_data.get('segment_revenue'):
-            segment_revenue = segment_data['segment_revenue']
-        market_sizing = market_model.get('market_sizing', {})
-        if market_sizing.get('total_addressable_market_usd'):
-            tam = market_sizing['total_addressable_market_usd']
-
-        # Generate all scenarios with Monte Carlo simulation (logistic growth)
-        if current_sales:
-            all_scenarios = generate_all_scenarios(
-                drug_name=drug_name,
-                current_sales=current_sales,
-                patent_expiry_date=patent_expiry,
-                forecast_years=forecast_years,
-                is_biologic=is_biologic,
-                historical_sales=historical_sales,
-                run_monte_carlo=True,
-                competitive_pressure=competitive_pressure,
-                segment_revenue=segment_revenue,
-                tam=tam
-            )
-            result['sales_forecast'] = all_scenarios
-
-            print(f"  ✓ Forecast generated for {forecast_years} years")
-            print(f"    Model used: {all_scenarios.get('model_used', 'simple')}")
-            print(f"    Current Sales (estimated): ${current_sales:,.0f}")
-            print(f"    Peak Sales (base): ${all_scenarios['summary']['peak_sales_base']:,.0f}")
-            print(f"    Peak Year: {all_scenarios['summary']['peak_year']}")
-
-            # Show Monte Carlo results if available
-            if all_scenarios.get('monte_carlo'):
-                mc = all_scenarios['monte_carlo']
-                print(f"    Monte Carlo (1000 simulations, logistic growth):")
-                cap = mc.get('carrying_capacity', {})
-                if cap.get('mean'):
-                    print(f"      Market Ceiling (median): ${cap.get('sampled_median', cap['mean'])/1e9:.1f}B")
-                print(f"      Final Year P10-P90: ${mc['summary']['final_year_p10_p90'][0]/1e9:.1f}B - ${mc['summary']['final_year_p10_p90'][1]/1e9:.1f}B")
-                print(f"      Coefficient of Variation: {mc['summary']['coefficient_of_variation']:.1%}")
-        else:
-            # Use default $1B if no data available
-            print(f"  ⚠ No spending data - using $1B default for illustration")
-            all_scenarios = generate_all_scenarios(
-                drug_name=drug_name,
-                current_sales=1_000_000_000,
-                patent_expiry_date=patent_expiry,
-                forecast_years=forecast_years,
-                is_biologic=is_biologic,
-                run_monte_carlo=True,
-                competitive_pressure=competitive_pressure,
-                segment_revenue=segment_revenue,
-                tam=tam
-            )
-            result['sales_forecast'] = all_scenarios
-            result['sales_forecast']['note'] = 'Using default $1B - actual sales data not available'
+        result['sales_forecast'] = _forecast(result)
 
     except Exception as e:
         print(f"  ⚠ Forecast error: {e}")
@@ -416,22 +263,79 @@ def drug_sales_forecasting(
 
     progress.complete_step("Forecast complete")
 
-    # ===========================================================================
-    # STEP 6: Risk Analysis & Summary
-    # ===========================================================================
-    print(f"\n⚠️  Step 6: Compiling risk factors...")
+    print("\n⚠️  Step 6: Compiling risk factors...")
     progress.start_step('visualization', "Compiling risk factors and summary...")
 
-    risk_factors = []
+    _summarise(result)
+    progress.complete_step("Analysis complete!")
+    _print_report(result)
+    return result
 
-    # Patent risk
-    patent_risk = result.get('patent_analysis', {}).get('risk_level')
-    if patent_risk == 'high':
-        risk_factors.append('HIGH: Patent/exclusivity expiry within 2 years')
-    elif patent_risk == 'medium':
-        risk_factors.append('MEDIUM: Patent/exclusivity expiry within 5 years')
-    elif patent_risk == 'expired':
-        risk_factors.append('CRITICAL: Patent/exclusivity already expired - generic competition active')
+
+def _forecast(result):
+    market = result['market_model']
+    spending = market.get('spending_data', {})
+    patent = result['patent_analysis']
+    trials = result.get('comparable_drugs', {}).get('competitive_landscape', {}).get('total_active_trials', 0)
+    pressure = next((rate for limit, rate in [(100, 0.15), (50, 0.10), (20, 0.05)] if trials > limit), 0.0)
+
+    # Medicare Part D is estimated to cover about 30% of total sales.
+    scale = 3.3
+    current_sales = (spending.get('total_spending') or 0) * scale
+    history = spending.get('historical_spending', {})
+    historical_sales = [
+        {'date': f'{year}-06-30', 'sales': entry['total_spending'] * scale, 'source': 'Medicare Part D (scaled)'}
+        for year, entry in sorted(history.items()) if entry.get('total_spending')
+    ] if history else None
+    if historical_sales:
+        first, last = historical_sales[0]['date'][:4], historical_sales[-1]['date'][:4]
+        print(f"    Historical data: {len(historical_sales)} years ({first}-{last})")
+
+    forecast_years = result['forecast_years']
+    if not current_sales:
+        print("  ⚠ No spending data - using $1B default for illustration")
+    all_scenarios = generate_all_scenarios(
+        drug_name=result['drug_name'], forecast_years=forecast_years,
+        current_sales=current_sales or 1_000_000_000,
+        patent_expiry_date=patent.get('patent_expiry_date'),
+        is_biologic=patent.get('is_biologic', False),
+        run_monte_carlo=True, competitive_pressure=pressure,
+        segment_revenue=market.get('segment_revenue_data', {}).get('segment_revenue') or None,
+        tam=market.get('market_sizing', {}).get('total_addressable_market_usd') or None,
+        **({'historical_sales': historical_sales} if current_sales else {}),
+    )
+    if not current_sales:
+        all_scenarios['note'] = 'Using default $1B - actual sales data not available'
+        return all_scenarios
+
+    print(f"  ✓ Forecast generated for {forecast_years} years")
+    print(f"    Model used: {all_scenarios.get('model_used', 'simple')}")
+    print(f"    Current Sales (estimated): ${current_sales:,.0f}")
+    print(f"    Peak Sales (base): ${all_scenarios['summary']['peak_sales_base']:,.0f}")
+    print(f"    Peak Year: {all_scenarios['summary']['peak_year']}")
+
+    # Show Monte Carlo results if available
+    if all_scenarios.get('monte_carlo'):
+        mc = all_scenarios['monte_carlo']
+        print("    Monte Carlo (1000 simulations, logistic growth):")
+        cap = mc.get('carrying_capacity', {})
+        if cap.get('mean'):
+            print(f"      Market Ceiling (median): ${cap.get('sampled_median', cap['mean'])/1e9:.1f}B")
+        print(f"      Final Year P10-P90: ${mc['summary']['final_year_p10_p90'][0]/1e9:.1f}B - ${mc['summary']['final_year_p10_p90'][1]/1e9:.1f}B")
+        print(f"      Coefficient of Variation: {mc['summary']['coefficient_of_variation']:.1%}")
+    return all_scenarios
+
+
+def _summarise(result):
+    risk_factors = []
+    patent_risk = result['patent_analysis'].get('risk_level')
+    warnings = {
+        'high': 'HIGH: Patent/exclusivity expiry within 2 years',
+        'medium': 'MEDIUM: Patent/exclusivity expiry within 5 years',
+        'expired': 'CRITICAL: Patent/exclusivity already expired - generic competition active',
+    }
+    if patent_risk in warnings:
+        risk_factors.append(warnings[patent_risk])
 
     # Biologic vs small molecule
     if result.get('patent_analysis', {}).get('is_biologic'):
@@ -456,26 +360,24 @@ def drug_sales_forecasting(
 
     result['risk_factors'] = risk_factors
 
-    # Summary
+    score = sum(dq.values())
     result['summary'] = {
-        'drug': drug_name,
-        'indication': indication or 'Not specified',
-        'is_biologic': result.get('patent_analysis', {}).get('is_biologic', False),
+        'drug': result['drug_name'],
+        'indication': result['indication'] or 'Not specified',
+        'is_biologic': result['patent_analysis'].get('is_biologic', False),
         'patent_cliff_risk': patent_risk or 'Unknown',
-        'data_quality_score': sum(dq.values()) / len(dq) * 100,
-        'forecast_confidence': 'High' if sum(dq.values()) >= 4 else 'Medium' if sum(dq.values()) >= 2 else 'Low'
+        'data_quality_score': score / len(dq) * 100,
+        'forecast_confidence': 'High' if score >= 4 else 'Medium' if score >= 2 else 'Low',
     }
 
-    progress.complete_step("Analysis complete!")
 
-    # ===========================================================================
-    # Final Output
-    # ===========================================================================
+def _print_report(result):
+    forecast_years = result['forecast_years']
     print(f"\n{'=' * 70}")
-    print(f"✅ DRUG SALES FORECAST COMPLETE")
+    print("✅ DRUG SALES FORECAST COMPLETE")
     print(f"{'=' * 70}")
 
-    print(f"\n📋 Summary:")
+    print("\n📋 Summary:")
     print(f"   Drug: {result['summary']['drug']}")
     print(f"   Indication: {result['summary']['indication']}")
     print(f"   Is Biologic: {result['summary']['is_biologic']}")
@@ -483,17 +385,16 @@ def drug_sales_forecasting(
     print(f"   Forecast Confidence: {result['summary']['forecast_confidence']}")
     print(f"   Data Quality: {result['summary']['data_quality_score']:.0f}%")
 
-    print(f"\n⚠️  Risk Factors:")
-    for risk in risk_factors:
+    print("\n⚠️  Risk Factors:")
+    for risk in result['risk_factors']:
         print(f"   • {risk}")
 
     # PRIMARY FORECAST: Monte Carlo with logistic growth (best-in-class)
     mc = result.get('sales_forecast', {}).get('monte_carlo')
     if mc and mc.get('percentiles_by_year'):
-        model_type = mc.get('model', 'monte_carlo')
         years = sorted(mc['percentiles_by_year'].keys())
 
-        print(f"\n📈 Sales Forecast - Logistic Growth Monte Carlo (1,000 simulations):")
+        print("\n📈 Sales Forecast - Logistic Growth Monte Carlo (1,000 simulations):")
 
         # Show carrying capacity (market ceiling)
         cap = mc.get('carrying_capacity', {})
@@ -531,8 +432,6 @@ def drug_sales_forecasting(
             base = scenarios['base'].get(year, 0)
             opt = scenarios['optimistic'].get(year, 0)
             print(f"   {year:<8} ${pess/1e9:>13.1f}B ${base/1e9:>13.1f}B ${opt/1e9:>13.1f}B")
-
-    return result
 
 
 if __name__ == "__main__":

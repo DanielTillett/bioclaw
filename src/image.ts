@@ -1,10 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import sharp from 'sharp';
-import type { WAMessage } from '@whiskeysockets/baileys';
 
-const MAX_DIMENSION = 1024;
-const IMAGE_REF_PATTERN = /\[Image: (attachments\/[^\]]+)\]/g;
+import type { WAMessage } from '@whiskeysockets/baileys';
+import sharp from 'sharp';
 
 export interface ProcessedImage {
   content: string;
@@ -17,7 +15,7 @@ export interface ImageAttachment {
 }
 
 export function isImageMessage(msg: WAMessage): boolean {
-  return !!msg.message?.imageMessage;
+  return Boolean(msg.message?.imageMessage);
 }
 
 export async function processImage(
@@ -25,42 +23,36 @@ export async function processImage(
   groupDir: string,
   caption: string,
 ): Promise<ProcessedImage | null> {
-  if (!buffer || buffer.length === 0) return null;
+  if (!buffer?.length) return null;
 
-  const resized = await sharp(buffer)
-    .resize(MAX_DIMENSION, MAX_DIMENSION, {
-      fit: 'inside',
-      withoutEnlargement: true,
-    })
+  const jpeg = await sharp(buffer)
+    .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 85 })
     .toBuffer();
 
-  const attachDir = path.join(groupDir, 'attachments');
-  fs.mkdirSync(attachDir, { recursive: true });
+  const suffix = Math.random().toString(36).slice(2, 6);
+  const relativePath = `attachments/img-${Date.now()}-${suffix}.jpg`;
+  const destination = path.join(groupDir, relativePath);
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, jpeg);
 
-  const filename = `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`;
-  const filePath = path.join(attachDir, filename);
-  fs.writeFileSync(filePath, resized);
-
-  const relativePath = `attachments/${filename}`;
-  const content = caption
-    ? `[Image: ${relativePath}] ${caption}`
-    : `[Image: ${relativePath}]`;
-
-  return { content, relativePath };
+  const reference = `[Image: ${relativePath}]`;
+  return {
+    relativePath,
+    content: caption ? `${reference} ${caption}` : reference,
+  };
 }
 
 export function parseImageReferences(
   messages: Array<{ content: string }>,
 ): ImageAttachment[] {
-  const refs: ImageAttachment[] = [];
-  for (const msg of messages) {
-    let match: RegExpExecArray | null;
-    IMAGE_REF_PATTERN.lastIndex = 0;
-    while ((match = IMAGE_REF_PATTERN.exec(msg.content)) !== null) {
-      // Always JPEG — processImage() normalizes all images to .jpg
-      refs.push({ relativePath: match[1], mediaType: 'image/jpeg' });
+  const images: ImageAttachment[] = [];
+  for (const { content } of messages) {
+    for (const [, relativePath] of content.matchAll(
+      /\[Image: (attachments\/[^\]]+)\]/g,
+    )) {
+      images.push({ relativePath, mediaType: 'image/jpeg' });
     }
   }
-  return refs;
+  return images;
 }

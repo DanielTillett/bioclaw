@@ -1,42 +1,45 @@
-import { Channel, NewMessage } from './types.js';
 import { formatLocalTime } from './timezone.js';
+import type { Channel, NewMessage } from './types.js';
 
-export function escapeXml(s: string): string {
-  if (!s) return '';
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+const entities: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+};
+
+export function escapeXml(text: string): string {
+  return (text || '').replace(/[&<>"]/g, (char) => entities[char]);
 }
 
 export function formatMessages(
   messages: NewMessage[],
   timezone: string,
 ): string {
-  const lines = messages.map((m) => {
-    const displayTime = formatLocalTime(m.timestamp, timezone);
-    return `<message sender="${escapeXml(m.sender_name)}" time="${escapeXml(displayTime)}">${escapeXml(m.content)}</message>`;
+  const body = messages.map(({ sender_name, timestamp, content }) => {
+    const sender = escapeXml(sender_name);
+    const time = escapeXml(formatLocalTime(timestamp, timezone));
+    return `<message sender="${sender}" time="${time}">${escapeXml(content)}</message>`;
   });
-
-  const header = `<context timezone="${escapeXml(timezone)}" />\n`;
-
-  return `${header}<messages>\n${lines.join('\n')}\n</messages>`;
+  return [
+    `<context timezone="${escapeXml(timezone)}" />`,
+    '<messages>',
+    body.join('\n'),
+    '</messages>',
+  ].join('\n');
 }
 
 export function stripInternalTags(text: string): string {
-  return text.replace(/<internal>[\s\S]*?<\/internal>/g, '').trim();
+  return text.replace(/<internal>.*?<\/internal>/gs, '').trim();
 }
 
 export function formatOutbound(rawText: string): string {
-  const text = stripInternalTags(rawText);
-  if (!text) return '';
-  return text;
+  return stripInternalTags(rawText);
 }
 
 export function findChannel(
   channels: Channel[],
   jid: string,
 ): Channel | undefined {
-  return channels.find((c) => c.ownsJid(jid));
+  return channels.find((channel) => channel.ownsJid(jid));
 }

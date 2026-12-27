@@ -1,97 +1,46 @@
 #!/usr/bin/env tsx
-import { execFileSync, execSync } from 'child_process';
-import fs from 'fs';
-import path from 'path';
-
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { compareSemver } from '../skills-engine/state.js';
 
-// Resolve tsx binary once to avoid npx race conditions across migrations
-function resolveTsx(): string {
-  // Check local node_modules first
-  const local = path.resolve('node_modules/.bin/tsx');
-  if (fs.existsSync(local)) return local;
-  // Fall back to whichever tsx is in PATH
-  try {
-    return execSync('which tsx', { encoding: 'utf-8' }).trim();
-  } catch {
-    return 'npx'; // last resort
-  }
-}
-
-const tsxBin = resolveTsx();
-
-const fromVersion = process.argv[2];
-const toVersion = process.argv[3];
-const newCorePath = process.argv[4];
-
-if (!fromVersion || !toVersion || !newCorePath) {
-  console.error(
+const [from, to, core] = process.argv.slice(2);
+if (!from || !to || !core)
+  throw new Error(
     'Usage: tsx scripts/run-migrations.ts <from-version> <to-version> <new-core-path>',
   );
-  process.exit(1);
-}
+const dir = path.resolve(core, 'migrations');
+const versions = fs.existsSync(dir)
+  ? fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter(
+        (entry) => entry.isDirectory() && /^\d+\.\d+\.\d+$/.test(entry.name),
+      )
+      .map((entry) => entry.name)
+      .filter((v) => compareSemver(v, from) > 0 && compareSemver(v, to) <= 0)
+      .sort(compareSemver)
+  : [];
 
-interface MigrationResult {
-  version: string;
-  success: boolean;
-  error?: string;
-}
-
-const results: MigrationResult[] = [];
-
-// Look for migrations in the new core
-const migrationsDir = path.join(newCorePath, 'migrations');
-
-if (!fs.existsSync(migrationsDir)) {
-  console.log(JSON.stringify({ migrationsRun: 0, results: [] }, null, 2));
-  process.exit(0);
-}
-
-// Discover migration directories (version-named)
-const entries = fs.readdirSync(migrationsDir, { withFileTypes: true });
-const migrationVersions = entries
-  .filter((e) => e.isDirectory() && /^\d+\.\d+\.\d+$/.test(e.name))
-  .map((e) => e.name)
-  .filter(
-    (v) =>
-      compareSemver(v, fromVersion) > 0 && compareSemver(v, toVersion) <= 0,
-  )
-  .sort(compareSemver);
-
-const projectRoot = process.cwd();
-
-for (const version of migrationVersions) {
-  const migrationIndex = path.join(migrationsDir, version, 'index.ts');
-  if (!fs.existsSync(migrationIndex)) {
-    results.push({
+const results = versions.map((version) => {
+  const file = path.join(dir, version, 'index.ts');
+  try {
+    if (!fs.existsSync(file))
+      throw new Error('Migration ' + version + '/index.ts not found');
+    execFileSync(
+      process.execPath,
+      ['--import', import.meta.resolve('tsx'), file, process.cwd()],
+      { timeout: 120000, stdio: 'pipe' },
+    );
+    return { version, success: true };
+  } catch (err) {
+    return {
       version,
       success: false,
-      error: `Migration ${version}/index.ts not found`,
-    });
-    continue;
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
-
-  try {
-    const tsxArgs = tsxBin.endsWith('npx')
-      ? ['tsx', migrationIndex, projectRoot]
-      : [migrationIndex, projectRoot];
-    execFileSync(tsxBin, tsxArgs, {
-      stdio: 'pipe',
-      cwd: projectRoot,
-      timeout: 120_000,
-    });
-    results.push({ version, success: true });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    results.push({ version, success: false, error: message });
-  }
-}
-
+});
 console.log(
   JSON.stringify({ migrationsRun: results.length, results }, null, 2),
 );
-
-// Exit with error if any migration failed
-if (results.some((r) => !r.success)) {
-  process.exit(1);
-}
+if (results.some((result) => !result.success)) process.exitCode = 1;

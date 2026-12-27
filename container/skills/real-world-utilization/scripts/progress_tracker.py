@@ -51,91 +51,47 @@ class ProgressTracker:
     }
 
     def __init__(self, callback=None, skip_medicaid=False):
-        """Initialize progress tracker.
-
-        Args:
-            callback: Function to call with (percent, message) updates
-            skip_medicaid: If True, redistributes Medicaid weight to other steps
-        """
         self.callback = callback
         self.skip_medicaid = skip_medicaid
         self.current_step = 'init'
         self.step_progress = 0.0
+        self.step_weights = self.STEP_WEIGHTS.copy()
+        self.step_starts = self.STEP_STARTS.copy()
+        if not skip_medicaid:
+            return
 
-        # Adjust weights if skipping Medicaid
-        if skip_medicaid:
-            self.step_weights = self.STEP_WEIGHTS.copy()
-            medicaid_weight = self.step_weights.pop('medicaid_utilization', 0)
-            # Redistribute Medicaid weight (83%) proportionally to remaining steps
-            self.step_weights['prescriber_search'] += medicaid_weight * 0.12  # ~10%
-            self.step_weights['switching_analysis'] += medicaid_weight * 0.40 # ~33%
-            self.step_weights['fda_safety'] += medicaid_weight * 0.24         # ~20%
-            self.step_weights['asp_pricing'] += medicaid_weight * 0.24        # ~20%
-
-            # Recalculate start positions
-            self.step_starts = {}
-            cumulative = 0
-            step_order = ['init', 'prescriber_search', 'spending_data', 'nadac_pricing',
-                         'asp_pricing', 'drug_interactions', 'fda_safety',
-                         'switching_analysis', 'visualization']
-            for step in step_order:
-                if step in self.step_weights:
-                    self.step_starts[step] = cumulative
-                    cumulative += self.step_weights.get(step, 0)
-        else:
-            self.step_weights = self.STEP_WEIGHTS
-            self.step_starts = self.STEP_STARTS
+        weight = self.step_weights.pop('medicaid_utilization')
+        for name, share in (('prescriber_search', .12), ('switching_analysis', .4),
+                            ('fda_safety', .24), ('asp_pricing', .24)):
+            self.step_weights[name] += weight * share
+        self.step_starts = {}
+        offset = 0
+        for name, span in self.step_weights.items():
+            if name != 'part_b_spending':
+                self.step_starts[name] = offset
+                offset += span
 
     def _calculate_percent(self) -> int:
-        """Calculate current overall percentage."""
-        base = self.step_starts.get(self.current_step, 0)
-        step_weight = self.step_weights.get(self.current_step, 0)
-        step_contribution = step_weight * self.step_progress
-        return min(100, int(base + step_contribution))
+        offset = self.step_starts.get(self.current_step, 0)
+        span = self.step_weights.get(self.current_step, 0)
+        return min(100, int(offset + self.step_progress * span))
 
     def report(self, message: str):
-        """Report current progress with a message."""
         if self.callback:
-            pct = self._calculate_percent()
-            self.callback(pct, message)
+            self.callback(self._calculate_percent(), message)
 
     def start_step(self, step: str, message: str = None):
-        """Start a new step in the pipeline.
-
-        Args:
-            step: Step name (must be in STEP_WEIGHTS)
-            message: Optional message to report
-        """
         self.current_step = step
-        self.step_progress = 0.0
-        if message:
-            self.report(message)
+        self.update_step_progress(0.0, message)
 
     def update_step_progress(self, progress: float, message: str = None):
-        """Update progress within current step.
-
-        Args:
-            progress: Progress within step (0.0 to 1.0)
-            message: Optional message to report
-        """
         self.step_progress = min(1.0, max(0.0, progress))
         if message:
             self.report(message)
 
     def complete_step(self, message: str = None):
-        """Mark current step as complete."""
-        self.step_progress = 1.0
-        if message:
-            self.report(message)
+        self.update_step_progress(1.0, message)
+
 
 def create_progress_tracker(callback=None, skip_medicaid=False) -> ProgressTracker:
-    """Factory function to create a progress tracker.
-
-    Args:
-        callback: Function to call with (percent, message) updates
-        skip_medicaid: If True, skips Medicaid data collection
-
-    Returns:
-        ProgressTracker instance
-    """
-    return ProgressTracker(callback=callback, skip_medicaid=skip_medicaid)
+    return ProgressTracker(callback, skip_medicaid)

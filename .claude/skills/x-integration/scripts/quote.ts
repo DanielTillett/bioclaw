@@ -1,36 +1,8 @@
 #!/usr/bin/env npx tsx
-/**
- * X Integration - Quote Tweet
- * Usage: echo '{"tweetUrl":"https://x.com/user/status/123","comment":"My thoughts"}' | npx tsx quote.ts
- */
+import { config, runTweetAction, validateContent } from '../lib/browser.js';
 
-import { getBrowserContext, navigateToTweet, runScript, validateContent, config, ScriptResult } from '../lib/browser.js';
-
-interface QuoteInput {
-  tweetUrl: string;
-  comment: string;
-}
-
-async function quoteTweet(input: QuoteInput): Promise<ScriptResult> {
-  const { tweetUrl, comment } = input;
-
-  if (!tweetUrl) {
-    return { success: false, message: 'Please provide a tweet URL' };
-  }
-
-  const validationError = validateContent(comment, 'Comment');
-  if (validationError) return validationError;
-
-  let context = null;
-  try {
-    context = await getBrowserContext();
-    const { page, success, error } = await navigateToTweet(context, tweetUrl);
-
-    if (!success) {
-      return { success: false, message: error || 'Navigation failed' };
-    }
-
-    // Click retweet button to open menu
+runTweetAction<{ tweetUrl: string; comment: string }>(
+  async (page, { comment }) => {
     const tweet = page.locator('article[data-testid="tweet"]').first();
     const retweetButton = tweet.locator('[data-testid="retweet"]');
     await retweetButton.waitFor({ timeout: config.timeouts.elementWait });
@@ -38,7 +10,9 @@ async function quoteTweet(input: QuoteInput): Promise<ScriptResult> {
     await page.waitForTimeout(config.timeouts.afterClick);
 
     // Click quote option
-    const quoteOption = page.getByRole('menuitem').filter({ hasText: /Quote/i });
+    const quoteOption = page
+      .getByRole('menuitem')
+      .filter({ hasText: /Quote/i });
     await quoteOption.waitFor({ timeout: config.timeouts.elementWait });
     await quoteOption.click();
     await page.waitForTimeout(config.timeouts.afterClick * 1.5);
@@ -61,7 +35,11 @@ async function quoteTweet(input: QuoteInput): Promise<ScriptResult> {
 
     const isDisabled = await submitButton.getAttribute('aria-disabled');
     if (isDisabled === 'true') {
-      return { success: false, message: 'Submit button disabled. Content may be empty or exceed character limit.' };
+      return {
+        success: false,
+        message:
+          'Submit button disabled. Content may be empty or exceed character limit.',
+      };
     }
 
     await submitButton.click();
@@ -69,12 +47,8 @@ async function quoteTweet(input: QuoteInput): Promise<ScriptResult> {
 
     return {
       success: true,
-      message: `Quote tweet posted: ${comment.slice(0, 50)}${comment.length > 50 ? '...' : ''}`
+      message: `Quote tweet posted: ${comment.slice(0, 50)}${comment.length > 50 ? '...' : ''}`,
     };
-
-  } finally {
-    if (context) await context.close();
-  }
-}
-
-runScript<QuoteInput>(quoteTweet);
+  },
+  ({ comment }) => validateContent(comment, 'Comment'),
+);

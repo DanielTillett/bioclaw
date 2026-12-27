@@ -1,10 +1,5 @@
-/**
- * Settings management system for FDA MCP Server
- * Handles loading and validation of configuration from fda-config.json
- */
-
-import { readFileSync, existsSync } from 'fs';
-import { join } from 'path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { logger } from '../logging/index.js';
 
 export interface FeatureConfig {
@@ -103,242 +98,120 @@ export interface FdaServerSettings {
   development: DevelopmentConfig;
 }
 
-class SettingsManager {
-  private settings: FdaServerSettings | null = null;
-  private configPath: string;
-  private fallbackSettings: FdaServerSettings;
-
-  constructor() {
-    // Look for config file in project root
-    this.configPath = join(process.cwd(), 'fda-config.json');
-
-    // Define fallback settings for when config file is missing
-    this.fallbackSettings = {
-      server: {
-        name: 'FDA MCP Server',
-        version: '1.0.0',
-        description: 'FDA MCP Server for drug and device information lookup',
-        enableLogging: true,
-        logLevel: 'info'
-      },
-      features: {
-        tools: {
-          enabled: true,
-          fda_info: { enabled: true }
-        },
-        prompts: {
-          enabled: true,
-          fda_company_portfolio_analysis: { enabled: true },
-          fda_drug_safety_profile: { enabled: true },
-          fda_generic_competition_landscape: { enabled: true },
-          fda_supply_chain_risk_assessment: { enabled: true },
-          fda_regulatory_due_diligence: { enabled: true },
-          fda_market_access_analysis: { enabled: true },
-          fda_weekly_surveillance_report: { enabled: false }
-        },
-        resources: {
-          enabled: true,
-          current_safety_alerts: { enabled: true },
-          trending_adverse_events: { enabled: true },
-          emerging_safety_signals: { enabled: false },
-          recent_approvals: { enabled: false },
-          active_recalls: { enabled: true },
-          current_shortages: { enabled: true },
-          high_risk_therapeutic_areas: { enabled: true },
-          regulatory_pathways: { enabled: false }
-        }
-      },
-      api: {
-        fda: {
-          enabled: true,
-          baseUrl: 'https://api.fda.gov',
-          rateLimiting: {
-            enabled: true,
-            requestsPerMinute: 240,
-            requestsPerDay: 120000
-          },
-          timeout: 30000,
-          retries: 3
-        }
-      },
-      caching: {
+const defaults: FdaServerSettings = {
+  server: {
+    name: 'FDA MCP Server',
+    version: '1.0.0',
+    description: 'FDA MCP Server for drug and device information lookup',
+    enableLogging: true,
+    logLevel: 'info'
+  },
+  features: {
+    tools: {
+      enabled: true,
+      fda_info: { enabled: true }
+    },
+    prompts: {
+      enabled: true,
+      fda_company_portfolio_analysis: { enabled: true },
+      fda_drug_safety_profile: { enabled: true },
+      fda_generic_competition_landscape: { enabled: true },
+      fda_supply_chain_risk_assessment: { enabled: true },
+      fda_regulatory_due_diligence: { enabled: true },
+      fda_market_access_analysis: { enabled: true },
+      fda_weekly_surveillance_report: { enabled: false }
+    },
+    resources: {
+      enabled: true,
+      current_safety_alerts: { enabled: true },
+      trending_adverse_events: { enabled: true },
+      emerging_safety_signals: { enabled: false },
+      recent_approvals: { enabled: false },
+      active_recalls: { enabled: true },
+      current_shortages: { enabled: true },
+      high_risk_therapeutic_areas: { enabled: true },
+      regulatory_pathways: { enabled: false }
+    }
+  },
+  api: {
+    fda: {
+      enabled: true,
+      baseUrl: 'https://api.fda.gov',
+      rateLimiting: {
         enabled: true,
-        defaultTtl: 300000,
-        maxSize: 1000,
-        cleanupInterval: 600000
+        requestsPerMinute: 240,
+        requestsPerDay: 120000
       },
-      performance: {
-        enableMetrics: false,
-        enableProfiling: false,
-        maxConcurrentRequests: 10
-      },
-      security: {
-        enableInputValidation: true,
-        enableOutputSanitization: true,
-        maxPayloadSize: '10mb'
-      },
-      development: {
-        enableDebugMode: false,
-        enableVerboseLogging: false,
-        enableTestMode: false
-      }
-    };
-  }
-
-  /**
-   * Load settings from config file or use fallbacks
-   */
-  public loadSettings(): FdaServerSettings {
-    if (this.settings) {
-      return this.settings;
+      timeout: 30000,
+      retries: 3
     }
+  },
+  caching: {
+    enabled: true,
+    defaultTtl: 300000,
+    maxSize: 1000,
+    cleanupInterval: 600000
+  },
+  performance: {
+    enableMetrics: false,
+    enableProfiling: false,
+    maxConcurrentRequests: 10
+  },
+  security: {
+    enableInputValidation: true,
+    enableOutputSanitization: true,
+    maxPayloadSize: '10mb'
+  },
+  development: {
+    enableDebugMode: false,
+    enableVerboseLogging: false,
+    enableTestMode: false
+  }
+};
 
-    try {
-      if (existsSync(this.configPath)) {
-        logger.info('Loading settings from config file', {
-          configPath: this.configPath
-        }, {
-          component: 'SETTINGS_MANAGER'
-        });
-
-        const configContent = readFileSync(this.configPath, 'utf-8');
-        const parsedConfig = JSON.parse(configContent) as FdaServerSettings;
-
-        // Validate and merge with fallbacks
-        this.settings = this.validateAndMergeSettings(parsedConfig);
-
-        logger.info('Settings loaded successfully', {
-          toolsEnabled: this.settings.features.tools.enabled,
-          promptsEnabled: this.settings.features.prompts.enabled,
-          resourcesEnabled: this.settings.features.resources.enabled
-        }, {
-          component: 'SETTINGS_MANAGER'
-        });
-
-      } else {
-        logger.warn('Config file not found, using fallback settings', {
-          configPath: this.configPath
-        }, {
-          component: 'SETTINGS_MANAGER'
-        });
-
-        this.settings = this.fallbackSettings;
-      }
-
-    } catch (error) {
-      logger.error('Failed to load settings, using fallbacks', error as Error, {
-        component: 'SETTINGS_MANAGER',
-        operation: 'loadSettings'
-      });
-
-      this.settings = this.fallbackSettings;
+function merge(base: object, overrides: object): object {
+  const result: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(overrides)) {
+    const existing = result[key];
+    if (Object.hasOwn(base, key) && existing && typeof existing === 'object') {
+      if (value && typeof value === 'object' && !Array.isArray(value)) result[key] = merge(existing, value);
+    } else if (key !== '__proto__' && (existing === undefined || typeof existing === typeof value)) {
+      result[key] = value;
     }
-
-    return this.settings;
   }
-
-  /**
-   * Validate settings and merge with fallbacks for missing properties
-   */
-  private validateAndMergeSettings(config: Partial<FdaServerSettings>): FdaServerSettings {
-    // Deep merge with fallback settings
-    return this.deepMerge(this.fallbackSettings, config);
-  }
-
-  /**
-   * Deep merge two objects
-   */
-  private deepMerge<T extends object>(target: T, source: object): T {
-    const result: Record<string, unknown> = { ...target } as Record<string, unknown>;
-
-    for (const [key, value] of Object.entries(source as Record<string, unknown>)) {
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const current = result[key];
-        const nested = current && typeof current === 'object' ? current : {};
-        result[key] = this.deepMerge(nested, value);
-      } else {
-        result[key] = value;
-      }
-    }
-
-    return result as T;
-  }
-
-  /**
-   * Get current settings
-   */
-  public getSettings(): FdaServerSettings {
-    if (!this.settings) {
-      return this.loadSettings();
-    }
-    return this.settings;
-  }
-
-  /**
-   * Check if a resource is enabled
-   */
-  public isResourceEnabled(resourceName: keyof ResourcesConfig): boolean {
-    const settings = this.getSettings();
-    if (!settings.features.resources.enabled) return false;
-
-    const resourceConfig = settings.features.resources[resourceName];
-    return resourceConfig && typeof resourceConfig === 'object' ? resourceConfig.enabled : false;
-  }
-
-  /**
-   * Get enabled tools list
-   */
-  public getEnabledTools(): string[] {
-    const settings = this.getSettings();
-    if (!settings.features.tools.enabled) return [];
-
-    const enabledTools: string[] = [];
-
-    for (const [toolName, toolConfig] of Object.entries(settings.features.tools)) {
-      if (toolName !== 'enabled' && toolConfig && (toolConfig as FeatureConfig).enabled) {
-        enabledTools.push(toolName);
-      }
-    }
-
-    return enabledTools;
-  }
-
-  /**
-   * Get enabled prompts list
-   */
-  public getEnabledPrompts(): string[] {
-    const settings = this.getSettings();
-    if (!settings.features.prompts.enabled) return [];
-
-    const enabledPrompts: string[] = [];
-
-    for (const [promptName, promptConfig] of Object.entries(settings.features.prompts)) {
-      if (promptName !== 'enabled' && promptConfig && (promptConfig as FeatureConfig).enabled) {
-        enabledPrompts.push(promptName);
-      }
-    }
-
-    return enabledPrompts;
-  }
-
-  /**
-   * Get enabled resources list
-   */
-  public getEnabledResources(): string[] {
-    const settings = this.getSettings();
-    if (!settings.features.resources.enabled) return [];
-
-    const enabledResources: string[] = [];
-
-    for (const [resourceName, resourceConfig] of Object.entries(settings.features.resources)) {
-      if (resourceName !== 'enabled' && resourceConfig && (resourceConfig as FeatureConfig).enabled) {
-        enabledResources.push(resourceName);
-      }
-    }
-
-    return enabledResources;
-  }
+  return result;
 }
 
-// Export singleton instance
+class SettingsManager {
+  private settings?: FdaServerSettings;
+
+  loadSettings(): FdaServerSettings {
+    if (this.settings) return this.settings;
+    try {
+      const path = join(process.cwd(), 'fda-config.json');
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      this.settings = merge(defaults, parsed) as FdaServerSettings;
+    } catch (error) {
+      logger.warn('Using default FDA settings', { reason: String(error) });
+      this.settings = structuredClone(defaults);
+    }
+    return this.settings;
+  }
+
+  getSettings() { return this.loadSettings(); }
+
+  private enabled(section: keyof FeaturesConfig): string[] {
+    const features = this.getSettings().features[section];
+    if (!features.enabled) return [];
+    return Object.entries(features)
+      .filter(([, value]) => value?.enabled === true)
+      .map(([name]) => name);
+  }
+
+  getEnabledTools() { return this.enabled('tools'); }
+  getEnabledResources() { return this.enabled('resources'); }
+  getEnabledPrompts() { return this.enabled('prompts'); }
+  isResourceEnabled(name: keyof ResourcesConfig) { return this.getEnabledResources().includes(name); }
+}
+
 export const settingsManager = new SettingsManager();

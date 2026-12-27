@@ -1,367 +1,170 @@
-/**
- * Step: whatsapp-auth — WhatsApp interactive auth (QR code / pairing code).
- */
-import { execSync, spawn } from 'child_process';
+import { spawn } from 'child_process';
 import fs from 'fs';
+import { createRequire } from 'module';
 import path from 'path';
+import { setTimeout as sleep } from 'timers/promises';
 
+import { STORE_DIR } from '../src/config.js';
 import { logger } from '../src/logger.js';
-import { openBrowser, isHeadless } from './platform.js';
+import { options } from './options.js';
+import { isHeadless, openBrowser } from './platform.js';
 import { emitStatus } from './status.js';
 
-const QR_AUTH_TEMPLATE = `<!DOCTYPE html>
-<html><head><title>NanoClaw - WhatsApp Auth</title>
-<meta http-equiv="refresh" content="3">
-<style>
-  body { font-family: -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f5f5f5; }
-  .card { background: white; border-radius: 16px; padding: 40px; box-shadow: 0 4px 24px rgba(0,0,0,0.1); text-align: center; max-width: 400px; }
-  h2 { margin: 0 0 8px; }
-  .timer { font-size: 18px; color: #666; margin: 12px 0; }
-  .timer.urgent { color: #e74c3c; font-weight: bold; }
-  .instructions { color: #666; font-size: 14px; margin-top: 16px; }
-  svg { width: 280px; height: 280px; }
-</style></head><body>
-<div class="card">
-  <h2>Scan with WhatsApp</h2>
-  <div class="timer" id="timer">Expires in <span id="countdown">60</span>s</div>
-  <div id="qr">{{QR_SVG}}</div>
-  <div class="instructions">Settings \\u2192 Linked Devices \\u2192 Link a Device</div>
-</div>
-<script>
-  var startKey = 'nanoclaw_qr_start';
-  var start = localStorage.getItem(startKey);
-  if (!start) { start = Date.now().toString(); localStorage.setItem(startKey, start); }
-  var elapsed = Math.floor((Date.now() - parseInt(start)) / 1000);
-  var remaining = Math.max(0, 60 - elapsed);
-  var countdown = document.getElementById('countdown');
-  var timer = document.getElementById('timer');
-  countdown.textContent = remaining;
-  if (remaining <= 10) timer.classList.add('urgent');
-  if (remaining <= 0) {
-    timer.textContent = 'QR code expired \\u2014 a new one will appear shortly';
-    timer.classList.add('urgent');
-    localStorage.removeItem(startKey);
-  }
-</script></body></html>`;
+const htmlFile = path.join(STORE_DIR, 'qr-auth.html');
+const qrFile = path.join(STORE_DIR, 'qr-data.txt');
+const statusFile = path.join(STORE_DIR, 'auth-status.txt');
+const codeFile = path.join(STORE_DIR, 'pairing-code.txt');
 
-const SUCCESS_HTML = `<!DOCTYPE html>
-<html><head><title>NanoClaw - Connected!</title>
-<style>
-  body { font-family: -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f5f5f5; }
-  .card { background: white; border-radius: 16px; padding: 40px; box-shadow: 0 4px 24px rgba(0,0,0,0.1); text-align: center; max-width: 400px; }
-  h2 { color: #27ae60; margin: 0 0 8px; }
-  p { color: #666; }
-  .check { font-size: 64px; margin-bottom: 16px; }
-</style></head><body>
-<div class="card">
-  <div class="check">&#10003;</div>
-  <h2>Connected to WhatsApp</h2>
-  <p>You can close this tab.</p>
-</div>
-<script>localStorage.removeItem('nanoclaw_qr_start');</script>
-</body></html>`;
-
-function parseArgs(args: string[]): { method: string; phone: string } {
-  let method = '';
-  let phone = '';
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--method' && args[i + 1]) {
-      method = args[i + 1];
-      i++;
-    }
-    if (args[i] === '--phone' && args[i + 1]) {
-      phone = args[i + 1];
-      i++;
-    }
-  }
-  return { method, phone };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function readFileSafe(filePath: string): string {
+function read(file: string): string {
   try {
-    return fs.readFileSync(filePath, 'utf-8');
+    return fs.readFileSync(file, 'utf8');
   } catch {
     return '';
   }
 }
 
-function getPhoneNumber(projectRoot: string): string {
+function linkedNumber(): string | undefined {
   try {
-    const creds = JSON.parse(
-      fs.readFileSync(
-        path.join(projectRoot, 'store', 'auth', 'creds.json'),
-        'utf-8',
-      ),
-    );
-    if (creds.me?.id) {
-      return creds.me.id.split(':')[0].split('@')[0];
-    }
+    const creds = JSON.parse(read(path.join(STORE_DIR, 'auth', 'creds.json')));
+    return creds.me?.id?.split(/[:@]/)[0];
   } catch {
-    // Not available yet
-  }
-  return '';
-}
-
-function emitAuthStatus(
-  method: string,
-  authStatus: string,
-  status: string,
-  extra: Record<string, string> = {},
-): void {
-  const fields: Record<string, string> = {
-    AUTH_METHOD: method,
-    AUTH_STATUS: authStatus,
-    ...extra,
-    STATUS: status,
-    LOG: 'logs/setup.log',
-  };
-  emitStatus('AUTH_WHATSAPP', fields);
-}
-
-export async function run(args: string[]): Promise<void> {
-  const projectRoot = process.cwd();
-
-  const { method, phone } = parseArgs(args);
-  const statusFile = path.join(projectRoot, 'store', 'auth-status.txt');
-  const qrFile = path.join(projectRoot, 'store', 'qr-data.txt');
-
-  if (!method) {
-    emitAuthStatus('unknown', 'failed', 'failed', {
-      ERROR: 'missing_method_flag',
-    });
-    process.exit(4);
-  }
-
-  // qr-terminal is a manual flow
-  if (method === 'qr-terminal') {
-    emitAuthStatus('qr-terminal', 'manual', 'manual', {
-      PROJECT_PATH: projectRoot,
-    });
-    return;
-  }
-
-  if (method === 'pairing-code' && !phone) {
-    emitAuthStatus('pairing-code', 'failed', 'failed', {
-      ERROR: 'missing_phone_number',
-    });
-    process.exit(4);
-  }
-
-  if (!['qr-browser', 'pairing-code'].includes(method)) {
-    emitAuthStatus(method, 'failed', 'failed', { ERROR: 'unknown_method' });
-    process.exit(4);
-  }
-
-  // Clean stale state
-  logger.info({ method }, 'Starting channel authentication');
-  try {
-    fs.rmSync(path.join(projectRoot, 'store', 'auth'), {
-      recursive: true,
-      force: true,
-    });
-  } catch {
-    /* ok */
-  }
-  try {
-    fs.unlinkSync(qrFile);
-  } catch {
-    /* ok */
-  }
-  try {
-    fs.unlinkSync(statusFile);
-  } catch {
-    /* ok */
-  }
-
-  // Start auth process in background
-  const authArgs =
-    method === 'pairing-code'
-      ? ['src/whatsapp-auth.ts', '--pairing-code', '--phone', phone]
-      : ['src/whatsapp-auth.ts'];
-
-  const authProc = spawn('npx', ['tsx', ...authArgs], {
-    cwd: projectRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: false,
-  });
-
-  const logFile = path.join(projectRoot, 'logs', 'setup.log');
-  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
-  authProc.stdout?.pipe(logStream);
-  authProc.stderr?.pipe(logStream);
-
-  // Cleanup on exit
-  const cleanup = () => {
-    try {
-      authProc.kill();
-    } catch {
-      /* ok */
-    }
-  };
-  process.on('exit', cleanup);
-
-  try {
-    if (method === 'qr-browser') {
-      await handleQrBrowser(projectRoot, statusFile, qrFile);
-    } else {
-      await handlePairingCode(projectRoot, statusFile);
-    }
-  } finally {
-    cleanup();
-    process.removeListener('exit', cleanup);
+    return undefined;
   }
 }
 
-async function handleQrBrowser(
-  projectRoot: string,
-  statusFile: string,
-  qrFile: string,
-): Promise<void> {
-  // Poll for QR data (15s)
-  let qrReady = false;
-  for (let i = 0; i < 15; i++) {
-    const statusContent = readFileSafe(statusFile);
-    if (statusContent === 'already_authenticated') {
-      emitAuthStatus('qr-browser', 'already_authenticated', 'success');
-      return;
-    }
-    if (fs.existsSync(qrFile)) {
-      qrReady = true;
-      break;
-    }
-    await sleep(1000);
-  }
-
-  if (!qrReady) {
-    emitAuthStatus('qr-browser', 'failed', 'failed', { ERROR: 'qr_timeout' });
-    process.exit(3);
-  }
-
-  // Generate QR SVG and HTML
-  const qrData = fs.readFileSync(qrFile, 'utf-8');
-  try {
-    const svg = execSync(
-      `node -e "const QR=require('qrcode');const data='${qrData}';QR.toString(data,{type:'svg'},(e,s)=>{if(e)process.exit(1);process.stdout.write(s)})"`,
-      { cwd: projectRoot, encoding: 'utf-8' },
-    );
-    const html = QR_AUTH_TEMPLATE.replace('{{QR_SVG}}', svg);
-    const htmlPath = path.join(projectRoot, 'store', 'qr-auth.html');
-    fs.writeFileSync(htmlPath, html);
-
-    // Open in browser (cross-platform)
-    if (!isHeadless()) {
-      const opened = openBrowser(htmlPath);
-      if (!opened) {
-        logger.warn(
-          'Could not open browser — display QR in terminal as fallback',
-        );
-      }
-    } else {
-      logger.info(
-        'Headless environment — QR HTML saved but browser not opened',
-      );
-    }
-  } catch (err) {
-    logger.error({ err }, 'Failed to generate QR HTML');
-  }
-
-  // Poll for completion (120s)
-  await pollAuthCompletion('qr-browser', statusFile, projectRoot);
+function page(content: string, refresh = false): void {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>NanoClaw - WhatsApp</title>
+${refresh ? '<meta http-equiv="refresh" content="3">' : ''}
+<style>
+  body { display:grid; place-items:center; min-height:100vh; margin:0; background:#f5f5f5; font:16px system-ui; }
+  main { text-align:center; padding:2rem; background:white; border-radius:1rem; }
+  svg { width:280px; height:280px; }
+</style></head><body><main>${content}</main></body></html>`;
+  fs.writeFileSync(htmlFile, html, { mode: 0o600 });
 }
 
-async function handlePairingCode(
-  projectRoot: string,
-  statusFile: string,
-): Promise<void> {
-  // Poll for pairing code (15s)
-  let pairingCode = '';
-  for (let i = 0; i < 15; i++) {
-    const statusContent = readFileSafe(statusFile);
-    if (statusContent === 'already_authenticated') {
-      emitAuthStatus('pairing-code', 'already_authenticated', 'success');
-      return;
-    }
-    if (statusContent.startsWith('pairing_code:')) {
-      pairingCode = statusContent.replace('pairing_code:', '');
-      break;
-    }
-    if (statusContent.startsWith('failed:')) {
-      emitAuthStatus('pairing-code', 'failed', 'failed', {
-        ERROR: statusContent.replace('failed:', ''),
-      });
-      process.exit(1);
-    }
-    await sleep(1000);
-  }
-
-  if (!pairingCode) {
-    emitAuthStatus('pairing-code', 'failed', 'failed', {
-      ERROR: 'pairing_code_timeout',
-    });
-    process.exit(3);
-  }
-
-  // Write to file immediately so callers can read it without waiting for stdout
-  try {
-    fs.writeFileSync(
-      path.join(projectRoot, 'store', 'pairing-code.txt'),
-      pairingCode,
-    );
-  } catch {
-    /* non-fatal */
-  }
-
-  // Emit pairing code immediately so the caller can display it to the user
-  emitAuthStatus('pairing-code', 'pairing_code_ready', 'waiting', {
-    PAIRING_CODE: pairingCode,
-  });
-
-  // Poll for completion (120s)
-  await pollAuthCompletion(
-    'pairing-code',
-    statusFile,
-    projectRoot,
-    pairingCode,
+async function showQr(data: string): Promise<void> {
+  const qr = createRequire(import.meta.url)('qrcode');
+  const svg = await qr.toString(data, { type: 'svg' });
+  page(
+    `<h2>Scan with WhatsApp</h2>
+    <p>Settings → Linked Devices → Link a Device</p>
+    ${svg}
+    <p id="timer"></p>
+    <script>
+      const remaining = Math.ceil((${Date.now() + 60_000} - Date.now()) / 1000);
+      const timer = document.getElementById('timer');
+      timer.textContent = remaining > 0 ? 'Expires in ' + remaining + 's' : 'Waiting for a new QR code';
+      if (remaining <= 10) timer.style.color = '#b12323';
+    </script>`,
+    true,
   );
 }
 
-async function pollAuthCompletion(
-  method: string,
-  statusFile: string,
-  projectRoot: string,
-  pairingCode?: string,
-): Promise<void> {
+export async function run(args: string[]): Promise<void> {
+  const { values } = options(args, '--method', '--phone');
+  const method = values.get('--method');
+  const phone = values.get('--phone');
   const extra: Record<string, string> = {};
-  if (pairingCode) extra.PAIRING_CODE = pairingCode;
-
-  for (let i = 0; i < 60; i++) {
-    const content = readFileSafe(statusFile);
-
-    if (content === 'authenticated' || content === 'already_authenticated') {
-      // Write success page if qr-auth.html exists
-      const htmlPath = path.join(projectRoot, 'store', 'qr-auth.html');
-      if (fs.existsSync(htmlPath)) {
-        fs.writeFileSync(htmlPath, SUCCESS_HTML);
-      }
-      const phoneNumber = getPhoneNumber(projectRoot);
-      if (phoneNumber) extra.PHONE_NUMBER = phoneNumber;
-      emitAuthStatus(method, content, 'success', extra);
-      return;
-    }
-
-    if (content.startsWith('failed:')) {
-      const error = content.replace('failed:', '');
-      emitAuthStatus(method, 'failed', 'failed', { ERROR: error, ...extra });
-      process.exit(1);
-    }
-
-    await sleep(2000);
+  function report(
+    auth: string,
+    status: string,
+    fields: Record<string, string> = {},
+  ): void {
+    emitStatus('AUTH_WHATSAPP', {
+      AUTH_METHOD: method || 'unknown',
+      AUTH_STATUS: auth,
+      ...fields,
+      ...extra,
+      STATUS: status,
+      LOG: 'logs/setup.log',
+    });
+  }
+  function fail(reason: string, code: number): void {
+    report('failed', 'failed', { ERROR: reason });
+    process.exitCode = code;
   }
 
-  emitAuthStatus(method, 'failed', 'failed', { ERROR: 'timeout', ...extra });
-  process.exit(3);
+  if (!method) return fail('missing_method_flag', 4);
+  if (method === 'qr-terminal')
+    return report('manual', 'manual', { PROJECT_PATH: process.cwd() });
+  if (method !== 'qr-browser' && method !== 'pairing-code')
+    return fail('unknown_method', 4);
+  const pairing = method === 'pairing-code';
+  if (pairing && !phone) return fail('missing_phone_number', 4);
+
+  // Keep linked devices intact. Only discard temporary output from previous attempts.
+  for (const file of [qrFile, statusFile, codeFile, htmlFile])
+    fs.rmSync(file, { force: true });
+  const child = spawn(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      'src/whatsapp-auth.ts',
+      ...(pairing && phone ? ['--pairing-code', '--phone', phone] : []),
+    ],
+    { stdio: 'ignore' },
+  );
+  let failedToStart = false;
+  child.once('error', () => {
+    failedToStart = true;
+  });
+  const stop = () => {
+    if (child.exitCode === null) child.kill();
+  };
+  process.once('exit', stop);
+
+  let lastQr = '';
+  let ready = false;
+  let deadline = Date.now() + 15_000;
+  try {
+    while (Date.now() < deadline) {
+      const status = read(statusFile);
+      if (status === 'authenticated' || status === 'already_authenticated') {
+        if (lastQr)
+          page('<h2>Connected to WhatsApp</h2><p>You can close this tab.</p>');
+        const number = linkedNumber();
+        if (number) extra.PHONE_NUMBER = number;
+        return report(status, 'success');
+      }
+      if (status.startsWith('failed:')) return fail(status.slice(7), 1);
+      if (
+        failedToStart ||
+        child.exitCode !== null ||
+        child.signalCode !== null
+      ) {
+        return fail('auth_process_failed', 1);
+      }
+
+      if (pairing && !ready && status.startsWith('pairing_code:')) {
+        extra.PAIRING_CODE = status.slice('pairing_code:'.length);
+        fs.writeFileSync(codeFile, extra.PAIRING_CODE, { mode: 0o600 });
+        report('pairing_code_ready', 'waiting');
+      }
+      if (!pairing) {
+        const qr = read(qrFile);
+        if (qr && qr !== lastQr) {
+          await showQr(qr);
+          if (!lastQr && !isHeadless() && !openBrowser(htmlFile)) {
+            logger.warn({ htmlFile }, 'Open the WhatsApp QR page manually');
+          }
+          lastQr = qr;
+        }
+      }
+      if (!ready && (lastQr || extra.PAIRING_CODE)) {
+        ready = true;
+        deadline = Date.now() + 120_000;
+      }
+      await sleep(500);
+    }
+    return fail(
+      ready ? 'timeout' : pairing ? 'pairing_code_timeout' : 'qr_timeout',
+      3,
+    );
+  } finally {
+    process.off('exit', stop);
+    stop();
+  }
 }

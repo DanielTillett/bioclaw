@@ -269,43 +269,21 @@ def build_full_visualization(
     data_caveats: Optional[List[str]] = None,
     width: int = 80
 ) -> str:
-    """Build complete visualization output.
-
-    Args:
-        drug_name: Name of drug analyzed
-        analysis_date: Date of analysis
-        summary: Summary statistics dict
-        prescriber_data: Prescriber specialty breakdown
-        geographic_data: Geographic breakdown
-        nadac_data: NADAC pricing data
-        medicaid_data: Medicaid utilization data
-        total_prescribers: Total unique prescribers
-        avg_beneficiaries_per_prescriber: Average beneficiaries per prescriber
-        data_caveats: List of data caveat strings
-        width: Output width
-
-    Returns:
-        Complete formatted ASCII output
-    """
-    lines = []
-
-    # Main header
-    lines.append("=" * width)
-    lines.append(f"REAL-WORLD UTILIZATION ANALYSIS: {drug_name.upper()}")
-    lines.append("=" * width)
-    lines.append(f"Analysis Date: {analysis_date}")
-
-    # Data sources with years
-    part_d_year = summary.get('medicare_part_d_year', '')
-    part_b_year = summary.get('medicare_part_b_year', '')
-    data_sources = f"Data Sources: Medicare Part D ({part_d_year or 'N/A'})"
+    separator = "=" * width
+    year = summary.get('medicare_part_d_year') or 'N/A'
+    sources = [f"Medicare Part D ({year})"]
     if summary.get('total_medicare_part_b_spending_raw') is not None:
-        data_sources += f", Part B ({part_b_year or 'N/A'})"
-    data_sources += ", Medicaid, NADAC"
-    lines.append(data_sources)
-
-    # Spending summary with Part B support
-    lines.append(build_spending_summary(summary, width))
+        year = summary.get('medicare_part_b_year') or 'N/A'
+        sources.append(f"Part B ({year})")
+    sources.extend(['Medicaid', 'NADAC'])
+    lines = [
+        separator,
+        f"REAL-WORLD UTILIZATION ANALYSIS: {drug_name.upper()}",
+        separator,
+        f"Analysis Date: {analysis_date}",
+        "Data Sources: " + ", ".join(sources),
+        build_spending_summary(summary, width),
+    ]
 
     # Prescriber analysis
     if prescriber_data:
@@ -317,24 +295,12 @@ def build_full_visualization(
         if avg_beneficiaries_per_prescriber > 0:
             lines.append(f"Avg Beneficiaries per Prescriber in Sample: {avg_beneficiaries_per_prescriber:.1f}")
 
-    # Geographic analysis
-    if geographic_data:
-        lines.append(build_geographic_table(geographic_data, width))
-
-    # NADAC pricing
-    if nadac_data:
-        lines.append(build_nadac_table(nadac_data, width))
-
-    # Medicaid utilization
-    if medicaid_data:
-        lines.append(build_medicaid_table(medicaid_data, width))
-
-    # Data caveats section
-    if data_caveats:
-        lines.append(build_data_caveats(data_caveats, width))
-
-    # Footer
-    lines.append("")
-    lines.append("=" * width)
-
-    return "\n".join(lines)
+    for rows, render in (
+        (geographic_data, build_geographic_table),
+        (nadac_data, build_nadac_table),
+        (medicaid_data, build_medicaid_table),
+        (data_caveats, build_data_caveats),
+    ):
+        if rows:
+            lines.append(render(rows, width))
+    return "\n".join([*lines, "", separator])

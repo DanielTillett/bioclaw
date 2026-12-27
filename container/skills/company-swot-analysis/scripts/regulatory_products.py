@@ -422,153 +422,56 @@ def get_approved_products(company_name: str, drug_names: List[str] = None, mcp_f
 # ============================================================================
 
 def get_patent_data(product_names: List[str], mcp_funcs: Dict[str, Any] = None) -> Dict[str, Any]:
-    """Collect Orange Book patent and exclusivity data for FDA-approved products.
-
-    IMPORTANT: Orange Book only contains NDA applications (small molecules).
-    Biologics (BLA applications like gene therapies, monoclonal antibodies) won't have data.
-
-    Args:
-        product_names: List of FDA-approved product names to look up
-
-    Returns:
-        dict: Patent data summary
-        {
-            'products_with_patents': {
-                'JARDIANCE': {
-                    'nda_number': '204629',
-                    'earliest_expiry': '2027-04-15',
-                    'latest_expiry': '2034-12-11',
-                    'patent_count': 15,
-                    'has_pediatric_extension': True
-                },
-                ...
-            },
-            'earliest_loe': '2027-04-15',  # Earliest patent expiry across all products
-            'products_expiring_soon': ['JARDIANCE'],  # Within 3 years
-            'success': True
-        }
-    """
     print(f"\n📜 Collecting Orange Book patent data for {len(product_names)} products...")
+    lookup = (mcp_funcs or {}).get('fda_lookup')
+    fetch = (mcp_funcs or {}).get('fda_get_patent_exclusivity')
+    if not lookup or not fetch:
+        reason = 'FDA functions not available' if mcp_funcs else 'No MCP functions provided'
+        return dict(products_with_patents={}, earliest_loe=None, products_expiring_soon=[], success=False, error=reason)
 
-    if not mcp_funcs:
-        return {'products_with_patents': {}, 'earliest_loe': None, 'products_expiring_soon': [], 'success': False, 'error': 'No MCP functions provided'}
-
-    lookup_drug = mcp_funcs.get('fda_lookup')
-    get_patent_exclusivity = mcp_funcs.get('fda_get_patent_exclusivity')
-    if not lookup_drug or not get_patent_exclusivity:
-        return {'products_with_patents': {}, 'earliest_loe': None, 'products_expiring_soon': [], 'success': False, 'error': 'FDA functions not available'}
-
-    products_with_patents = {}
-    all_expiry_dates = []
-
-    for product_name in product_names[:15]:  # Limit to avoid too many API calls
-        if not product_name or len(product_name) < 2:
+    products, expiries = {}, []
+    for name in product_names[:15]:
+        if not name or len(name) < 2:
             continue
-
         try:
-            # Step 1: Look up the product to get NDA number
-            result = lookup_drug(
-                search_term=product_name,
-                search_type='label',
-                count='openfda.application_number.exact',
-                limit=5
-            )
-
-            data = result.get('data', {})
-            results = data.get('results', [])
-
-            nda_number = None
-            for item in results:
-                term = item.get('term', '')
-                # NDA applications start with 'NDA', skip BLA (biologics)
-                if term.startswith('NDA'):
-                    nda_number = term.replace('NDA', '').strip()
-                    break
-
-            if not nda_number:
-                # Product is likely a biologic (BLA) or not in FDA database
+            result = lookup(search_term=name, search_type='label', count='openfda.application_number.exact', limit=5)
+            terms = (item.get('term', '') for item in result.get('data', {}).get('results', []))
+            nda = next((term.replace('NDA', '').strip() for term in terms if term.startswith('NDA')), None)
+            if not nda:
                 continue
-
-            # Step 2: Get patent data from Orange Book
-            patent_result = get_patent_exclusivity(
-                nda_number=nda_number,
-                search_term=product_name,
-                limit=100
-            )
-
-            if not patent_result.get('success'):
+            reply = fetch(nda_number=nda, search_term=name, limit=100)
+            if not reply.get('success'):
                 continue
-
-            patent_data = patent_result.get('data', {})
-            patents = patent_data.get('patents', [])
-
-            if not patents:
-                continue
-
-            # Parse patent expiry dates
-            expiry_dates = []
-            has_ped = False
-
+            patents = reply.get('data', {}).get('patents', [])
+            dates = []
             for patent in patents:
-                expire_str = patent.get('patentExpireDate', '')
-                patent_no = patent.get('patentNo', '')
-
-                # Check for pediatric extension (adds 6 months)
-                if '*PED' in patent_no:
-                    has_ped = True
-
-                if expire_str:
-                    try:
-                        # Parse date like "Apr 15, 2027"
-                        expire_date = datetime.strptime(expire_str, "%b %d, %Y")
-                        expiry_dates.append(expire_date)
-                    except ValueError:
-                        pass
-
-            if expiry_dates:
-                earliest = min(expiry_dates)
-                latest = max(expiry_dates)
-
-                products_with_patents[product_name] = {
-                    'nda_number': nda_number,
-                    'earliest_expiry': earliest.strftime('%Y-%m-%d'),
-                    'latest_expiry': latest.strftime('%Y-%m-%d'),
-                    'patent_count': len(set(p.get('patentNo', '').replace('*PED', '') for p in patents)),
-                    'has_pediatric_extension': has_ped
-                }
-
-                all_expiry_dates.extend(expiry_dates)
-                print(f"   ✓ {product_name}: {len(expiry_dates)} patents, expires {earliest.strftime('%b %Y')} - {latest.strftime('%b %Y')}")
-
+                try:
+                    dates.append(datetime.strptime(patent.get('patentExpireDate') or '', '%b %d, %Y'))
+                except ValueError:
+                    continue
+            if not dates:
+                continue
+            numbers = [row.get('patentNo', '') for row in patents]
+            first, last = min(dates), max(dates)
+            products[name] = {
+                'nda_number': nda, 'earliest_expiry': first.date().isoformat(),
+                'latest_expiry': last.date().isoformat(),
+                'patent_count': len({number.replace('*PED', '') for number in numbers}),
+                'has_pediatric_extension': any('*PED' in number for number in numbers),
+            }
+            expiries.append(first.date().isoformat())
+            print(f"   ✓ {name}: {len(dates)} patents, expires {first:%b %Y} - {last:%b %Y}")
         except Exception:
-            # Skip products that fail - likely biologics or API issues
+            # A failed lookup should not discard other products.
             continue
 
-    # Find products expiring soon (within 3 years)
-    now = datetime.now()
-    three_years = datetime(now.year + 3, now.month, now.day)
-    products_expiring_soon = []
-
-    for product, info in products_with_patents.items():
-        try:
-            earliest = datetime.strptime(info['earliest_expiry'], '%Y-%m-%d')
-            if earliest <= three_years:
-                products_expiring_soon.append(product)
-        except ValueError:
-            pass
-
-    # Find overall earliest LOE
-    earliest_loe = None
-    if all_expiry_dates:
-        earliest_loe = min(all_expiry_dates).strftime('%Y-%m-%d')
-
+    today = datetime.now()
+    cutoff = f'{today.year + 3:04d}-{today:%m-%d}'
     return {
-        'products_with_patents': products_with_patents,
-        'earliest_loe': earliest_loe,
-        'products_expiring_soon': products_expiring_soon,
-        'total_products_checked': len(product_names[:15]),
-        'products_with_data': len(products_with_patents),
-        'success': True
+        'products_with_patents': products, 'earliest_loe': min(expiries, default=None),
+        'products_expiring_soon': [name for name, row in products.items() if row['earliest_expiry'] <= cutoff],
+        'total_products_checked': min(len(product_names), 15), 'products_with_data': len(products),
+        'success': True,
     }
 
 

@@ -1,32 +1,44 @@
-"""Keep the self-contained skill clients in sync. Run with --write to regenerate."""
+"""Check standalone skill clients. Pass --write to regenerate them."""
+
 import argparse
 from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[1] / 'container/skills'
 SOURCE = SKILLS / 'real-world-utilization/scripts/mcp_client.py'
-# These skill callers expect tool failures as data, including literature tools.
+RUNNER = SKILLS / 'apify-audience-analysis/reference/scripts/run_actor.js'
 RETURN_ERRORS = {
     'company-pipeline-breakdown', 'company-swot-analysis', 'company-us-earnings',
     'drug-sales-forecasting', 'target-landscape-analysis',
 }
 
 
-def sync(write=False):
+def packages():
     source = SOURCE.read_text()
-    mismatches = []
+    policy = 'RAISE_ON_TOOL_ERROR = ("pubmed", "biorxiv", "openalex", "nlm")'
+    if source.count(policy) != 1:
+        raise ValueError(f'Expected a single tool error policy in {SOURCE}')
+    return_errors = source.replace(policy, 'RAISE_ON_TOOL_ERROR = ()')
     for path in sorted(SKILLS.glob('*/scripts/mcp_client.py')):
-        content = source
-        if path.parents[1].name in RETURN_ERRORS:
-            content = content.replace(
-                'RAISE_ON_TOOL_ERROR = ("pubmed", "biorxiv", "openalex", "nlm")',
-                'RAISE_ON_TOOL_ERROR = ()',
-            )
-        if path.read_text() != content:
-            if write:
-                path.write_text(content)
-            else:
-                mismatches.append(str(path))
-    return mismatches
+        yield path, return_errors if path.parents[1].name in RETURN_ERRORS else source
+
+    # Each Apify package keeps its own user agent and examples.
+    marker = '// Shared runtime\n'
+    _, runtime = RUNNER.read_text().split(marker)
+    for path in sorted(SKILLS.glob('apify-*/reference/scripts/run_actor.js')):
+        settings, _ = path.read_text().split(marker)
+        yield path, settings + marker + runtime
+
+
+def sync(write=False):
+    stale = []
+    for path, expected in packages():
+        if path.read_text() == expected:
+            continue
+        if write:
+            path.write_text(expected)
+        else:
+            stale.append(str(path))
+    return stale
 
 
 if __name__ == '__main__':

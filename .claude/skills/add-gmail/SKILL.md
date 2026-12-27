@@ -7,6 +7,8 @@ description: Add Gmail integration to NanoClaw. Can be configured as a tool (age
 
 This skill adds Gmail support to NanoClaw — either as a tool (read, send, search, draft) or as a full channel that polls the inbox.
 
+Both modes give every group access to the linked mailbox. This includes permission to send mail.
+
 ## Phase 1: Pre-flight
 
 ### Check if already applied
@@ -38,7 +40,7 @@ Do NOT run the full apply script. Only two source files need changes. This avoid
 
 #### 1. Mount Gmail credentials in container
 
-Apply the changes described in `modify/src/container-runner.ts.intent.md` to `src/container-runner.ts`: import `os`, add a conditional read-write mount of `~/.gmail-mcp` to `/home/node/.gmail-mcp` in `buildVolumeMounts()` after the session mounts.
+Apply the changes described in `modify/src/container-runner.ts.intent.md` to `src/container-runner.ts`: import `os`, add a conditional read-write mount of `~/.gmail-mcp` to `/home/node/.gmail-mcp` in `mountsFor()` after the session mounts.
 
 #### 2. Add Gmail MCP server to agent runner
 
@@ -149,11 +151,7 @@ If that fails (some versions don't have an auth subcommand), try `timeout 60 npx
 
 ### Build and restart
 
-Clear stale per-group agent-runner copies (they only get re-created if missing, so existing copies won't pick up the new Gmail server):
-
-```bash
-rm -r data/sessions/*/agent-runner-src 2>/dev/null || true
-```
+The host refreshes each group’s agent source on its next run.
 
 Rebuild the container (agent-runner changed):
 

@@ -1,7 +1,10 @@
 skill: whatsapp
 version: 1.0.0
-description: "WhatsApp channel via Baileys (Multi-Device Web API)"
-core_version: 0.1.0
+description: "Verify and configure BioClaw’s built-in WhatsApp channel"
+core_version: 1.2.10
+built_in: true
+# BioClaw supplies these files and dependencies. Keep the original NanoClaw
+# template inventory for reference. Only the local checks below run on apply.
 adds:
   - src/channels/whatsapp.ts
   - src/channels/whatsapp.test.ts
@@ -20,4 +23,8 @@ structured:
     - ASSISTANT_HAS_OWN_NUMBER
 conflicts: []
 depends: []
-test: "npx vitest run src/channels/whatsapp.test.ts"
+post_apply:
+  - grep -Fq "import './whatsapp.js'" src/channels/index.ts
+  - grep -Fq "'whatsapp-auth'" setup/index.ts
+  - test -s setup/whatsapp-auth.ts && test -s src/whatsapp-auth.ts
+test: "node node_modules/vitest/vitest.mjs run src/channels/whatsapp.test.ts"

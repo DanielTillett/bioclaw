@@ -53,48 +53,49 @@ def _classify_termination_reason(reason_text: str) -> str:
 
 
 def _parse_trial_from_markdown(section: str) -> Dict[str, Any]:
-    """Parse a single trial from CT.gov markdown section."""
     trial = {}
-
-    # NCT ID can appear as "NCT12345678" at start of section or after heading
-    nct_match = re.search(r'(NCT\d{7,8})', section)
-    if nct_match:
-        trial['nct_id'] = nct_match.group(1)
-
-    title_match = re.search(r'\*\*Title:\*\*\s*(.+?)(?:\n|$)', section)
-    if title_match:
-        trial['title'] = title_match.group(1).strip()
-
-    status_match = re.search(r'\*\*Status:\*\*\s*(.+?)(?:\n|$)', section)
-    if status_match:
-        trial['status'] = status_match.group(1).strip()
-
-    phase_match = re.search(r'\*\*Phase:\*\*\s*(.+?)(?:\n|$)', section)
-    if phase_match:
-        trial['phase'] = phase_match.group(1).strip()
-
-    enrollment_match = re.search(r'\*\*Enrollment:\*\*\s*(\d+)', section)
-    if enrollment_match:
-        trial['enrollment'] = int(enrollment_match.group(1))
-
-    sponsor_match = re.search(r'\*\*Lead Sponsor:\*\*\s*(.+?)(?:\n|$)', section)
-    if sponsor_match:
-        trial['sponsor'] = sponsor_match.group(1).strip()
-
-    conditions_match = re.search(r'\*\*Conditions:\*\*\s*(.+?)(?:\n|$)', section)
-    if conditions_match:
-        trial['conditions'] = conditions_match.group(1).strip()
-
-    interventions_match = re.search(r'\*\*Interventions:\*\*\s*(.+?)(?:\n|$)', section)
-    if interventions_match:
-        trial['interventions'] = interventions_match.group(1).strip()
-
-    # WhyStopped field
-    why_match = re.search(r'\*\*Why Stopped:\*\*\s*(.+?)(?:\n|$)', section)
-    if why_match:
-        trial['why_stopped'] = why_match.group(1).strip()
-
+    nct = re.search(r'NCT\d{7,8}', section)
+    if nct:
+        trial['nct_id'] = nct.group()
+    for title, field in (
+        ('Title', 'title'), ('Status', 'status'), ('Phase', 'phase'),
+        ('Enrollment', 'enrollment'), ('Lead Sponsor', 'sponsor'),
+        ('Conditions', 'conditions'), ('Interventions', 'interventions'), ('Why Stopped', 'why_stopped'),
+    ):
+        value = r'(\d+)' if field == 'enrollment' else r'(.+?)(?:\n|$)'
+        match = re.search(rf'\*\*{title}:\*\*\s*{value}', section)
+        if match:
+            trial[field] = int(match[1]) if field == 'enrollment' else match[1].strip()
     return trial
+
+
+def _parse_ctgov_response(result, status):
+    if isinstance(result, str):
+        trials = []
+        for section in re.split(r'\n###\s+\d+\.\s+', result)[1:]:
+            trial = _parse_trial_from_markdown(section)
+            if trial.get('nct_id') or trial.get('title'):
+                trials.append({**trial, 'status': status})
+        return trials
+    if not isinstance(result, dict):
+        return []
+    studies = result.get('studies')
+    trials = []
+    if isinstance(studies, list):
+        for row in studies:
+            if isinstance(row, dict):
+                trials.append({
+                    'nct_id': row.get('nctId', ''), 'title': row.get('title', ''), 'status': status,
+                    'phase': row.get('phase', ''), 'enrollment': row.get('enrollment', 0),
+                    'sponsor': row.get('sponsor', ''), 'conditions': row.get('conditions', ''),
+                    'why_stopped': row.get('whyStopped', ''),
+                })
+    text = result.get('text')
+    if isinstance(text, str) and text:
+        seen = {trial['nct_id'] for trial in trials}
+        trials.extend(row for row in _parse_ctgov_response(text, status)
+                      if row.get('nct_id') and row['nct_id'] not in seen)
+    return trials
 
 
 def scan_trial_safety_signals(
@@ -118,88 +119,23 @@ def scan_trial_safety_signals(
     if tracker:
         tracker.start_step('trial_signals', "Searching for terminated/suspended trials...")
 
-    terminated_trials = []
-    suspended_trials = []
     safety_signals = []
+    intervention = ' OR '.join(drug[:80] for drug in drug_names[:3])
 
-    # Build intervention search - use first 3 drug names to avoid overly long queries
-    drug_query_parts = []
-    for drug in drug_names[:3]:
-        name = drug[:80] if len(drug) > 80 else drug
-        drug_query_parts.append(name)
+    def search(status):
+        try:
+            response = ctgov_search_func(intervention=intervention, status=status, pageSize=50)
+            return _parse_ctgov_response(response, status.upper())
+        except Exception as exc:
+            print(f"  Warning: {status.title()} trial search failed: {exc}")
+            return []
 
-    intervention_query = ' OR '.join(drug_query_parts)
-
-    def _parse_ctgov_response(result, target_status: str) -> List[Dict]:
-        """Parse CT.gov response (markdown string or dict) into trial list."""
-        trials = []
-
-        # Handle string (markdown) response
-        if isinstance(result, str):
-            # Split on study headers like "### 1. NCT..."
-            sections = re.split(r'\n###\s+\d+\.\s+', result)
-            for section in sections[1:] if len(sections) > 1 else []:
-                trial = _parse_trial_from_markdown(section)
-                if trial.get('nct_id') or trial.get('title'):
-                    trial['status'] = target_status
-                    trials.append(trial)
-
-        # Handle dict response
-        elif isinstance(result, dict):
-            studies = result.get('studies', [])
-            if isinstance(studies, list):
-                for study in studies:
-                    if isinstance(study, dict):
-                        trials.append({
-                            'nct_id': study.get('nctId', ''),
-                            'title': study.get('title', ''),
-                            'status': target_status,
-                            'phase': study.get('phase', ''),
-                            'enrollment': study.get('enrollment', 0),
-                            'sponsor': study.get('sponsor', ''),
-                            'conditions': study.get('conditions', ''),
-                            'why_stopped': study.get('whyStopped', ''),
-                        })
-
-            # Also check for embedded text
-            text = result.get('text', '')
-            if text and isinstance(text, str):
-                extra = _parse_ctgov_response(text, target_status)
-                seen_ids = {t.get('nct_id') for t in trials if t.get('nct_id')}
-                for t in extra:
-                    if t.get('nct_id') and t['nct_id'] not in seen_ids:
-                        trials.append(t)
-
-        return trials
-
-    # Search for TERMINATED trials
     if tracker:
         tracker.update_step(0.2, "Searching terminated trials...")
-
-    try:
-        terminated_result = ctgov_search_func(
-            intervention=intervention_query,
-            status='terminated',
-            pageSize=50,
-        )
-        terminated_trials = _parse_ctgov_response(terminated_result, 'TERMINATED')
-    except Exception as e:
-        print(f"  Warning: Terminated trial search failed: {e}")
-
+    terminated_trials = search('terminated')
     if tracker:
         tracker.update_step(0.5, f"Found {len(terminated_trials)} terminated trials. Searching suspended...")
-
-    # Search for SUSPENDED trials
-    try:
-        suspended_result = ctgov_search_func(
-            intervention=intervention_query,
-            status='suspended',
-            pageSize=50,
-        )
-        suspended_trials = _parse_ctgov_response(suspended_result, 'SUSPENDED')
-    except Exception as e:
-        print(f"  Warning: Suspended trial search failed: {e}")
-
+    suspended_trials = search('suspended')
     if tracker:
         tracker.update_step(0.7, f"Found {len(suspended_trials)} suspended trials. Classifying reasons...")
 

@@ -33,7 +33,7 @@
     "test:literature": "node --import tsx --test scripts/literature-env.test.ts && python3 -B scripts/test-literature.py -v",
     "test:drug-regulatory": "node --import tsx --test scripts/pharma-mcp-checks.test.ts && python3 -B scripts/test-drug-regulatory.py -v",
     "test:skill-runtime": "python3 -B scripts/test-skill-clients.py && node --test scripts/apify-runner.test.mjs",
-    "test:skill-reports": "python3 -B container/skills/real-world-utilization/tests/test_real_world_utilization.py && python3 -B container/skills/company-us-earnings/tests/test_company_us_earnings.py && python3 -B container/skills/drug-safety-intelligence/tests/test_drug_safety_intelligence.py",
+    "test:skill-reports": "python3 -B scripts/test-report-labels.py && python3 -B container/skills/real-world-utilization/tests/test_real_world_utilization.py && python3 -B container/skills/company-us-earnings/tests/test_company_us_earnings.py && python3 -B container/skills/drug-safety-intelligence/tests/test_drug_safety_intelligence.py",
     "test:watch": "vitest",
     "lint": "oxlint --deny-warnings src setup skills-engine scripts/*.ts vitest.config.ts container/agent-runner/src container/agent-runner/test"
   },

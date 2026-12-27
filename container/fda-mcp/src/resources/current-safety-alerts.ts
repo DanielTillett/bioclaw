@@ -1,113 +1,48 @@
-/**
- * Current FDA Safety Alerts Resource
- * Provides live boxed-warning labels and ongoing Class I recalls from OpenFDA
- */
-
+import { compactReport, isoDate } from './report.js';
 import type { FdaLabelRecord, FdaRecallRecord } from '../types/fda.js';
 import { BaseResource, ResourceContent } from './base.js';
 import { logger } from '../logging/index.js';
 import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
-import { FdaRequestParams } from '../types/fda.js';
 
 function formatOpenFdaDate(raw?: string): string | null {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (/^\d{8}$/.test(trimmed)) {
-    return `${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`;
+    return isoDate(trimmed);
   }
   return trimmed;
 }
 
 export class CurrentSafetyAlertsResource extends BaseResource {
-  private fdaClient: FdaApiClient;
-
-  constructor(fdaClient?: FdaApiClient) {
+  constructor(private readonly fdaClient: FdaApiClient = getSharedFdaClient()) {
     super(
       'fda://safety/alerts/current',
       'Current FDA Safety Alerts',
       'Sample of FDA boxed-warning drug labels and ongoing Class I drug recalls from OpenFDA',
       'application/json'
     );
-    this.fdaClient = fdaClient ?? getSharedFdaClient();
   }
 
   async getContent(): Promise<ResourceContent> {
     const requestId = `safety-alerts-${Date.now()}`;
 
     try {
-      const blackBoxParams: FdaRequestParams = {
-        method: 'lookup_drug',
-        search_term: '_exists_:boxed_warning',
-        search_type: 'label',
-        limit: 10
-      };
-
-      const recallParams: FdaRequestParams = {
-        method: 'lookup_drug',
-        search_term: 'status:"Ongoing" AND classification:"Class I"',
-        search_type: 'recalls',
-        limit: 5
-      };
-
-      const [blackBoxResponse, recallResponse] = await Promise.allSettled([
-        this.fdaClient.search(blackBoxParams, `${requestId}-blackbox`),
-        this.fdaClient.search(recallParams, `${requestId}-recalls`)
+      const [warnings, recalls] = await Promise.allSettled([
+        this.fdaClient.search({
+          method: 'lookup_drug', search_type: 'label', search_term: '_exists_:boxed_warning', limit: 10,
+        }, `${requestId}-blackbox`),
+        this.fdaClient.search({
+          method: 'lookup_drug', search_type: 'recalls', limit: 5,
+          search_term: 'status:"Ongoing" AND classification:"Class I"',
+        }, `${requestId}-recalls`),
       ]);
-
-      const blackBoxData = blackBoxResponse.status === 'fulfilled' ? blackBoxResponse.value : null;
-      const recallData = recallResponse.status === 'fulfilled' ? recallResponse.value : null;
-
-      const recentAlerts: Array<Record<string, unknown>> = [];
-      let criticalCount = 0;
-
-      if (blackBoxData?.results) {
-        for (const drug of blackBoxData.results.slice(0, 5)) {
-          const drugRecord: FdaLabelRecord = { ...drug };
-          const brandName = drugRecord?.openfda?.brand_name?.[0] || 'Unknown Brand';
-          const genericName = drugRecord?.openfda?.generic_name?.[0] || 'Unknown Generic';
-          const boxedWarning = drugRecord?.boxed_warning?.[0] || '';
-
-          if (boxedWarning) {
-            const severity = boxedWarning.toLowerCase().includes('death') ||
-                           boxedWarning.toLowerCase().includes('life-threatening') ? 'critical' : 'warning';
-
-            if (severity === 'critical') criticalCount++;
-
-            recentAlerts.push({
-              id: drugRecord?.set_id || drugRecord?.id || null,
-              effectiveDate: formatOpenFdaDate(drugRecord?.effective_time),
-              type: 'Black Box Warning',
-              severity,
-              title: `Black Box Warning for ${brandName} (${genericName})`,
-              summary: boxedWarning.substring(0, 200) + (boxedWarning.length > 200 ? '...' : ''),
-              affectedProducts: [brandName],
-              fdaUrl: 'https://www.fda.gov/drugs/drug-safety-and-availability'
-            });
-          }
-        }
-      }
-
-      if (recallData?.results) {
-        for (const recall of recallData.results.slice(0, 5)) {
-          const recallRecord = recall as FdaRecallRecord;
-          const productDescription = recallRecord?.product_description || 'Unknown Product';
-          const reason = recallRecord?.reason_for_recall || 'Safety concern';
-
-          criticalCount++;
-          recentAlerts.push({
-            id: recallRecord?.recall_number || recallRecord?.event_id || null,
-            reportDate: formatOpenFdaDate(recallRecord?.report_date),
-            recallInitiationDate: formatOpenFdaDate(recallRecord?.recall_initiation_date),
-            status: recallRecord?.status || null,
-            type: 'Class I Recall Alert',
-            severity: 'critical',
-            title: `Class I Recall: ${productDescription}`,
-            summary: reason.substring(0, 200) + (reason.length > 200 ? '...' : ''),
-            affectedProducts: [productDescription],
-            fdaUrl: 'https://www.fda.gov/safety/recalls-market-withdrawals-safety-alerts'
-          });
-        }
-      }
+      const blackBoxData = warnings.status === 'fulfilled' ? warnings.value : null;
+      const recallData = recalls.status === 'fulfilled' ? recalls.value : null;
+      const recentAlerts = [
+        ...(blackBoxData?.results ?? []).slice(0, 5).flatMap(row => warningAlert({ ...row })),
+        ...(recallData?.results ?? []).slice(0, 5).map(row => recallAlert(row as FdaRecallRecord)),
+      ];
+      const criticalCount = recentAlerts.filter(alert => alert.severity === 'critical').length;
 
       const safetyAlerts = {
         retrievedAt: new Date().toISOString(),
@@ -126,18 +61,9 @@ export class CurrentSafetyAlertsResource extends BaseResource {
         }
       };
 
-      const serialized = JSON.stringify(safetyAlerts);
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: safetyAlerts.retrievedAt,
-          dataFreshness: 'real-time',
-          contentSize: serialized.length,
-          criticalAlertsCount: safetyAlerts.criticalAlerts
-        }
-      };
+      return compactReport(this, safetyAlerts, 'real-time', {
+        criticalAlertsCount: safetyAlerts.criticalAlerts,
+      }, safetyAlerts.retrievedAt);
     } catch (error) {
       logger.error('Failed to generate safety alerts resource', error as Error, {
         component: 'SAFETY_ALERTS_RESOURCE'
@@ -149,18 +75,44 @@ export class CurrentSafetyAlertsResource extends BaseResource {
         timestamp: new Date().toISOString(),
         fallbackRecommendation: 'Check FDA.gov safety communications directly'
       };
-      const serialized = JSON.stringify(errorResponse);
-
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: serialized,
-        metadata: {
-          generatedAt: errorResponse.timestamp,
-          dataFreshness: 'error',
-          contentSize: serialized.length
-        }
-      };
+      return compactReport(this, errorResponse, 'error', {}, errorResponse.timestamp);
     }
   }
+}
+
+function summary(text: string) {
+  return text.length > 200 ? text.slice(0, 200) + '...' : text;
+}
+
+function warningAlert(label: FdaLabelRecord) {
+  const text = label.boxed_warning?.[0];
+  if (!text) return [];
+  const brand = label.openfda?.brand_name?.[0] || 'Unknown Brand';
+  const generic = label.openfda?.generic_name?.[0] || 'Unknown Generic';
+  return [{
+    id: label.set_id || label.id || null,
+    effectiveDate: formatOpenFdaDate(label.effective_time),
+    type: 'Black Box Warning',
+    severity: /death|life-threatening/i.test(text) ? 'critical' : 'warning',
+    title: `Black Box Warning for ${brand} (${generic})`,
+    summary: summary(text),
+    affectedProducts: [brand],
+    fdaUrl: 'https://www.fda.gov/drugs/drug-safety-and-availability',
+  }];
+}
+
+function recallAlert(recall: FdaRecallRecord) {
+  const product = recall.product_description || 'Unknown Product';
+  return {
+    id: recall.recall_number || recall.event_id || null,
+    reportDate: formatOpenFdaDate(recall.report_date),
+    recallInitiationDate: formatOpenFdaDate(recall.recall_initiation_date),
+    status: recall.status || null,
+    type: 'Class I Recall Alert',
+    severity: 'critical',
+    title: `Class I Recall: ${product}`,
+    summary: summary(recall.reason_for_recall || 'Safety concern'),
+    affectedProducts: [product],
+    fdaUrl: 'https://www.fda.gov/safety/recalls-market-withdrawals-safety-alerts',
+  };
 }

@@ -1,7 +1,3 @@
-/**
- * Rate limiting service for FDA MCP Server
- */
-
 import { logger } from '../logging/index.js';
 import { config } from '../config/index.js';
 
@@ -28,183 +24,61 @@ export interface RateLimitEntry {
 }
 
 export class RateLimiter {
-  private static instance: RateLimiter;
-  private store: Map<string, RateLimitEntry>;
-  private windowMs: number;
-  private maxRequests: number;
-  private keyGenerator: (identifier: string) => string;
-  private cleanupInterval: NodeJS.Timeout;
-
-  private constructor(options: RateLimitOptions) {
-    this.store = new Map();
-    this.windowMs = options.windowMs;
-    this.maxRequests = options.maxRequests;
-    this.keyGenerator = options.keyGenerator || ((id: string) => id);
-
-    // Clean up expired entries every minute
-    this.cleanupInterval = setInterval(() => {
-      this.cleanup();
-    }, 60000);
-    this.cleanupInterval.unref();
-  }
-
-  public static getInstance(options?: RateLimitOptions): RateLimiter {
-    if (!RateLimiter.instance) {
-      const defaultOptions: RateLimitOptions = {
-        windowMs: 60000, // 1 minute
-        maxRequests: config.getRateLimitPerMinute()
-      };
-      RateLimiter.instance = new RateLimiter(options || defaultOptions);
-    }
-    return RateLimiter.instance;
-  }
-
-  private cleanup(): void {
+  private static instance?: RateLimiter;
+  private readonly store = new Map<string, RateLimitEntry>();
+  private readonly timer = setInterval(() => {
     const now = Date.now();
-    let cleaned = 0;
-
-    for (const [key, entry] of this.store.entries()) {
-      if (now >= entry.resetTime) {
-        this.store.delete(key);
-        cleaned++;
-      }
+    for (const [key, entry] of this.store) {
+      if (entry.resetTime <= now) this.store.delete(key);
     }
+  }, 60_000).unref();
 
-    if (cleaned > 0) {
-      logger.debug(`Rate limiter cleanup: removed ${cleaned} expired entries`, {
-        cleaned,
-        remaining: this.store.size
-      }, {
-        component: 'RATE_LIMITER'
-      });
-    }
+  private constructor(private options: RateLimitOptions) {}
+
+  static getInstance(options?: RateLimitOptions) {
+    return this.instance ??= new RateLimiter(options ?? {
+      windowMs: 60_000, maxRequests: config.getRateLimitPerMinute()
+    });
   }
 
-  private getKey(identifier: string): string {
-    return this.keyGenerator(identifier);
-  }
-
-  private getCurrentWindow(now: number): { start: number; end: number } {
-    const start = Math.floor(now / this.windowMs) * this.windowMs;
-    const end = start + this.windowMs;
-    return { start, end };
-  }
-
-  public check(identifier: string, requestId?: string): RateLimitInfo {
-    const key = this.getKey(identifier);
+  private quota(identifier: string, consume: boolean, requestId?: string): RateLimitInfo {
+    const { keyGenerator, windowMs, maxRequests: limit } = this.options;
+    const key = keyGenerator?.(identifier) ?? identifier;
     const now = Date.now();
-    const window = this.getCurrentWindow(now);
-
     let entry = this.store.get(key);
-
-    // Create new entry if doesn't exist or window has expired
-    if (!entry || now >= entry.resetTime) {
-      entry = {
-        count: 0,
-        resetTime: window.end,
-        firstRequestTime: now
-      };
+    if (!entry || entry.resetTime <= now) {
+      entry = { count: 0, resetTime: now - now % windowMs + windowMs, firstRequestTime: now };
       this.store.set(key, entry);
     }
 
-    const remaining = Math.max(0, this.maxRequests - entry.count);
-    const isExceeded = entry.count >= this.maxRequests;
-
-    const info: RateLimitInfo = {
-      limit: this.maxRequests,
-      used: entry.count,
-      remaining,
-      resetTime: entry.resetTime,
-      isExceeded
-    };
-
-    if (isExceeded) {
-      logger.rateLimitHit(identifier, this.maxRequests, requestId);
-    }
-
-    return info;
-  }
-
-  public consume(identifier: string, requestId?: string): RateLimitInfo {
-    const info = this.check(identifier, requestId);
-
-    if (!info.isExceeded) {
-      const key = this.getKey(identifier);
-      const entry = this.store.get(key);
-      if (entry) {
-        entry.count++;
-      }
-
-      // Current request is permitted; remaining reflects slots left after this request
-      info.used++;
-      info.remaining = Math.max(0, info.remaining - 1);
-      info.isExceeded = false;
-    }
-
-    return info;
-  }
-
-  public resetAll(requestId?: string): void {
-    const size = this.store.size;
-    this.store.clear();
-
-    logger.info('All rate limits reset', { previousSize: size }, {
-      component: 'RATE_LIMITER',
-      requestId
-    });
-  }
-
-  public getStats(): {
-    activeEntries: number;
-    totalWindowMs: number;
-    maxRequestsPerWindow: number;
-  } {
+    // The last permitted request succeeds, the next one is rejected.
+    const isExceeded = entry.count >= limit;
+    if (isExceeded) logger.rateLimitHit(identifier, limit, requestId);
+    else if (consume) entry.count++;
     return {
-      activeEntries: this.store.size,
-      totalWindowMs: this.windowMs,
-      maxRequestsPerWindow: this.maxRequests
+      limit, used: entry.count, remaining: Math.max(0, limit - entry.count),
+      resetTime: entry.resetTime, isExceeded
     };
   }
 
-  public setOptions(options: Partial<RateLimitOptions>): void {
-    if (options.windowMs !== undefined) {
-      this.windowMs = options.windowMs;
-    }
-    if (options.maxRequests !== undefined) {
-      this.maxRequests = options.maxRequests;
-    }
-    if (options.keyGenerator !== undefined) {
-      this.keyGenerator = options.keyGenerator;
-    }
+  check(id: string, requestId?: string) { return this.quota(id, false, requestId); }
+  consume(id: string, requestId?: string) { return this.quota(id, true, requestId); }
+  resetAll(_requestId?: string) { this.store.clear(); }
+  setOptions(options: Partial<RateLimitOptions>) { this.options = { ...this.options, ...options }; }
 
-    logger.debug('Rate limiter options updated', options, {
-      component: 'RATE_LIMITER'
-    });
+  getStats() {
+    const { windowMs, maxRequests } = this.options;
+    return { activeEntries: this.store.size, totalWindowMs: windowMs, maxRequestsPerWindow: maxRequests };
   }
 
-  public dispose(): void {
-    if (this.cleanupInterval) {
-      clearInterval(this.cleanupInterval);
-    }
-    this.store.clear();
+  dispose() {
+    clearInterval(this.timer);
+    this.resetAll();
   }
 }
 
-// Global rate limiter instances
-export const apiRateLimiter = RateLimiter.getInstance({
-  windowMs: 60000,
-  maxRequests: config.getRateLimitPerMinute(),
-  keyGenerator: (identifier: string) => `api:${identifier}`
-});
-
-export const toolRateLimiter = RateLimiter.getInstance({
-  windowMs: 60000,
-  maxRequests: 100,
-  keyGenerator: (identifier: string) => `tool:${identifier}`
-});
-
-export const promptRateLimiter = RateLimiter.getInstance({
-  windowMs: 60000,
-  maxRequests: 50,
-  keyGenerator: (identifier: string) => `prompt:${identifier}`
-});
+// The embedded server shares the configured per-minute quota.
+export const apiRateLimiter = RateLimiter.getInstance({ windowMs: 60_000,
+  maxRequests: config.getRateLimitPerMinute(), keyGenerator: id => `api:${id}` });
+export const toolRateLimiter = apiRateLimiter;
+export const promptRateLimiter = apiRateLimiter;

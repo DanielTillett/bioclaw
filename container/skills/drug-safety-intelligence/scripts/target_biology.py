@@ -166,43 +166,34 @@ def _parse_opentargets_text(text: str) -> Dict[str, Any]:
 
 
 def _extract_expression_from_json(details: Dict) -> List[Dict]:
-    """Extract expression data from OpenTargets JSON response.
-
-    Uses native anatomicalSystems/organs fields when available.
-    """
-    expressions = []
-    target_data = details.get('data', {}).get('target', details)
-    baseline = target_data.get('baselineExpression') or {}
-    for row in baseline.get('rows') or []:
-        tissue = row.get('tissueBiosampleFromSource')
-        if tissue and (row.get('median') or 0) > 0:
-            expressions.append({'tissue': tissue, 'organ_system': _classify_tissue(tissue) or 'Other',
-                                'median': row['median'], 'unit': row.get('unit'), 'datatype': row.get('datatypeId')})
-    expression_data = target_data.get('expressions', [])
-
-    for expr in expression_data:
-        tissue_label = expr.get('label', '')
-        organ_systems = expr.get('anatomicalSystems', [])
-        organs = expr.get('organs', [])
-
-        # Use native organ groupings if available (no need for hardcoded mapping)
-        organ_system = None
-        if organ_systems:
-            organ_system = organ_systems[0].get('label', '') if isinstance(organ_systems[0], dict) else str(organ_systems[0])
-        elif organs:
-            organ_system = organs[0].get('label', '') if isinstance(organs[0], dict) else str(organs[0])
-        elif tissue_label:
-            organ_system = _classify_tissue(tissue_label)
-
-        if organ_system or tissue_label:
-            expressions.append({
-                'tissue': tissue_label,
-                'organ_system': organ_system or 'Other',
-                'rna_level': expr.get('rna', {}).get('level', 0) if isinstance(expr.get('rna'), dict) else 0,
-                'protein_level': expr.get('protein', {}).get('level', 0) if isinstance(expr.get('protein'), dict) else 0,
+    target = details.get('data', {}).get('target', details)
+    rows = []
+    baseline = target.get('baselineExpression') or {}
+    for entry in baseline.get('rows') or []:
+        tissue = entry.get('tissueBiosampleFromSource')
+        if tissue and (entry.get('median') or 0) > 0:
+            rows.append({
+                'tissue': tissue, 'organ_system': _classify_tissue(tissue) or 'Other',
+                'median': entry['median'], 'unit': entry.get('unit'), 'datatype': entry.get('datatypeId'),
             })
 
-    return expressions
+    def level(value):
+        return value.get('level', 0) if isinstance(value, dict) else 0
+
+    for entry in target.get('expressions', []):
+        tissue = entry.get('label', '')
+        organs = entry.get('anatomicalSystems') or entry.get('organs')
+        if organs:
+            first = organs[0]
+            organ = first.get('label', '') if isinstance(first, dict) else str(first)
+        else:
+            organ = _classify_tissue(tissue) if tissue else None
+        if organ or tissue:
+            rows.append({
+                'tissue': tissue, 'organ_system': organ or 'Other',
+                'rna_level': level(entry.get('rna')), 'protein_level': level(entry.get('protein')),
+            })
+    return rows
 
 
 def analyze_target_biology(
@@ -323,54 +314,32 @@ def analyze_target_biology(
     if tracker:
         tracker.update_step(0.6, f"Analyzing tissue expression for {result['gene_symbol'] or target_name}...")
 
-    # Step 3: Build organ toxicity map from expression data
+    def entries(headings, minimum):
+        pattern = rf'(?:{headings}).*?:\s*(.+?)(?:\n\n|\n#{{2,}}|$)'
+        for section in re.findall(pattern, details, re.DOTALL | re.IGNORECASE):
+            for line in section.split('\n'):
+                text = line.strip().strip('- ')
+                if len(text) >= minimum:
+                    yield text
+
+    organ_map = result['organ_toxicity_map']
     if isinstance(details, str):
-        # Parse tissue mentions from text (fallback for text responses)
-        tissue_sections = re.findall(
-            r'(?:express|tissue|organ).*?[:]\s*(.+?)(?:\n\n|\n#{2,}|$)',
-            details, re.DOTALL | re.IGNORECASE
-        )
-        for section in tissue_sections:
-            tissues = [t.strip().strip('- ') for t in section.split('\n') if t.strip()]
-            for tissue in tissues:
-                if tissue and len(tissue) > 2:
-                    organ = _classify_tissue(tissue)
-                    if organ:
-                        if organ not in result['organ_toxicity_map']:
-                            result['organ_toxicity_map'][organ] = {
-                                'tissues': [],
-                                'risk_level': 'monitor',
-                            }
-                        result['organ_toxicity_map'][organ]['tissues'].append(tissue)
-    elif result['tissue_expression']:
-        # Build from structured expression data
-        for expr in result['tissue_expression']:
-            organ = expr.get('organ_system')
+        for tissue in entries('express|tissue|organ', 3):
+            organ = _classify_tissue(tissue)
+            if organ:
+                group = organ_map.setdefault(organ, {'tissues': [], 'risk_level': 'monitor'})
+                group['tissues'].append(tissue)
+        for phenotype in entries('phenotype|knockout|KO|mouse model', 4):
+            result['ko_phenotypes'].append({
+                'phenotype': phenotype, 'severity': _classify_phenotype_severity(phenotype),
+            })
+    else:
+        for row in result['tissue_expression']:
+            organ = row.get('organ_system')
             if organ and organ != 'Other':
-                if organ not in result['organ_toxicity_map']:
-                    result['organ_toxicity_map'][organ] = {
-                        'tissues': [],
-                        'risk_level': 'monitor',
-                    }
-                if expr['tissue'] not in result['organ_toxicity_map'][organ]['tissues']:
-                    result['organ_toxicity_map'][organ]['tissues'].append(expr['tissue'])
-
-    # Step 4: Extract KO phenotypes
-    if isinstance(details, str):
-        ko_sections = re.findall(
-            r'(?:phenotype|knockout|KO|mouse model).*?[:]\s*(.+?)(?:\n\n|\n#{2,}|$)',
-            details, re.DOTALL | re.IGNORECASE
-        )
-        for section in ko_sections:
-            phenotypes = [p.strip().strip('- ') for p in section.split('\n') if p.strip()]
-            for pheno in phenotypes:
-                if pheno and len(pheno) > 3:
-                    severity = _classify_phenotype_severity(pheno)
-                    result['ko_phenotypes'].append({
-                        'phenotype': pheno,
-                        'severity': severity,
-                    })
-
+                group = organ_map.setdefault(organ, {'tissues': [], 'risk_level': 'monitor'})
+                if row['tissue'] not in group['tissues']:
+                    group['tissues'].append(row['tissue'])
     if tracker:
         organs = len(result['organ_toxicity_map'])
         phenotypes = len(result['ko_phenotypes'])

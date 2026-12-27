@@ -1,60 +1,62 @@
-/**
- * High-Risk Therapeutic Areas Intelligence Resource
- * Multi-factor analysis identifying therapeutic areas with highest supply chain risks
- */
-
-import { countBuckets, type CountBucket } from './counts.js';
+import { report, query } from './report.js';
+import { countBuckets, total, type CountBucket } from './counts.js';
 
 import { BaseResource, ResourceContent } from './base.js';
 import { logger } from '../logging/index.js';
 import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
 
-type CountResponse = { results: CountBucket[] };
+function classify(results: CountBucket[]) {
+  const counts = results.map(row => row.count).sort((a, b) => b - a);
+  const threshold = (fraction: number) => counts[Math.ceil(counts.length * fraction) - 1] || counts[0];
+  const critical = threshold(0.1);
+  const high = threshold(0.25);
+  const level = (count: number) => count >= critical ? 'CRITICAL' : count >= high ? 'HIGH' : 'MEDIUM';
+  const sum = total(results);
+  const entries = results.map(({ term, count }, index) => ({
+    term, count, rank: index + 1, risk: level(count), percentageOfTotal: Math.round(count / sum * 100),
+  }));
+  return {
+    entries, sum, level,
+    critical: entries.filter(row => row.risk === 'CRITICAL').map(row => row.term),
+    high: entries.filter(row => row.risk === 'HIGH').map(row => row.term),
+  };
+}
+
+type Assessment = ReturnType<typeof classify>;
 
 export class HighRiskTherapeuticAreasResource extends BaseResource {
-  private fdaClient: FdaApiClient;
-
-  constructor(fdaClient?: FdaApiClient) {
+  constructor(private readonly fdaClient: FdaApiClient = getSharedFdaClient()) {
     super(
       'fda://intelligence/high-risk-therapeutic-areas',
       'High-Risk Therapeutic Areas Intelligence',
       'Executive intelligence report identifying therapeutic areas with highest supply chain risks through multi-factor analysis of current shortages, discontinuation patterns, and safety signals',
       'application/json'
     );
-    this.fdaClient = fdaClient ?? getSharedFdaClient();
   }
 
   async getContent(): Promise<ResourceContent> {
     const requestId = `high-risk-areas-${Date.now()}`;
 
     try {
-      // Execute the 4 strategic queries for high-risk area identification
-      const [
-        currentShortageData,
-        discontinuationData,
-        safetySignalData,
-        marketConcentrationData
-      ] = await Promise.all([
-        this.getCurrentShortageDistribution(),
-        this.getDiscontinuationRisk(),
-        this.getSafetySignalIntensity(),
-        this.getMarketConcentration()
+      const [supply, future, safety, sponsors] = await Promise.all([
+        this.buckets('shortages', 'shortages', 'status:Current', 'therapeutic_category', '20'),
+        this.buckets('disc', 'shortages', 'status:"To Be Discontinued"', 'therapeutic_category'),
+        this.buckets('safety', 'event', 'serious:1', 'patient.drug.openfda.pharm_class_epc.exact'),
+        this.buckets('market', 'drugsfda', 'products.marketing_status:Prescription', 'sponsor_name'),
       ]);
-
-      // Analyze and combine risk factors
-      const riskAssessment = this.analyzeRiskFactors(
-        currentShortageData,
-        discontinuationData,
-        safetySignalData,
-        marketConcentrationData
-      );
+      const shortages = classify(supply);
+      const discontinuations = classify(future);
+      const signals = classify(safety);
+      const leading = sponsors.slice(0, 15);
+      const totalProductsTop15 = total(leading);
+      const riskAssessment = this.analyzeRiskFactors(shortages, future, safety);
 
       const result = {
         reportGenerated: new Date().toISOString(),
         dataSource: 'FDA Multi-Database Analysis (Shortages, FAERS, Drugs@FDA)',
 
         executiveSummary: {
-          totalAreasAnalyzed: currentShortageData.results.length,
+          totalAreasAnalyzed: supply.length,
           criticalRiskAreas: riskAssessment.criticalAreas,
           highRiskAreas: riskAssessment.highRiskAreas,
           emergingRisks: riskAssessment.emergingRisks,
@@ -63,77 +65,64 @@ export class HighRiskTherapeuticAreasResource extends BaseResource {
 
         riskAssessmentTables: {
           currentShortageDistribution: {
-            title: `Current Shortages by Therapeutic Area (Top ${currentShortageData.results.length})`,
-            data: currentShortageData.results.map((item) => ({
-              rank: currentShortageData.results.indexOf(item) + 1,
-              therapeuticArea: item.term,
-              activeShortages: item.count,
-              riskLevel: this.calculateRiskLevel(item.count, currentShortageData.results, 'shortage'),
-              percentageOfTotal: Math.round((item.count / currentShortageData.results.reduce((sum: number, r) => sum + r.count, 0)) * 100)
+            title: `Current Shortages by Therapeutic Area (Top ${supply.length})`,
+            data: shortages.entries.map(({ rank, term, count, risk, percentageOfTotal }) => ({
+              rank, therapeuticArea: term, activeShortages: count, riskLevel: risk, percentageOfTotal,
             })),
             summary: {
-              totalShortages: currentShortageData.results.reduce((sum: number, r) => sum + r.count, 0),
-              areasAnalyzed: currentShortageData.results.length,
-              criticalAreas: currentShortageData.results.filter((item) => this.calculateRiskLevel(item.count, currentShortageData.results, 'shortage') === 'CRITICAL').length,
-              highRiskAreas: currentShortageData.results.filter((item) => this.calculateRiskLevel(item.count, currentShortageData.results, 'shortage') === 'HIGH').length
-            }
+              totalShortages: shortages.sum,
+              areasAnalyzed: supply.length,
+              criticalAreas: shortages.critical.length,
+              highRiskAreas: shortages.high.length,
+            },
           },
 
           discontinuationRisk: {
-            title: `Future Supply Risk - Planned Discontinuations (Top ${discontinuationData.results.length})`,
-            data: discontinuationData.results.map((item) => ({
-              rank: discontinuationData.results.indexOf(item) + 1,
-              therapeuticArea: item.term,
-              plannedDiscontinuations: item.count,
-              futureRisk: this.calculateRiskLevel(item.count, discontinuationData.results, 'discontinuation'),
-              percentageOfTotal: Math.round((item.count / discontinuationData.results.reduce((sum: number, r) => sum + r.count, 0)) * 100)
+            title: `Future Supply Risk - Planned Discontinuations (Top ${future.length})`,
+            data: discontinuations.entries.map(({ rank, term, count, risk, percentageOfTotal }) => ({
+              rank, therapeuticArea: term, plannedDiscontinuations: count, futureRisk: risk, percentageOfTotal,
             })),
             summary: {
-              totalDiscontinuations: discontinuationData.results.reduce((sum: number, r) => sum + r.count, 0),
-              areasAnalyzed: discontinuationData.results.length,
-              criticalRisk: discontinuationData.results.filter((item) => this.calculateRiskLevel(item.count, discontinuationData.results, 'discontinuation') === 'CRITICAL').length,
-              highRisk: discontinuationData.results.filter((item) => this.calculateRiskLevel(item.count, discontinuationData.results, 'discontinuation') === 'HIGH').length
-            }
+              totalDiscontinuations: discontinuations.sum,
+              areasAnalyzed: future.length,
+              criticalRisk: discontinuations.critical.length,
+              highRisk: discontinuations.high.length,
+            },
           },
 
           safetySignalAnalysis: {
-            title: `Safety Signal Intensity - Serious Adverse Events by Drug Class (Top ${Math.min(15, safetySignalData.results.length)})`,
-            data: safetySignalData.results.slice(0, 15).map((item) => ({
-              rank: safetySignalData.results.indexOf(item) + 1,
-              drugClass: item.term.replace(' [EPC]', ''),
-              seriousEvents: item.count.toLocaleString(),
-              seriousEventsRaw: item.count,
-              safetyRisk: this.calculateRiskLevel(item.count, safetySignalData.results, 'safety'),
-              percentageOfTotal: Math.round((item.count / safetySignalData.results.reduce((sum: number, r) => sum + r.count, 0)) * 100)
+            title: `Safety Signal Intensity - Serious Adverse Events by Drug Class (Top ${Math.min(15, safety.length)})`,
+            data: signals.entries.slice(0, 15).map(({ rank, term, count, risk, percentageOfTotal }) => ({
+              rank, drugClass: term.replace(' [EPC]', ''), seriousEvents: count.toLocaleString(),
+              seriousEventsRaw: count, safetyRisk: risk, percentageOfTotal,
             })),
             summary: {
-              totalSeriousEvents: safetySignalData.results.reduce((sum: number, r) => sum + r.count, 0).toLocaleString(),
-              drugClassesAnalyzed: safetySignalData.results.length,
-              criticalSafetyRisk: safetySignalData.results.filter((item) => this.calculateRiskLevel(item.count, safetySignalData.results, 'safety') === 'CRITICAL').length,
-              highSafetyRisk: safetySignalData.results.filter((item) => this.calculateRiskLevel(item.count, safetySignalData.results, 'safety') === 'HIGH').length
-            }
+              totalSeriousEvents: signals.sum.toLocaleString(),
+              drugClassesAnalyzed: safety.length,
+              criticalSafetyRisk: signals.critical.length,
+              highSafetyRisk: signals.high.length,
+            },
           },
 
           marketConcentration: {
             title: 'Market Concentration - Top Manufacturers by Prescription Products (Top 15)',
-            data: marketConcentrationData.results.slice(0, 15).map((item) => ({
-              rank: marketConcentrationData.results.indexOf(item) + 1,
-              manufacturer: item.term,
-              prescriptionProducts: item.count,
-              marketTier: marketConcentrationData.results.indexOf(item) < 5 ? 'Tier 1 (Top 5)' :
-                         marketConcentrationData.results.indexOf(item) < 10 ? 'Tier 2 (Top 6-10)' : 'Tier 3 (Top 11-15)',
-              percentageOfTop15: Math.round((item.count / marketConcentrationData.results.slice(0, 15).reduce((sum: number, r) => sum + r.count, 0)) * 100)
+            data: leading.map(({ term, count }, index) => ({
+              rank: index + 1,
+              manufacturer: term,
+              prescriptionProducts: count,
+              marketTier: index < 5 ? 'Tier 1 (Top 5)' : index < 10 ? 'Tier 2 (Top 6-10)' : 'Tier 3 (Top 11-15)',
+              percentageOfTop15: Math.round(count / totalProductsTop15 * 100),
             })),
             summary: {
-              totalProductsTop15: marketConcentrationData.results.slice(0, 15).reduce((sum: number, r) => sum + r.count, 0),
-              manufacturersAnalyzed: marketConcentrationData.results.length,
+              totalProductsTop15,
+              manufacturersAnalyzed: sponsors.length,
               tier1Manufacturers: 5,
-              concentrationIndex: 'Market shows moderate concentration in top 5 manufacturers'
-            }
-          }
+              concentrationIndex: 'Market shows moderate concentration in top 5 manufacturers',
+            },
+          },
         },
 
-        riskMatrix: this.generateRiskMatrix(currentShortageData, safetySignalData),
+        riskMatrix: this.generateRiskMatrix(supply, safety),
 
         strategicRecommendations: {
           immediateActions: [
@@ -153,11 +142,11 @@ export class HighRiskTherapeuticAreasResource extends BaseResource {
           monitoringPriorities: {
             criticalShortageAreas: riskAssessment.criticalAreas,
             emergingRisks: riskAssessment.emergingRisks,
-            highSafetySignalClasses: safetySignalData.results.slice(0, 5).map((item) => item.term.replace(' [EPC]', '')),
-            supplierConcentrationRisks: marketConcentrationData.results.slice(0, 3).map((item) => item.term),
+            highSafetySignalClasses: safety.slice(0, 5).map((item) => item.term.replace(' [EPC]', '')),
+            supplierConcentrationRisks: sponsors.slice(0, 3).map((item) => item.term),
             weeklyReviewRequired: riskAssessment.monitoringPriorities.slice(0, 10)
           },
-          riskMitigationMatrix: this.generateRiskMitigationMatrix(riskAssessment, currentShortageData, discontinuationData)
+          riskMitigationMatrix: this.generateRiskMitigationMatrix(riskAssessment, shortages, future)
         },
 
         methodology: {
@@ -190,14 +179,14 @@ export class HighRiskTherapeuticAreasResource extends BaseResource {
         disclaimer: 'This intelligence report combines multiple FDA databases for strategic analysis. For operational decisions, consult individual FDA databases directly and validate with current market conditions.',
 
         metadata: {
-          analysisScope: `Top ${currentShortageData.results.length} shortage therapeutic areas, ${discontinuationData.results.length} discontinuation areas, ${safetySignalData.results.length} EPC safety classes, and ${marketConcentrationData.results.length} sponsors`,
+          analysisScope: `Top ${supply.length} shortage therapeutic areas, ${future.length} discontinuation areas, ${safety.length} EPC safety classes, and ${sponsors.length} sponsors`,
           lastQuery: new Date().toISOString(),
           coverageMetrics: {
-            therapeuticAreasAnalyzed: currentShortageData.results.length,
-            shortageRecordsInTopResults: currentShortageData.results.reduce((sum: number, r) => sum + r.count, 0),
-            discontinuationRecordsInTopResults: discontinuationData.results.reduce((sum: number, r) => sum + r.count, 0),
-            safetyRecordsInTopResults: safetySignalData.results.reduce((sum: number, r) => sum + r.count, 0),
-            manufacturersAnalyzed: marketConcentrationData.results.length
+            therapeuticAreasAnalyzed: supply.length,
+            shortageRecordsInTopResults: shortages.sum,
+            discontinuationRecordsInTopResults: discontinuations.sum,
+            safetyRecordsInTopResults: signals.sum,
+            manufacturersAnalyzed: sponsors.length
           },
           limitations: [
             'Analysis limited to OpenFDA top-N count buckets; does not capture all market disruptions',
@@ -208,19 +197,9 @@ export class HighRiskTherapeuticAreasResource extends BaseResource {
         }
       };
 
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: JSON.stringify(result, null, 2),
-        metadata: {
-          generatedAt: new Date().toISOString(),
-          dataFreshness: 'real-time',
-          contentSize: JSON.stringify(result).length,
-          riskAreasAnalyzed: 20,
-          dataSource: 'FDA Multi-Database Intelligence'
-        }
-      };
-
+      return report(this, result, 'real-time', {
+        riskAreasAnalyzed: 20, dataSource: 'FDA Multi-Database Intelligence',
+      });
     } catch (error) {
       logger.error('Failed to generate high-risk therapeutic areas intelligence', error as Error, {
         component: 'HIGH_RISK_AREAS_RESOURCE',
@@ -235,94 +214,18 @@ export class HighRiskTherapeuticAreasResource extends BaseResource {
         dataSource: 'FDA Multi-Database Analysis - Error occurred'
       };
 
-      return {
-        uri: this.resourceUri,
-        mimeType: this.mimeType,
-        text: JSON.stringify(errorResponse, null, 2),
-        metadata: {
-          generatedAt: new Date().toISOString(),
-          dataFreshness: 'error',
-          contentSize: JSON.stringify(errorResponse).length,
-          riskAreasAnalyzed: 0
-        }
-      };
+      return report(this, errorResponse, 'error', { riskAreasAnalyzed: 0 });
     }
   }
 
-  private async getCurrentShortageDistribution(): Promise<CountResponse> {
-    const response = await this.fdaClient.rawQuery(
-      '/drug/shortages.json',
-      new URLSearchParams([
-        ['search', 'status:Current'],
-        ['count', 'therapeutic_category'],
-        ['limit', '20']
-      ]),
-      `high-risk-shortages-${Date.now()}`,
-      { timeout: 15000 }
-    );
-    return { results: countBuckets(response.results) };
+  private async buckets(id: string, endpoint: string, search: string, count: string, limit = '15') {
+    const response = await query(this.fdaClient, `/drug/${endpoint}.json`, { search, count, limit },
+      `high-risk-${id}-${Date.now()}`);
+    return countBuckets(response.results);
   }
 
-  private async getDiscontinuationRisk(): Promise<CountResponse> {
-    const response = await this.fdaClient.rawQuery(
-      '/drug/shortages.json',
-      new URLSearchParams([
-        ['search', 'status:"To Be Discontinued"'],
-        ['count', 'therapeutic_category'],
-        ['limit', '15']
-      ]),
-      `high-risk-disc-${Date.now()}`,
-      { timeout: 15000 }
-    );
-    return { results: countBuckets(response.results) };
-  }
-
-  private async getSafetySignalIntensity(): Promise<CountResponse> {
-    const response = await this.fdaClient.rawQuery(
-      '/drug/event.json',
-      new URLSearchParams([
-        ['search', 'serious:1'],
-        ['count', 'patient.drug.openfda.pharm_class_epc.exact'],
-        ['limit', '15']
-      ]),
-      `high-risk-safety-${Date.now()}`,
-      { timeout: 15000 }
-    );
-    return { results: countBuckets(response.results) };
-  }
-
-  private async getMarketConcentration(): Promise<CountResponse> {
-    const response = await this.fdaClient.rawQuery(
-      '/drug/drugsfda.json',
-      new URLSearchParams([
-        ['search', 'products.marketing_status:Prescription'],
-        ['count', 'sponsor_name'],
-        ['limit', '15']
-      ]),
-      `high-risk-market-${Date.now()}`,
-      { timeout: 15000 }
-    );
-    return { results: countBuckets(response.results) };
-  }
-
-  private calculateRiskLevel(count: number, allResults: CountBucket[], _riskType: 'shortage' | 'discontinuation' | 'safety'): string {
-    const sortedCounts = allResults.map(r => r.count).sort((a, b) => b - a);
-    const top10Percent = Math.ceil(sortedCounts.length * 0.1);
-    const top25Percent = Math.ceil(sortedCounts.length * 0.25);
-
-    const criticalThreshold = sortedCounts[top10Percent - 1] || sortedCounts[0];
-    const highThreshold = sortedCounts[top25Percent - 1] || sortedCounts[0];
-
-    if (count >= criticalThreshold) return 'CRITICAL';
-    if (count >= highThreshold) return 'HIGH';
-    return 'MEDIUM';
-  }
-
-  private analyzeRiskFactors(shortageData: CountResponse, discontinuationData: CountResponse, safetyData: CountResponse, _marketData: CountResponse) {
-    const shortageResults = shortageData.results || [];
-    const discontinuationResults = discontinuationData.results || [];
-    const safetyResults = safetyData.results || [];
-
+  private analyzeRiskFactors(shortages: Assessment, discontinuationResults: CountBucket[], safetyResults: CountBucket[]) {
+    const { entries: shortageResults, critical: criticalShortageAreas, high: highRiskAreas } = shortages;
     // Identify top risk areas dynamically
     const topShortage = shortageResults[0] || { term: 'No Data', count: 0 };
     const topDiscontinuation = discontinuationResults[0] || { term: 'No Data', count: 0 };
@@ -332,15 +235,6 @@ export class HighRiskTherapeuticAreasResource extends BaseResource {
     const shortageAreas = new Set(shortageResults.slice(0, 5).map((r) => r.term));
     const discontinuationAreas = new Set(discontinuationResults.slice(0, 5).map((r) => r.term));
     const convergenceAreas = [...shortageAreas].filter(area => discontinuationAreas.has(area));
-
-    // Categorize areas dynamically based on actual data
-    const criticalShortageAreas = shortageResults.filter((r) =>
-      this.calculateRiskLevel(r.count, shortageResults, 'shortage') === 'CRITICAL'
-    ).map((r) => r.term);
-
-    const highRiskAreas = shortageResults.filter((r) =>
-      this.calculateRiskLevel(r.count, shortageResults, 'shortage') === 'HIGH'
-    ).map((r) => r.term);
 
     const emergingRisks = discontinuationResults.slice(0, 3).map((r) => r.term);
 
@@ -356,23 +250,17 @@ export class HighRiskTherapeuticAreasResource extends BaseResource {
     ];
 
     return {
-      topShortageArea: topShortage.term,
-      topShortageCount: topShortage.count,
-      topDiscontinuationArea: topDiscontinuation.term,
-      topDiscontinuationCount: topDiscontinuation.count,
-      topSafetyArea: topSafety.term.replace(' [EPC]', ''),
       criticalAreas: criticalShortageAreas,
       highRiskAreas: highRiskAreas,
       emergingRisks: emergingRisks,
-      convergenceAreas: convergenceAreas,
       monitoringPriorities: shortageResults.slice(0, 10).map((r) => r.term),
       keyFindings: keyFindings
     };
   }
 
-  private generateRiskMatrix(shortageData: CountResponse, safetyData: CountResponse): string {
-    const topShortageAreas = shortageData.results.slice(0, 3).map((r) => r.term);
-    const topSafetyClasses = safetyData.results.slice(0, 3).map((r) => r.term.replace(' [EPC]', ''));
+  private generateRiskMatrix(supply: CountBucket[], safety: CountBucket[]): string {
+    const topShortageAreas = supply.slice(0, 3).map((r) => r.term);
+    const topSafetyClasses = safety.slice(0, 3).map((r) => r.term.replace(' [EPC]', ''));
 
     return `
 Risk Matrix - Current Analysis:
@@ -390,15 +278,15 @@ Legend: 🔴 Critical (Top 10%) | 🟡 High (Top 25%) | 🟢 Medium/Low Risk
     `;
   }
 
-  private generateRiskMitigationMatrix(riskAssessment: { criticalAreas: string[] }, shortageData: CountResponse, discontinuationData: CountResponse) {
+  private generateRiskMitigationMatrix(riskAssessment: { criticalAreas: string[] }, shortages: Assessment, future: CountBucket[]) {
     const topCriticalAreas = riskAssessment.criticalAreas.slice(0, 4);
     const matrix: Record<string, unknown> = {};
 
     topCriticalAreas.forEach((area: string, _index: number) => {
-      const shortageCount = shortageData.results.find((r) => r.term === area)?.count || 0;
-      const discontinuationCount = discontinuationData.results.find((r) => r.term === area)?.count || 0;
+      const shortageCount = shortages.entries.find((r) => r.term === area)?.count || 0;
+      const discontinuationCount = future.find((r) => r.term === area)?.count || 0;
 
-      const riskLevel = this.calculateRiskLevel(shortageCount, shortageData.results, 'shortage');
+      const riskLevel = shortages.level(shortageCount);
       const timeframe = riskLevel === 'CRITICAL' ? 'Immediate (0-30 days)' :
                        riskLevel === 'HIGH' ? 'Short-term (30-90 days)' :
                        'Medium-term (90-180 days)';

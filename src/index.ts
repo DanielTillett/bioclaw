@@ -59,580 +59,369 @@ import { logger } from './logger.js';
 // Re-export for backwards compatibility during refactor
 export { escapeXml, formatMessages } from './router.js';
 
-let seen: MessageCursor = { sequence: 0 };
-let sessions: Record<string, string> = {};
-let registeredGroups: Record<string, RegisteredGroup> = {};
-let delivered: Record<string, MessageCursor> = {};
-let messageLoopRunning = false;
+type Groups = Record<string, RegisteredGroup>;
+type Cursors = {
+  seen: MessageCursor;
+  delivered: Record<string, MessageCursor>;
+};
 
-const channels: Channel[] = [];
 const queue = new GroupQueue();
+const channels: Channel[] = [];
+let groups: Groups = {};
+let sessions: Record<string, string> = {};
+let cursors: Cursors = { seen: { sequence: 0 }, delivered: {} };
 
-function loadState(): void {
+function readCursors(): Cursors {
   try {
     const saved = getRouterState('message_cursors');
     if (saved) {
-      ({ seen, delivered } = JSON.parse(saved));
-    } else {
-      // Apply the old timestamp cut-offs only to rows present at upgrade.
-      seen = initialMessageCursor(getRouterState('last_timestamp'));
-      const timestamps: Record<string, string> = JSON.parse(
-        getRouterState('last_agent_timestamp') || '{}',
-      );
-      delivered = Object.fromEntries(
+      const value = JSON.parse(saved);
+      if (
+        !Number.isSafeInteger(value?.seen?.sequence) ||
+        !value.delivered ||
+        typeof value.delivered !== 'object'
+      )
+        throw new Error('Invalid cursor state');
+      return value;
+    }
+    // A legacy timestamp applies only to rows already present during migration.
+    const timestamps: Record<string, string> = JSON.parse(
+      getRouterState('last_agent_timestamp') || '{}',
+    );
+    return {
+      seen: initialMessageCursor(getRouterState('last_timestamp')),
+      delivered: Object.fromEntries(
         Object.entries(timestamps).map(([jid, ts]) => [
           jid,
           initialMessageCursor(ts),
         ]),
-      );
-      saveState();
-    }
+      ),
+    };
   } catch (err) {
-    logger.warn({ err }, 'Corrupted message cursors, resetting');
-    seen = { sequence: 0 };
-    delivered = {};
+    logger.warn({ err }, 'Resetting unreadable message cursors');
+    return { seen: initialMessageCursor(), delivered: {} };
   }
-  sessions = getAllSessions();
-  registeredGroups = getAllRegisteredGroups();
-  logger.info(
-    { groupCount: Object.keys(registeredGroups).length },
-    'State loaded',
-  );
 }
 
-function saveState(): void {
-  setRouterState('message_cursors', JSON.stringify({ seen, delivered }));
+function saveCursors() {
+  setRouterState('message_cursors', JSON.stringify(cursors));
 }
 
-function registerGroup(jid: string, group: RegisteredGroup): void {
-  let groupDir: string;
+function registerGroup(jid: string, group: RegisteredGroup) {
   try {
-    groupDir = resolveGroupFolderPath(group.folder);
+    fs.mkdirSync(path.join(resolveGroupFolderPath(group.folder), 'logs'), {
+      recursive: true,
+    });
+    setRegisteredGroup(jid, group);
+    groups[jid] = group;
   } catch (err) {
-    logger.warn(
-      { jid, folder: group.folder, err },
-      'Rejecting group registration with invalid folder',
-    );
-    return;
+    logger.warn({ jid, err }, 'Group registration failed');
   }
-
-  registeredGroups[jid] = group;
-  setRegisteredGroup(jid, group);
-
-  // Create group folder
-  fs.mkdirSync(path.join(groupDir, 'logs'), { recursive: true });
-
-  logger.info(
-    { jid, name: group.name, folder: group.folder },
-    'Group registered',
-  );
 }
 
-/**
- * Get available groups list for the agent.
- * Returns groups ordered by most recent activity.
- */
-export function getAvailableGroups(): AvailableGroup[] {
-  const chats = getAllChats();
-  const registeredJids = new Set(Object.keys(registeredGroups));
+export function _setRegisteredGroups(value: Groups) {
+  groups = value;
+}
 
-  return chats
-    .filter((c) => c.jid !== '__group_sync__' && c.is_group)
+export function getAvailableGroups(): AvailableGroup[] {
+  return getAllChats()
+    .filter((c) => c.is_group && c.jid !== '__group_sync__')
     .map((c) => ({
       jid: c.jid,
       name: c.name,
       lastActivity: c.last_message_time,
-      isRegistered: registeredJids.has(c.jid),
+      isRegistered: Object.hasOwn(groups, c.jid),
     }));
 }
 
-/** @internal - exported for testing */
-export function _setRegisteredGroups(
-  groups: Record<string, RegisteredGroup>,
-): void {
-  registeredGroups = groups;
+function triggerFor(jid: string, group: RegisteredGroup) {
+  if (group.isMain || group.requiresTrigger === false) return;
+  const rules = loadSenderAllowlist();
+  return (message: NewMessage) =>
+    TRIGGER_PATTERN.test(message.content.trim()) &&
+    (message.is_from_me || isTriggerAllowed(jid, message.sender, rules));
 }
 
-export function pendingForGroup(chatJid: string, group: RegisteredGroup) {
-  let cursor = delivered[chatJid] ?? initialMessageCursor();
-  let page = readMessagePage([chatJid], cursor, ASSISTANT_NAME);
-  if (group.isMain || group.requiresTrigger === false) return page;
-
-  const allowlist = loadSenderAllowlist();
-  const isTrigger = (m: NewMessage) =>
-    TRIGGER_PATTERN.test(m.content.trim()) &&
-    (m.is_from_me || isTriggerAllowed(chatJid, m.sender, allowlist));
-
-  // Retain recent context without discarding a trigger at a page boundary.
+const PAGE_SIZE = 200;
+export function pendingForGroup(jid: string, group: RegisteredGroup) {
+  const trigger = triggerFor(jid, group);
+  let cursor = cursors.delivered[jid] ?? initialMessageCursor();
   let context: NewMessage[] = [];
-  while (true) {
-    const trigger = page.messages.findIndex(isTrigger);
-    if (trigger >= 0) {
-      const before = Math.min(context.length, 199 - trigger);
-      if (before > 0) {
-        page = readMessagePage([chatJid], cursor, ASSISTANT_NAME, 200 - before);
-        page.messages.unshift(...context.slice(-before));
-      }
-      return page;
+  for (;;) {
+    const page = readMessagePage([jid], cursor, ASSISTANT_NAME, PAGE_SIZE);
+    if (!trigger) return page;
+    const index = page.messages.findIndex(trigger);
+    if (index >= 0) {
+      // Keep the trigger inside the page even when context crosses a boundary.
+      const preceding = Math.min(context.length, PAGE_SIZE - index - 1);
+      if (!preceding) return page;
+      const batch = readMessagePage(
+        [jid],
+        cursor,
+        ASSISTANT_NAME,
+        PAGE_SIZE - preceding,
+      );
+      return {
+        ...batch,
+        messages: context.slice(-preceding).concat(batch.messages),
+      };
     }
     if (!page.more) return { ...page, messages: [] };
     context = page.messages;
     cursor = page.cursor;
-    page = readMessagePage([chatJid], cursor, ASSISTANT_NAME);
   }
 }
 
-/**
- * Process all pending messages for a group.
- * Called by the GroupQueue when it's this group's turn.
- */
-async function processGroupMessages(chatJid: string): Promise<boolean> {
-  const group = registeredGroups[chatJid];
-  if (!group) return true;
-
-  const channel = findChannel(channels, chatJid);
-  if (!channel) {
-    logger.warn({ chatJid }, 'No channel owns JID, skipping messages');
-    return true;
+function storeInbound(jid: string, message: NewMessage) {
+  if (groups[jid] && !message.is_from_me && !message.is_bot_message) {
+    const rules = loadSenderAllowlist();
+    if (
+      shouldDropMessage(jid, rules) &&
+      !isSenderAllowed(jid, message.sender, rules)
+    ) {
+      if (rules.logDenied)
+        logger.debug({ jid }, 'Dropped message from excluded sender');
+      return;
+    }
   }
+  storeMessage(message);
+}
 
-  const pending = pendingForGroup(chatJid, group);
-  const missedMessages = pending.messages;
-  const inbox = path.join(resolveGroupIpcPath(group.folder), 'input');
-  const recovery = recoverChatInput(inbox);
-  if (!missedMessages.length && !recovery.messages.length) return true;
+async function typing(channel: Channel, jid: string, value: boolean) {
+  try {
+    await channel.setTyping?.(jid, value);
+  } catch (err) {
+    logger.warn({ jid, err }, 'Could not update typing indicator');
+  }
+}
 
-  const prompt = [
-    ...recovery.messages,
-    ...(missedMessages.length
-      ? [formatMessages(missedMessages, TIMEZONE)]
-      : []),
-  ].join('\n');
-  const imageAttachments = parseImageReferences(missedMessages);
+function inbox(folder: string) {
+  return path.join(resolveGroupIpcPath(folder), 'input');
+}
 
-  // Advance cursor so the piping path in startMessageLoop won't re-fetch
-  // these messages. Save the old cursor so we can roll back on error.
-  const previousCursor = delivered[chatJid] ?? initialMessageCursor();
-  if (missedMessages.length) delivered[chatJid] = pending.cursor;
-  saveState();
-
-  logger.info(
-    { group: group.name, messageCount: missedMessages.length },
-    'Processing messages',
+function writeSnapshots(folder: string, main: boolean) {
+  const tasks = getAllTasks().map(
+    ({
+      id,
+      group_folder: groupFolder,
+      prompt,
+      schedule_type,
+      schedule_value,
+      status,
+      next_run,
+    }) => ({
+      id,
+      groupFolder,
+      prompt,
+      schedule_type,
+      schedule_value,
+      status,
+      next_run,
+    }),
   );
+  writeTasksSnapshot(folder, main, tasks);
+  writeGroupsSnapshot(
+    folder,
+    main,
+    getAvailableGroups(),
+    new Set(Object.keys(groups)),
+  );
+}
 
-  // Track idle timer for closing stdin when agent is idle
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+async function processChat(jid: string) {
+  const group = groups[jid];
+  const channel = findChannel(channels, jid);
+  if (!group || !channel) return true;
+  const { folder, isMain = false } = group;
+  const { messages, cursor, more } = pendingForGroup(jid, group);
+  const dir = inbox(folder);
+  const recovery = recoverChatInput(dir);
+  const prompts = [...recovery.messages];
+  if (messages.length) prompts.push(formatMessages(messages, TIMEZONE));
+  if (!prompts.length) return true;
+  const imageAttachments = parseImageReferences(messages);
 
-  const resetIdleTimer = () => {
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      logger.debug(
-        { group: group.name },
-        'Idle timeout, closing container stdin',
-      );
-      queue.closeStdin(chatJid);
-    }, IDLE_TIMEOUT);
-  };
-
-  const setTyping = async (typing: boolean) => {
-    try {
-      await channel.setTyping?.(chatJid, typing);
-    } catch (err) {
-      logger.warn({ chatJid, err }, 'Failed to set typing indicator');
-    }
-  };
-  await setTyping(true);
-  let hadError = false;
-  let outputAcceptedByChannel = false;
-
-  const output = await runAgent(
-    group,
-    prompt,
-    chatJid,
-    imageAttachments,
-    async (result) => {
-      // Streaming output callback — called for each agent result
-      if (result.result) {
-        const raw =
-          typeof result.result === 'string'
-            ? result.result
-            : JSON.stringify(result.result);
-        // Strip <internal>...</internal> blocks — agent uses these for internal reasoning
-        const text = raw.replace(/<internal>[\s\S]*?<\/internal>/g, '').trim();
-        logger.info(
-          { group: group.name },
-          `Agent output: ${raw.slice(0, 200)}`,
-        );
-        if (text) {
-          await channel.sendMessage(chatJid, text);
-          outputAcceptedByChannel = true;
-        }
-        // Only reset idle timer on actual results, not session-update markers (result: null)
-        resetIdleTimer();
-      }
-
-      if (result.status === 'success') {
-        // Drain the next page as soon as this turn finishes, before idle timeout.
-        if (pending.more) queue.enqueueMessageCheck(chatJid);
-        queue.notifyIdle(chatJid);
-      }
-
-      if (result.status === 'error') {
-        hadError = true;
-      }
-    },
-  ).catch((err) => {
-    logger.error({ chatJid, err }, 'Agent setup failed');
-    return 'error';
-  });
-
-  await setTyping(false);
-  if (idleTimer) clearTimeout(idleTimer);
-
-  if ((output !== 'error' && !hadError) || outputAcceptedByChannel) {
-    recovery.accept();
-    if (hasChatInput(inbox)) queue.enqueueMessageCheck(chatJid);
+  // Reserve this page before yielding to the poller. Only replay when no
+  // response has reached the channel, including its outbound queue.
+  const previous = cursors.delivered[jid] ?? initialMessageCursor();
+  if (messages.length) cursors.delivered[jid] = cursor;
+  saveCursors();
+  let accepted = false;
+  let failed = false;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  function remember(id?: string) {
+    if (!id || id === sessions[folder]) return;
+    setSession(folder, id);
+    sessions[folder] = id;
   }
-  if (output === 'error' || hadError) {
-    // A channel may still be retrying a queued message. Reprocessing would duplicate it.
-    if (outputAcceptedByChannel) {
-      logger.warn(
-        { group: group.name },
-        'Agent error after channel accepted output, skipping cursor rollback to prevent duplicates',
-      );
-      return true;
+  async function deliver(output: ContainerOutput) {
+    remember(output.newSessionId);
+    if (output.result) {
+      const text = formatOutbound(output.result);
+      if (text) {
+        await channel!.sendMessage(jid, text);
+        accepted = true;
+      }
+      clearTimeout(idle);
+      idle = setTimeout(() => queue.closeStdin(jid), IDLE_TIMEOUT);
     }
-    // Roll back cursor so retries can re-process these messages
-    recovery.rollback();
-    delivered[chatJid] = previousCursor;
-    saveState();
-    logger.warn(
-      { group: group.name },
-      'Agent error, rolled back message cursor for retry',
+    if (output.status === 'error') failed = true;
+    else {
+      if (more) queue.enqueueMessageCheck(jid);
+      queue.notifyIdle(jid);
+    }
+  }
+
+  await typing(channel, jid, true);
+  try {
+    writeSnapshots(folder, isMain);
+    const result = await runContainerAgent(
+      group,
+      {
+        prompt: prompts.join('\n'),
+        sessionId: sessions[folder],
+        groupFolder: folder,
+        chatJid: jid,
+        isMain,
+        assistantName: ASSISTANT_NAME,
+        imageAttachments: imageAttachments.length
+          ? imageAttachments
+          : undefined,
+      },
+      (proc, name) => queue.registerProcess(jid, proc, name, folder),
+      deliver,
     );
+    remember(result.newSessionId);
+    failed ||= result.status === 'error';
+  } catch (err) {
+    failed = true;
+    logger.error({ jid, err }, 'Chat processing failed');
+  } finally {
+    clearTimeout(idle);
+    await typing(channel, jid, false);
+  }
+  if (failed && !accepted) {
+    recovery.rollback();
+    cursors.delivered[jid] = previous;
+    saveCursors();
     return false;
   }
-
+  recovery.accept();
+  if (hasChatInput(dir)) queue.enqueueMessageCheck(jid);
   return true;
 }
 
-async function runAgent(
-  group: RegisteredGroup,
-  prompt: string,
-  chatJid: string,
-  imageAttachments: Array<{ relativePath: string; mediaType: string }>,
-  onOutput?: (output: ContainerOutput) => Promise<void>,
-): Promise<'success' | 'error'> {
-  const isMain = group.isMain === true;
-  const sessionId = sessions[group.folder];
-
-  // Update tasks snapshot for container to read (filtered by group)
-  const tasks = getAllTasks();
-  writeTasksSnapshot(
-    group.folder,
-    isMain,
-    tasks.map((t) => ({
-      id: t.id,
-      groupFolder: t.group_folder,
-      prompt: t.prompt,
-      schedule_type: t.schedule_type,
-      schedule_value: t.schedule_value,
-      status: t.status,
-      next_run: t.next_run,
-    })),
-  );
-
-  // Update available groups snapshot (main group only can see all groups)
-  const availableGroups = getAvailableGroups();
-  writeGroupsSnapshot(
-    group.folder,
-    isMain,
-    availableGroups,
-    new Set(Object.keys(registeredGroups)),
-  );
-
-  // Wrap onOutput to track session ID from streamed results
-  const wrappedOnOutput = onOutput
-    ? async (output: ContainerOutput) => {
-        if (output.newSessionId) {
-          sessions[group.folder] = output.newSessionId;
-          setSession(group.folder, output.newSessionId);
-        }
-        await onOutput(output);
-      }
-    : undefined;
-
-  try {
-    const output = await runContainerAgent(
-      group,
-      {
-        prompt,
-        sessionId,
-        groupFolder: group.folder,
-        chatJid,
-        isMain,
-        assistantName: ASSISTANT_NAME,
-        ...(imageAttachments.length > 0 && { imageAttachments }),
-      },
-      (proc, containerName) =>
-        queue.registerProcess(chatJid, proc, containerName, group.folder),
-      wrappedOnOutput,
-    );
-
-    if (output.newSessionId) {
-      sessions[group.folder] = output.newSessionId;
-      setSession(group.folder, output.newSessionId);
-    }
-
-    if (output.status === 'error') {
-      logger.error(
-        { group: group.name, error: output.error },
-        'Container agent error',
-      );
-      return 'error';
-    }
-
-    return 'success';
-  } catch (err) {
-    logger.error({ group: group.name, err }, 'Agent error');
-    return 'error';
-  }
-}
-
-async function startMessageLoop(): Promise<void> {
-  if (messageLoopRunning) {
-    logger.debug('Message loop already running, skipping duplicate start');
+function dispatch(jid: string, messages: NewMessage[]) {
+  const group = groups[jid];
+  const channel = findChannel(channels, jid);
+  if (!group || !channel) return;
+  const trigger = triggerFor(jid, group);
+  if (trigger && !messages.some(trigger)) return;
+  const pending = pendingForGroup(jid, group);
+  if (!pending.messages.length) return;
+  if (!queue.sendMessage(jid, formatMessages(pending.messages, TIMEZONE))) {
+    queue.enqueueMessageCheck(jid);
     return;
   }
-  messageLoopRunning = true;
+  cursors.delivered[jid] = pending.cursor;
+  saveCursors();
+  if (pending.more) queue.enqueueMessageCheck(jid);
+  void typing(channel, jid, true);
+}
 
-  logger.info(`NanoClaw running (trigger: @${ASSISTANT_NAME})`);
-
-  while (true) {
+async function poll() {
+  for (;;) {
     try {
-      const jids = Object.keys(registeredGroups);
-      const page = readMessagePage(jids, seen, ASSISTANT_NAME);
-      const { messages } = page;
-      if (messages.length > 0) {
-        logger.info({ count: messages.length }, 'New messages');
-
-        // Deduplicate by group
-        const messagesByGroup = new Map<string, NewMessage[]>();
-        for (const msg of messages) {
-          const existing = messagesByGroup.get(msg.chat_jid);
-          if (existing) {
-            existing.push(msg);
-          } else {
-            messagesByGroup.set(msg.chat_jid, [msg]);
-          }
-        }
-
-        for (const [chatJid, groupMessages] of messagesByGroup) {
-          const group = registeredGroups[chatJid];
-          if (!group) continue;
-
-          const channel = findChannel(channels, chatJid);
-          if (!channel) {
-            logger.warn({ chatJid }, 'No channel owns JID, skipping messages');
-            continue;
-          }
-
-          const isMainGroup = group.isMain === true;
-          const needsTrigger = !isMainGroup && group.requiresTrigger !== false;
-
-          // For non-main groups, only act on trigger messages.
-          // Non-trigger messages accumulate in DB and get pulled as
-          // context when a trigger eventually arrives.
-          if (needsTrigger) {
-            const allowlistCfg = loadSenderAllowlist();
-            const hasTrigger = groupMessages.some(
-              (m) =>
-                TRIGGER_PATTERN.test(m.content.trim()) &&
-                (m.is_from_me ||
-                  isTriggerAllowed(chatJid, m.sender, allowlistCfg)),
-            );
-            if (!hasTrigger) continue;
-          }
-
-          const pending = pendingForGroup(chatJid, group);
-          const messagesToSend = pending.messages;
-          if (!messagesToSend.length) continue;
-          const formatted = formatMessages(messagesToSend, TIMEZONE);
-
-          if (queue.sendMessage(chatJid, formatted)) {
-            logger.debug(
-              { chatJid, count: messagesToSend.length },
-              'Piped messages to active container',
-            );
-            delivered[chatJid] = pending.cursor;
-            saveState();
-            if (pending.more) queue.enqueueMessageCheck(chatJid);
-            // Show typing indicator while the container processes the piped message
-            channel
-              .setTyping?.(chatJid, true)
-              ?.catch((err) =>
-                logger.warn({ chatJid, err }, 'Failed to set typing indicator'),
-              );
-          } else {
-            // No active container — enqueue for a new one
-            queue.enqueueMessageCheck(chatJid);
-          }
-        }
-        seen = page.cursor;
-        saveState();
+      const page = readMessagePage(
+        Object.keys(groups),
+        cursors.seen,
+        ASSISTANT_NAME,
+      );
+      const batches = new Map<string, NewMessage[]>();
+      for (const message of page.messages) {
+        const batch = batches.get(message.chat_jid) ?? [];
+        batch.push(message);
+        batches.set(message.chat_jid, batch);
+      }
+      for (const [jid, batch] of batches) dispatch(jid, batch);
+      if (page.messages.length) {
+        cursors.seen = page.cursor;
+        saveCursors();
         if (page.more) continue;
       }
     } catch (err) {
-      logger.error({ err }, 'Error in message loop');
+      logger.error({ err }, 'Message polling failed');
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL));
   }
 }
 
-/**
- * Startup recovery: check for unprocessed messages in registered groups.
- * Handles crash between advancing the poll cursor and processing messages.
- */
-function recoverPendingMessages(): void {
-  for (const [chatJid, group] of Object.entries(registeredGroups)) {
-    const pending = pendingForGroup(chatJid, group).messages;
-    if (
-      pending.length > 0 ||
-      hasChatInput(path.join(resolveGroupIpcPath(group.folder), 'input'))
-    ) {
-      logger.info(
-        { group: group.name, pendingCount: pending.length },
-        'Recovery: found unprocessed messages',
-      );
-      queue.enqueueMessageCheck(chatJid);
-    }
-  }
+async function sendMessage(jid: string, text: string) {
+  const channel = findChannel(channels, jid);
+  if (!channel) throw new Error('No channel for JID: ' + jid);
+  if (text) await channel.sendMessage(jid, text);
 }
 
-function ensureContainerSystemRunning(): void {
+async function shutdown() {
+  await queue.shutdown(10000);
+  await Promise.allSettled(channels.map((channel) => channel.disconnect()));
+  process.exit(0);
+}
+
+async function main() {
   ensureContainerRuntimeRunning();
   cleanupOrphans();
-}
-
-async function main(): Promise<void> {
-  ensureContainerSystemRunning();
   initDatabase();
-  logger.info('Database initialized');
-  loadState();
+  cursors = readCursors();
+  saveCursors();
+  sessions = getAllSessions();
+  groups = getAllRegisteredGroups();
+  const registeredGroups = () => groups;
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 
-  // Graceful shutdown handlers
-  const shutdown = async (signal: string) => {
-    logger.info({ signal }, 'Shutdown signal received');
-    await queue.shutdown(10000);
-    for (const ch of channels) await ch.disconnect();
-    process.exit(0);
-  };
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
-
-  // Channel callbacks (shared by all channels)
-  const channelOpts = {
-    onMessage: (chatJid: string, msg: NewMessage) => {
-      // Sender allowlist drop mode: discard messages from denied senders before storing
-      if (!msg.is_from_me && !msg.is_bot_message && registeredGroups[chatJid]) {
-        const cfg = loadSenderAllowlist();
-        if (
-          shouldDropMessage(chatJid, cfg) &&
-          !isSenderAllowed(chatJid, msg.sender, cfg)
-        ) {
-          if (cfg.logDenied) {
-            logger.debug(
-              { chatJid, sender: msg.sender },
-              'sender-allowlist: dropping message (drop mode)',
-            );
-          }
-          return;
-        }
-      }
-      storeMessage(msg);
-    },
-    onChatMetadata: (
-      chatJid: string,
-      timestamp: string,
-      name?: string,
-      channel?: string,
-      isGroup?: boolean,
-    ) => storeChatMetadata(chatJid, timestamp, name, channel, isGroup),
-    registeredGroups: () => registeredGroups,
-  };
-
-  // Create and connect all registered channels.
-  // Each channel self-registers via the barrel import above.
-  // Factories return null when credentials are missing, so unconfigured channels are skipped.
-  for (const channelName of getRegisteredChannelNames()) {
-    const factory = getChannelFactory(channelName)!;
-    const channel = factory(channelOpts);
-    if (!channel) {
-      logger.warn(
-        { channel: channelName },
-        'Channel installed but credentials missing — skipping. Check .env or re-run the channel skill.',
-      );
-      continue;
-    }
+  for (const name of getRegisteredChannelNames()) {
+    const channel = getChannelFactory(name)?.({
+      onMessage: storeInbound,
+      onChatMetadata: storeChatMetadata,
+      registeredGroups,
+    });
+    if (!channel) continue;
     channels.push(channel);
     await channel.connect();
   }
-  if (channels.length === 0) {
-    logger.fatal('No channels connected');
-    process.exit(1);
-  }
-
-  // Start subsystems (independently of connection handler)
+  if (!channels.length) throw new Error('No channels connected');
+  queue.setProcessMessagesFn(processChat);
   startSchedulerLoop({
-    registeredGroups: () => registeredGroups,
+    registeredGroups,
     getSessions: () => sessions,
     queue,
-    onProcess: (groupJid, proc, containerName, groupFolder) =>
-      queue.registerProcess(groupJid, proc, containerName, groupFolder),
-    sendMessage: async (jid, rawText) => {
-      const channel = findChannel(channels, jid);
-      if (!channel) throw new Error(`No channel for JID: ${jid}`);
-      const text = formatOutbound(rawText);
-      if (text) await channel.sendMessage(jid, text);
-    },
+    onProcess: queue.registerProcess.bind(queue),
+    sendMessage: (jid, text) => sendMessage(jid, formatOutbound(text)),
   });
   startIpcWatcher({
-    sendMessage: (jid, text) => {
-      const channel = findChannel(channels, jid);
-      if (!channel) throw new Error(`No channel for JID: ${jid}`);
-      return channel.sendMessage(jid, text);
-    },
-    registeredGroups: () => registeredGroups,
+    registeredGroups,
     registerGroup,
-    syncGroups: async (force: boolean) => {
-      await Promise.all(
-        channels
-          .filter((ch) => ch.syncGroups)
-          .map((ch) => ch.syncGroups!(force)),
-      );
-    },
+    sendMessage,
     getAvailableGroups,
-    writeGroupsSnapshot: (gf, im, ag, rj) =>
-      writeGroupsSnapshot(gf, im, ag, rj),
+    writeGroupsSnapshot,
+    syncGroups: async (force) => {
+      await Promise.all(channels.map((channel) => channel.syncGroups?.(force)));
+    },
   });
-  queue.setProcessMessagesFn(processGroupMessages);
-  recoverPendingMessages();
-  startMessageLoop().catch((err) => {
-    logger.fatal({ err }, 'Message loop crashed unexpectedly');
-    process.exit(1);
-  });
+  for (const [jid, group] of Object.entries(groups)) {
+    if (
+      hasChatInput(inbox(group.folder)) ||
+      pendingForGroup(jid, group).messages.length
+    )
+      queue.enqueueMessageCheck(jid);
+  }
+  await poll();
 }
 
-// Guard: only run when executed directly, not when imported by tests
-const isDirectRun =
-  process.argv[1] &&
-  new URL(import.meta.url).pathname ===
-    new URL(`file://${process.argv[1]}`).pathname;
-
-if (isDirectRun) {
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   main().catch((err) => {
-    logger.error({ err }, 'Failed to start NanoClaw');
+    logger.fatal({ err }, 'BioClaw failed to start');
     process.exit(1);
   });
 }

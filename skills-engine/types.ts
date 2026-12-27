@@ -1,4 +1,5 @@
 export interface SkillManifest {
+  built_in?: boolean;
   skill: string;
   version: string;
   description: string;

@@ -32,32 +32,17 @@ export interface CandidateSelection {
 
 function uniqueStrings(values?: unknown[]): string[] {
   if (!Array.isArray(values)) return [];
-  const out = new Set<string>();
-  for (const v of values) {
-    if (typeof v === 'string' && v.trim().length > 0) {
-      out.add(v.trim());
-    }
-  }
-  return Array.from(out);
+  return [...new Set(values.filter((value): value is string => typeof value === 'string')
+    .map(value => value.trim()).filter(Boolean))];
 }
 
-function scoreCandidate(cand: UnrankedCandidate, normalizedQuery: string): number {
-  const appNorm = (cand.application_number || '').toUpperCase().replace(/\s+/g, '');
-  const queryNumber = normalizedQuery.replace(/\s+/g, '');
-  // A bare number must match the complete numeric part, including leading zeros.
-  const numericPart = appNorm.match(/^(?:ANDA|NDA|BLA)(\d+)$/)?.[1];
-  if (appNorm && (appNorm === queryNumber || numericPart === queryNumber)) {
-    return 0;
-  }
-  const exactBrand = cand.brand_names.some((b) => b.toUpperCase() === normalizedQuery);
-  const exactIngredient = cand.active_ingredients.some((i) => i.toUpperCase() === normalizedQuery);
-  const exactGeneric = cand.generic_names.some((g) => g.toUpperCase() === normalizedQuery);
-  const isSingleIngredient = cand.active_ingredients.length <= 1;
-
-  if (exactBrand && isSingleIngredient) return 0;
-  if ((exactIngredient || exactGeneric) && isSingleIngredient) return 0;
-  if (exactBrand || exactIngredient || exactGeneric) return 1;
-  return 2;
+function scoreCandidate(candidate: UnrankedCandidate, query: string) {
+  const app = candidate.application_number?.toUpperCase().replace(/\s+/g, '');
+  const number = query.replace(/\s+/g, '');
+  if (app && (app === number || app.match(/^(?:ANDA|NDA|BLA)(\d+)$/)?.[1] === number)) return 0;
+  const names = [candidate.brand_names, candidate.generic_names, candidate.active_ingredients];
+  if (!names.some(group => group.some(name => name.toUpperCase() === query))) return 2;
+  return candidate.active_ingredients.length > 1 ? 1 : 0;
 }
 
 /** Fields that every candidate takes from the record's openfda block. */

@@ -1,34 +1,14 @@
 #!/usr/bin/env python3
-"""
-Drug Safety Intelligence - Main entry point & orchestrator.
+"""Resolve a safety query, collect evidence and build the risk report."""
 
-Answers: "What are the known and emerging safety liabilities for [drug / target / drug class]?"
-
-Orchestrates all analysis modules:
-1. Drug Resolution (DrugBank target search -> drug list)
-2. Target Biology (OpenTargets expression, KO phenotypes)
-3. Label Comparison (FDA/EMA cross-class label analysis)
-4. Trial Safety Signals (CT.gov terminated/suspended)
-5. Literature Synthesis (PubMed + bioRxiv)
-6. Interaction Analysis (DrugBank DDI, CYP450, food)
-7. Epidemiology Context (CDC/WHO background rates)
-8. Risk Matrix (4-dim scoring + recommendations)
-
-Usage:
-    python3 scripts/get_drug_safety_intelligence.py "BTK"
-    python3 scripts/get_drug_safety_intelligence.py --drug "ibrutinib"
-    python3 scripts/get_drug_safety_intelligence.py --class "checkpoint inhibitors"
-
-Ported from riot-flames for BioClaw container execution.
-"""
-
-import sys
-import os
 import argparse
+import os
+import re
+import sys
 from contextlib import ExitStack
-from typing import Dict, Any, List, Optional
+from functools import partial
+from typing import Any, Dict, Optional
 
-# Add script directory to path for local imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mcp_client import McpClient
@@ -49,221 +29,249 @@ from dynamic_vocabulary import (
 )
 
 
-def _title_case_drug(name: str) -> str:
-    """Normalize drug name to title case."""
-    if not name:
-        return name
-    return name[0].upper() + name[1:].lower() if len(name) > 1 else name.upper()
+SERVERS = {
+    'drugbank': ('drugbank_info', {
+        'drugbank_search': {'method': 'search_by_target'},
+    }),
+    'fda': ('fda_info', {
+        'fda_lookup': {'method': 'lookup_drug'},
+    }),
+    'ema': ('ema_info', {
+        'ema_search': {'method': 'search_medicines'},
+    }),
+    'opentargets': ('opentargets_info', {
+        'opentargets_search': {'method': 'search_targets'},
+        'opentargets_get_target': {'method': 'get_target_details'},
+        'opentargets_get_associations': {'method': 'get_target_disease_associations'},
+    }),
+    'ctgov': ('ct_gov_studies', {
+        'ctgov_search': {'method': 'search'},
+    }),
+    'pubmed': ('pubmed_articles', {
+        'pubmed_search': {'method': 'search_keywords'},
+    }),
+    'biorxiv': ('biorxiv_info', {
+        'biorxiv_search': {'method': 'search_preprints'},
+    }),
+    'cdc': ('cdc_health_data', {
+        'cdc_health_data': {},
+    }),
+    'chembl': ('chembl_info', {
+        'chembl_drug_search': {'method': 'drug_search', 'search_type': 'molecule_name'},
+        'chembl_get_mechanism': {'method': 'get_mechanism'},
+        'chembl_target_search': {'method': 'target_search'},
+        'chembl_get_admet': {'method': 'get_admet'},
+    }),
+}
 
 
-def _resolve_drugs_via_opentargets(
-    opentargets_search_func,
-    opentargets_get_target_func,
-    target_name: str,
-    min_phase: int = 3,
-) -> List[str]:
-    """Resolve target name to drug list via OpenTargets knownDrugs.
-
-    This is the PRIMARY drug resolution method (DrugBank is unreliable).
-    OpenTargets get_target_details returns knownDrugs with prefName and phase.
-    """
-    try:
-        # Step 1: Search for the target to get Ensembl gene ID
-        search_result = opentargets_search_func(method='search_targets', query=target_name, size=5)
-        if not search_result:
-            return []
-
-        # Navigate response to find the target ID
-        hits = []
-        data = search_result.get('data', {})
-        search_data = data.get('search', {})
-        hits = search_data.get('hits', [])
-
-        if not hits:
-            return []
-
-        # Use first hit (best match)
-        target_id = hits[0].get('id', '')
-        if not target_id:
-            return []
-
-        # Step 2: Get target details with knownDrugs
-        details = opentargets_get_target_func(method='get_target_details', id=target_id)
-        if not details:
-            return []
-
-        # Navigate to knownDrugs
-        target_data = details.get('data', {}).get('target', {})
-        known_drugs = target_data.get('knownDrugs', {})
-        rows = known_drugs.get('rows', [])
-
-        # Extract unique drug names at or above min_phase
-        seen = set()
-        drugs = []
-        for row in rows:
-            name = row.get('prefName', '')
-            phase = row.get('phase')
-
-            if not name or phase is None or phase < min_phase:
-                continue
-
-            # Normalize: skip salt forms / duplicates
-            name_lower = name.lower()
-            base_name = name_lower.split(' ')[0]  # "acalabrutinib maleate" → "acalabrutinib"
-
-            if base_name in seen:
-                continue
-            seen.add(base_name)
-
-            # Skip non-small-molecule unless explicitly relevant
-            clean_name = _title_case_drug(base_name)
-            if len(clean_name) <= 80:
-                drugs.append(clean_name)
-
-        return drugs
-
-    except Exception as e:
-        print(f"  Warning: OpenTargets drug resolution failed: {e}")
-        return []
-
-
-def _resolve_drugs_from_drugbank(drugbank_search_func, target_name: str) -> List[str]:
-    """Resolve target name to list of drug names via DrugBank (legacy fallback)."""
-    try:
-        result = drugbank_search_func(method='search_by_target', target=target_name, limit=20)
-        if not result:
-            return []
-
-        results = result.get('results', [])
-        if not results:
-            return []
-
-        drugs = []
-        for drug in results:
-            name = drug.get('name', '')
-            if name and len(name) <= 80:
-                drugs.append(name)
-
-        return drugs
-
-    except Exception as e:
-        print(f"  Warning: DrugBank target search failed: {e}")
-        return []
-
-
-def _resolve_drugs_from_name_drugbank(drugbank_search_func, drug_name: str) -> List[str]:
-    """Resolve a single drug name and find class peers via DrugBank (legacy fallback)."""
-    drugs = [drug_name]
-
-    try:
-        result = drugbank_search_func(method='search_by_name', query=drug_name, limit=3)
-        if not result or 'results' not in result:
-            return drugs
-
-        results = result.get('results', [])
-        if not results:
-            return drugs
-
-        drugbank_id = None
-        for drug in results:
-            if drug.get('name', '').lower() == drug_name.lower():
-                drugbank_id = drug.get('drugbank_id')
-                break
-        if not drugbank_id and results:
-            drugbank_id = results[0].get('drugbank_id')
-
-        if not drugbank_id:
-            return drugs
-
-        details = drugbank_search_func(method='get_drug_details', drugbank_id=drugbank_id)
-        if not details or 'drug' not in details:
-            return drugs
-
-        drug_data = details.get('drug', {})
-        targets = drug_data.get('targets', [])
-
-        if targets:
-            primary_target = None
-            if isinstance(targets, list) and len(targets) > 0:
-                first_target = targets[0]
-                if isinstance(first_target, dict):
-                    primary_target = first_target.get('name', first_target.get('gene_name', ''))
-                elif isinstance(first_target, str):
-                    primary_target = first_target
-
-            if primary_target:
-                peer_drugs = _resolve_drugs_from_drugbank(drugbank_search_func, primary_target)
-                for peer in peer_drugs:
-                    if peer.lower() != drug_name.lower() and peer not in drugs:
-                        drugs.append(peer)
-
-    except Exception as e:
-        print(f"  Warning: Drug peer resolution failed: {e}")
-
-    return drugs
-
-
-def _close_client(client: McpClient) -> None:
-    """Close an owned client without losing a finished report."""
+def _close_client(client):
     try:
         client.close()
     except OSError as error:
         print(f"  Warning: Could not close {client.server_name} cleanly: {error}")
 
 
-def _connect_clients(stack: ExitStack) -> Dict[str, Any]:
-    """Start the optional MCP servers and leave the stack to close them."""
-    mcp_funcs = {}
-    server_map = {
-        'drugbank': ('drugbank_info', {
-            'drugbank_search': {'method': 'search_by_target'},
-        }),
-        'fda': ('fda_info', {
-            'fda_lookup': {'method': 'lookup_drug'},
-        }),
-        'ema': ('ema_info', {
-            'ema_search': {'method': 'search_medicines'},
-        }),
-        'opentargets': ('opentargets_info', {
-            'opentargets_search': {'method': 'search_targets'},
-            'opentargets_get_target': {'method': 'get_target_details'},
-            'opentargets_get_associations': {'method': 'get_target_disease_associations'},
-        }),
-        'ctgov': ('ct_gov_studies', {
-            'ctgov_search': {'method': 'search'},
-        }),
-        'pubmed': ('pubmed_articles', {
-            'pubmed_search': {'method': 'search_keywords'},
-        }),
-        'biorxiv': ('biorxiv_info', {
-            'biorxiv_search': {'method': 'search_preprints'},
-        }),
-        'cdc': ('cdc_health_data', {
-            'cdc_health_data': {},
-        }),
-        'chembl': ('chembl_info', {
-            'chembl_drug_search': {'method': 'drug_search', 'search_type': 'molecule_name'},
-            'chembl_get_mechanism': {'method': 'get_mechanism'},
-            'chembl_target_search': {'method': 'target_search'},
-            'chembl_get_admet': {'method': 'get_admet'},
-        }),
-    }
-    for srv_name, (tool_name, funcs) in server_map.items():
+def _connect_clients(stack):
+    functions = {}
+    for name, (tool, methods) in SERVERS.items():
         try:
-            client = McpClient(srv_name)
+            client = McpClient(name)
             stack.callback(_close_client, client)
             client.connect()
-            for func_key, defaults in funcs.items():
-                def make_fn(c, t, d):
-                    def fn(**kw):
-                        merged = {**d, **kw}
-                        return c.call(t, **merged)
-                    return fn
-                mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
         except Exception:
-            pass  # Optional servers silently skipped
-    print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
-    return mcp_funcs
+            continue  # Each source is optional.
+        for key, defaults in methods.items():
+            functions[key] = partial(client.call, tool, **defaults)
+    print(f"  BioClaw MCP: {len(functions)} functions loaded")
+    return functions
+
+
+def _records(response, key):
+    if not isinstance(response, dict):
+        return []
+    return [row for row in response.get(key) or [] if isinstance(row, dict)]
+
+
+def _matching_id(rows, query, name_field, id_field):
+    if not rows:
+        return None
+    match = next((row for row in rows if (row.get(name_field) or '').lower() == query.lower()), {})
+    return match.get(id_field) or rows[0].get(id_field)
+
+
+def _resolve_drugs_via_opentargets(
+    opentargets_search_func, opentargets_get_target_func, target_name, min_phase=3
+):
+    """Keep one name per active ingredient, in the order returned by OpenTargets."""
+    try:
+        response = opentargets_search_func(method='search_targets', query=target_name, size=5)
+        hits = _records((response or {}).get('data', {}).get('search'), 'hits')
+        if not hits or not hits[0].get('id'):
+            return []
+        details = opentargets_get_target_func(method='get_target_details', id=hits[0]['id'])
+        target = (details or {}).get('data', {}).get('target') or {}
+        names = {}
+        for row in _records(target.get('knownDrugs'), 'rows'):
+            phase = row.get('phase')
+            name = (row.get('prefName') or '').partition(' ')[0]
+            if name and len(name) <= 80 and phase is not None and phase >= min_phase:
+                names[name.lower()] = name[:1].upper() + name[1:].lower()
+        return list(names.values())
+    except Exception as error:
+        print(f"  Warning: OpenTargets drug resolution failed: {error}")
+        return []
+
+
+def _resolve_drugs_from_drugbank(drugbank_search_func, target_name):
+    try:
+        response = drugbank_search_func(method='search_by_target', target=target_name, limit=20)
+        return [row['name'] for row in _records(response, 'results')
+                if row.get('name') and len(row['name']) <= 80]
+    except Exception as error:
+        print(f"  Warning: DrugBank target search failed: {error}")
+        return []
+
+
+def _with_peers(drug, peers):
+    return [drug, *dict.fromkeys(peer for peer in peers if peer.lower() != drug.lower())]
+
+
+def _resolve_drugs_from_name_drugbank(drugbank_search_func, drug_name):
+    try:
+        response = drugbank_search_func(method='search_by_name', query=drug_name, limit=3)
+        identifier = _matching_id(_records(response, 'results'), drug_name, 'name', 'drugbank_id')
+        if not identifier:
+            return [drug_name]
+        details = drugbank_search_func(method='get_drug_details', drugbank_id=identifier)
+        targets = (details or {}).get('drug', {}).get('targets')
+        if targets and isinstance(targets, list):
+            target = targets[0]
+            if isinstance(target, dict):
+                target = target.get('name', target.get('gene_name'))
+            if isinstance(target, str) and target:
+                return _with_peers(drug_name, _resolve_drugs_from_drugbank(drugbank_search_func, target))
+    except Exception as error:
+        print(f"  Warning: Drug peer resolution failed: {error}")
+    return [drug_name]
+
+
+def _chembl_target(functions, drug):
+    response = functions['chembl_drug_search'](
+        method='drug_search', search_type='molecule_name', query=drug, limit=3
+    )
+    identifier = _matching_id(_records(response, 'results'), drug, 'pref_name', 'molecule_chembl_id')
+    if not identifier:
+        return None, None
+    details = functions['chembl_get_mechanism'](method='get_mechanism', chembl_id=identifier)
+    mechanisms = _records(details, 'mechanisms')
+    if not mechanisms:
+        return None, None
+
+    mechanism = mechanisms[0]
+    target_id = mechanism.get('target_chembl_id')
+    search = functions.get('chembl_target_search')
+    target_name = None
+    if target_id and search:
+        targets = _records(search(method='target_search', query=target_id, limit=1), 'targets')
+        if targets:
+            components = _records(targets[0], 'target_components')
+            target_name = next((row['accession'] for row in components if row.get('accession')),
+                               targets[0].get('pref_name'))
+    return target_name, mechanism.get('mechanism_of_action')
+
+
+ACTION = r'(?:inhibitor|agonist|antagonist|blocker|modulator)'
+
+
+def _drug_peers(functions, drug, lookup, tracker):
+    resolved = None
+    if functions.get('chembl_drug_search') and functions.get('chembl_get_mechanism'):
+        tracker.update_step(0.2, f"Looking up {drug} mechanism via ChEMBL...")
+        try:
+            target, mechanism = _chembl_target(functions, drug)
+            if lookup and target:
+                tracker.update_step(0.5, f"Found target '{target}', searching peers...")
+                resolved = target
+                names = _with_peers(drug, lookup(target))
+                if len(names) > 1:
+                    return names, resolved
+            if lookup and mechanism:
+                action = re.sub(r'\s*' + ACTION + '$', '', mechanism, flags=re.I).strip()
+                if len(action) > 3:
+                    tracker.update_step(0.6, f"Trying MoA: '{action}'...")
+                    resolved = action
+                    names = _with_peers(drug, lookup(action))
+                    if len(names) > 1:
+                        return names, resolved
+        except Exception as error:
+            print(f"  Warning: ChEMBL peer resolution failed: {error}")
+
+    if functions.get('drugbank_search'):
+        tracker.update_step(0.6, "Trying DrugBank for peers...")
+        return _resolve_drugs_from_name_drugbank(functions['drugbank_search'], drug), resolved
+    return [drug], resolved
+
+
+def _resolve_query(functions, drug, target, category, tracker):
+    tracker.start_step('drug_resolution', "Resolving drug/target to drug list...")
+    search = functions.get('opentargets_search')
+    details = functions.get('opentargets_get_target')
+    lookup = partial(_resolve_drugs_via_opentargets, search, details) if search and details else None
+    resolved = target or category
+    if resolved:
+        description = f"Target: {target}" if target else f"Class: {category}"
+        term = target or re.sub(' ' + ACTION + 's?$', '', category, flags=re.I).strip()
+        names = []
+        if lookup:
+            tracker.update_step(0.2, f"Searching OpenTargets for {term} drugs...")
+            names = lookup(term)
+        if not names and functions.get('drugbank_search'):
+            tracker.update_step(0.5, "OpenTargets empty, trying DrugBank..." if target else "Trying DrugBank...")
+            names = _resolve_drugs_from_drugbank(functions['drugbank_search'], resolved)
+        relation = 'targeting' if target else 'in class'
+        tracker.update_step(0.8, f"Found {len(names)} drugs {relation} {resolved}")
+        names = names or [drug or resolved]
+    else:
+        description = f"Drug: {drug}"
+        names, resolved = _drug_peers(functions, drug, lookup, tracker)
+        tracker.update_step(0.8, f"Found {len(names)} drugs (including class peers)")
+    tracker.complete_step(f"Resolved {len(names)} drugs: {', '.join(names[:8])}")
+    return dict(drug_name=drug, target_name=target, drug_class=category, resolved_target=resolved,
+                drug_names=names, query_description=description)
+
+
+def _vocabulary(fda, names):
+    terms = []
+    if fda:
+        try:
+            terms = fetch_faers_top_aes(fda, names, limit=50)
+            if terms:
+                return (terms, faers_terms_to_warning_vocabulary(terms),
+                        faers_terms_to_ar_vocabulary(terms), build_canonical_map_from_faers(terms))
+        except Exception as error:
+            print(f"  Warning: FAERS vocabulary build failed: {error}")
+    return terms, None, None, None
+
+
+def _finish(query, tracker, evidence, terms, canonical):
+    tracker.start_step('risk_matrix', "Building risk matrix...")
+    matrix = build_risk_matrix(**evidence, canonical_map=canonical, faers_terms=terms)
+    tracker.update_step(0.5, "Generating report...")
+    report = generate_full_report(input_summary=query, **evidence, risk_matrix=matrix)
+    tracker.complete_step("Analysis complete!")
+    print(report)
+    return {
+        'input_summary': query,
+        'target_biology': evidence['target_biology'],
+        'label_comparison': evidence['label_data'],
+        'trial_signals': evidence['trial_signals'],
+        'literature': evidence['literature_data'],
+        'interactions': evidence['interaction_data'],
+        'epidemiology': evidence['epidemiology_data'],
+        'risk_matrix': matrix, 'recommendations': matrix.get('recommendations', []),
+        'visualization': report,
+    }
 
 
 def get_drug_safety_intelligence(
@@ -279,415 +287,82 @@ def get_drug_safety_intelligence(
     mcp_funcs: Optional[Dict] = None,
     progress_callback=None,
 ) -> Dict[str, Any]:
-    """
-    Main orchestrator for drug safety intelligence analysis.
-
-    Args:
-        drug_name: Single drug name (e.g., "ibrutinib")
-        target_name: Target name (e.g., "BTK", "GLP-1 receptor")
-        drug_class: Drug class name (e.g., "BTK inhibitors")
-        include_target_biology: Analyze target biology
-        include_label_comparison: Compare FDA/EMA labels
-        include_trial_signals: Search terminated/suspended trials
-        include_literature: Search PubMed + bioRxiv
-        include_interactions: Analyze drug-drug interactions
-        include_epidemiology: Get epidemiology context
-        mcp_funcs: Dict of MCP functions (injected by server)
-        progress_callback: Callback(percent, message)
-
-    Returns:
-        Comprehensive dict with all analysis results + ASCII visualization
-    """
-    if not drug_name and not target_name and not drug_class:
+    """Build a safety report. Only clients opened here are closed here."""
+    if not (target_name or drug_name or drug_class):
         return {'error': 'Must provide drug_name, target_name, or drug_class'}
 
-    options = {
-        'drug_name': drug_name,
-        'target_name': target_name,
-        'drug_class': drug_class,
-        'include_target_biology': include_target_biology,
-        'include_label_comparison': include_label_comparison,
-        'include_trial_signals': include_trial_signals,
-        'include_literature': include_literature,
-        'include_interactions': include_interactions,
-        'include_epidemiology': include_epidemiology,
-        'progress_callback': progress_callback,
-    }
-    if mcp_funcs:
-        return _analyse_drug_safety(mcp_funcs, **options)
+    tracker = create_progress_tracker(callback=progress_callback, include_epidemiology=include_epidemiology)
 
-    # BioClaw adaptation: auto-init MCP functions via McpClient if not injected
+    def skip(step, label, source):
+        tracker.start_step(step, f"Skipping {label} (no {source})")
+        tracker.complete_step(f"Skipped: {source} not available")
+
     with ExitStack() as stack:
-        return _analyse_drug_safety(_connect_clients(stack), **options)
-
-
-def _analyse_drug_safety(
-    mcp_funcs: Dict[str, Any],
-    drug_name: Optional[str],
-    target_name: Optional[str],
-    drug_class: Optional[str],
-    include_target_biology: bool,
-    include_label_comparison: bool,
-    include_trial_signals: bool,
-    include_literature: bool,
-    include_interactions: bool,
-    include_epidemiology: bool,
-    progress_callback,
-) -> Dict[str, Any]:
-    """Run the analysis with connected or injected MCP functions."""
-    # Extract MCP functions (now populated from either injection or auto-init)
-    drugbank_search = mcp_funcs.get('drugbank_search')
-    fda_lookup = mcp_funcs.get('fda_lookup')
-    ema_search = mcp_funcs.get('ema_search')
-    opentargets_search = mcp_funcs.get('opentargets_search')
-    opentargets_get_target = mcp_funcs.get('opentargets_get_target')
-    opentargets_get_associations = mcp_funcs.get('opentargets_get_associations')
-    ctgov_search = mcp_funcs.get('ctgov_search')
-    pubmed_search = mcp_funcs.get('pubmed_search')
-    biorxiv_search = mcp_funcs.get('biorxiv_search')
-    cdc_health_data = mcp_funcs.get('cdc_health_data')
-    who_health_data = mcp_funcs.get('who_health_data')
-    chembl_drug_search = mcp_funcs.get('chembl_drug_search')
-    chembl_get_mechanism = mcp_funcs.get('chembl_get_mechanism')
-    chembl_target_search = mcp_funcs.get('chembl_target_search')
-    chembl_get_admet = mcp_funcs.get('chembl_get_admet')
-
-    # Initialize progress tracker
-    tracker = create_progress_tracker(
-        callback=progress_callback,
-        include_epidemiology=include_epidemiology,
-    )
-
-    # =========================================================================
-    # Step 1: Drug Resolution (multi-source: OpenTargets → DrugBank → ChEMBL)
-    # =========================================================================
-    tracker.start_step('drug_resolution', "Resolving drug/target to drug list...")
-
-    drug_names = []
-    resolved_target = target_name
-    query_description = ''
-
-    if target_name:
-        query_description = f"Target: {target_name}"
-        resolved_target = target_name
-
-        # PRIMARY: OpenTargets knownDrugs (most reliable for target→drug resolution)
-        if opentargets_search and opentargets_get_target:
-            tracker.update_step(0.2, f"Searching OpenTargets for {target_name} drugs...")
-            drug_names = _resolve_drugs_via_opentargets(
-                opentargets_search, opentargets_get_target, target_name, min_phase=3
+        functions = mcp_funcs or _connect_clients(stack)
+        query = _resolve_query(functions, drug_name, target_name, drug_class, tracker)
+        names, target = query['drug_names'], query['resolved_target']
+        evidence = dict(target_biology=None, label_data=None, trial_signals=None,
+                        literature_data=None, interaction_data=None, epidemiology_data=None)
+        search = functions.get('opentargets_search')
+        if include_target_biology and target and search:
+            evidence['target_biology'] = analyze_target_biology(
+                opentargets_search_func=search,
+                opentargets_get_target_func=functions.get('opentargets_get_target') or search,
+                opentargets_get_associations_func=functions.get('opentargets_get_associations'),
+                target_name=target, tracker=tracker,
             )
+        elif include_target_biology:
+            skip('target_biology', 'target biology', 'OpenTargets')
 
-        # FALLBACK: DrugBank
-        if not drug_names and drugbank_search:
-            tracker.update_step(0.5, "OpenTargets empty, trying DrugBank...")
-            drug_names = _resolve_drugs_from_drugbank(drugbank_search, target_name)
-
-        tracker.update_step(0.8, f"Found {len(drug_names)} drugs targeting {target_name}")
-
-    elif drug_class:
-        query_description = f"Class: {drug_class}"
-        resolved_target = drug_class
-
-        # Try OpenTargets first (strip "inhibitors" etc. to get target name)
-        class_target = drug_class
-        for suffix in [' inhibitors', ' inhibitor', ' agonists', ' agonist',
-                       ' antagonists', ' antagonist', ' blockers', ' blocker',
-                       ' modulators', ' modulator']:
-            if drug_class.lower().endswith(suffix):
-                class_target = drug_class[:len(drug_class) - len(suffix)].strip()
-                break
-
-        if opentargets_search and opentargets_get_target:
-            tracker.update_step(0.2, f"Searching OpenTargets for {class_target} drugs...")
-            drug_names = _resolve_drugs_via_opentargets(
-                opentargets_search, opentargets_get_target, class_target, min_phase=3
+        fda = functions.get('fda_lookup')
+        terms, warnings, reactions, canonical = _vocabulary(fda, names)
+        if include_label_comparison and fda:
+            evidence['label_data'] = compare_labels(
+                fda_lookup_func=fda, ema_search_func=functions.get('ema_search'), drug_names=names,
+                tracker=tracker, faers_warning_stems=warnings, faers_ar_terms=reactions,
             )
+        elif include_label_comparison:
+            skip('label_comparison', 'labels', 'FDA')
 
-        if not drug_names and drugbank_search:
-            tracker.update_step(0.5, "Trying DrugBank...")
-            drug_names = _resolve_drugs_from_drugbank(drugbank_search, drug_class)
+        context = dict(drug_names=names, target_name=target, tracker=tracker)
+        if include_trial_signals and functions.get('ctgov_search'):
+            evidence['trial_signals'] = scan_trial_safety_signals(
+                ctgov_search_func=functions['ctgov_search'], **context
+            )
+        elif include_trial_signals:
+            skip('trial_signals', 'trials', 'CT.gov')
+        if include_literature and functions.get('pubmed_search'):
+            evidence['literature_data'] = synthesize_literature(
+                pubmed_search_func=functions['pubmed_search'],
+                biorxiv_search_func=functions.get('biorxiv_search'), **context,
+            )
+        elif include_literature:
+            skip('literature', 'literature', 'PubMed')
 
-        tracker.update_step(0.8, f"Found {len(drug_names)} drugs in class {drug_class}")
+        if include_interactions and (functions.get('drugbank_search') or functions.get('chembl_get_admet')):
+            evidence['interaction_data'] = analyze_interactions(
+                drugbank_search_func=functions.get('drugbank_search'), drug_names=names, tracker=tracker,
+                chembl_get_admet_func=functions.get('chembl_get_admet'),
+                chembl_drug_search_func=functions.get('chembl_drug_search'),
+                chembl_get_mechanism_func=functions.get('chembl_get_mechanism'),
+            )
+        elif include_interactions:
+            tracker.start_step('interactions', "Skipping interactions (no DrugBank or ChEMBL)")
+            tracker.complete_step("Skipped: No interaction data sources available")
 
-    elif drug_name:
-        query_description = f"Drug: {drug_name}"
-        drug_names = [drug_name]
-
-        # Try to find class peers via ChEMBL mechanism → target name → OpenTargets
-        if chembl_drug_search and chembl_get_mechanism:
-            tracker.update_step(0.2, f"Looking up {drug_name} mechanism via ChEMBL...")
-            try:
-                # Find ChEMBL ID
-                cresult = chembl_drug_search(method='drug_search', search_type='molecule_name', query=drug_name, limit=3)
-                if cresult and cresult.get('results'):
-                    chembl_id = None
-                    for r in cresult['results']:
-                        if (r.get('pref_name', '') or '').lower() == drug_name.lower():
-                            chembl_id = r.get('molecule_chembl_id')
-                            break
-                    if not chembl_id:
-                        chembl_id = cresult['results'][0].get('molecule_chembl_id')
-
-                    if chembl_id:
-                        # Get mechanism to find target
-                        mech = chembl_get_mechanism(method='get_mechanism', chembl_id=chembl_id)
-                        if mech and mech.get('mechanisms'):
-                            target_chembl_id = mech['mechanisms'][0].get('target_chembl_id', '')
-                            moa = mech['mechanisms'][0].get('mechanism_of_action', '')
-
-                            # Get target preferred name from ChEMBL
-                            target_search_name = ''
-                            if target_chembl_id and chembl_target_search:
-                                tresult = chembl_target_search(
-                                    method='target_search', query=target_chembl_id, limit=1
-                                )
-                                if tresult and tresult.get('targets'):
-                                    target_info = tresult['targets'][0]
-                                    target_search_name = target_info.get('pref_name', '')
-                                    # Also try gene symbol from target components
-                                    components = target_info.get('target_components', [])
-                                    if components and isinstance(components, list):
-                                        for comp in components:
-                                            if isinstance(comp, dict):
-                                                gene = comp.get('accession', '')
-                                                if gene:
-                                                    target_search_name = gene
-                                                    break
-
-                            # Search OpenTargets using target name
-                            if target_search_name and opentargets_search and opentargets_get_target:
-                                tracker.update_step(0.5, f"Found target '{target_search_name}', searching peers...")
-                                resolved_target = target_search_name
-                                peers = _resolve_drugs_via_opentargets(
-                                    opentargets_search, opentargets_get_target,
-                                    target_search_name, min_phase=3
-                                )
-                                for peer in peers:
-                                    if peer.lower() != drug_name.lower() and peer not in drug_names:
-                                        drug_names.append(peer)
-
-                            # Fallback: try MoA text directly with OpenTargets
-                            if len(drug_names) <= 1 and moa and opentargets_search and opentargets_get_target:
-                                import re
-                                # Clean MoA for search: remove "inhibitor/agonist" suffix
-                                clean_moa = re.sub(
-                                    r'\s*(inhibitor|agonist|antagonist|blocker|modulator)$',
-                                    '', moa, flags=re.IGNORECASE
-                                ).strip()
-                                if clean_moa and len(clean_moa) > 3:
-                                    tracker.update_step(0.6, f"Trying MoA: '{clean_moa}'...")
-                                    resolved_target = clean_moa
-                                    peers = _resolve_drugs_via_opentargets(
-                                        opentargets_search, opentargets_get_target,
-                                        clean_moa, min_phase=3
-                                    )
-                                    for peer in peers:
-                                        if peer.lower() != drug_name.lower() and peer not in drug_names:
-                                            drug_names.append(peer)
-            except Exception as e:
-                print(f"  Warning: ChEMBL peer resolution failed: {e}")
-
-        # DrugBank fallback for peer discovery
-        if len(drug_names) <= 1 and drugbank_search:
-            tracker.update_step(0.6, "Trying DrugBank for peers...")
-            db_drugs = _resolve_drugs_from_name_drugbank(drugbank_search, drug_name)
-            for d in db_drugs:
-                if d not in drug_names:
-                    drug_names.append(d)
-
-        tracker.update_step(0.8, f"Found {len(drug_names)} drugs (including class peers)")
-
-    if not drug_names:
-        # Ultimate fallback: use input directly
-        if drug_name:
-            drug_names = [drug_name]
-        elif target_name:
-            drug_names = [target_name]
-        elif drug_class:
-            drug_names = [drug_class]
-
-    tracker.complete_step(f"Resolved {len(drug_names)} drugs: {', '.join(drug_names[:8])}")
-
-    input_summary = {
-        'drug_name': drug_name,
-        'target_name': target_name,
-        'drug_class': drug_class,
-        'resolved_target': resolved_target,
-        'drug_names': drug_names,
-        'query_description': query_description,
-    }
-
-    # =========================================================================
-    # Step 2: Target Biology (OpenTargets)
-    # =========================================================================
-    target_biology_result = None
-    if include_target_biology and opentargets_search and resolved_target:
-        target_biology_result = analyze_target_biology(
-            opentargets_search_func=opentargets_search,
-            opentargets_get_target_func=opentargets_get_target or opentargets_search,
-            opentargets_get_associations_func=opentargets_get_associations,
-            target_name=resolved_target,
-            tracker=tracker,
-        )
-    elif include_target_biology:
-        tracker.start_step('target_biology', "Skipping target biology (no OpenTargets)")
-        tracker.complete_step("Skipped: OpenTargets not available")
-
-    # =========================================================================
-    # Step 2b: FAERS Dynamic Vocabulary (feeds into label comparison + risk matrix)
-    # =========================================================================
-    faers_terms = []
-    faers_warning_stems = None
-    faers_ar_terms = None
-    canonical_map = None
-    if fda_lookup and drug_names:
-        try:
-            faers_terms = fetch_faers_top_aes(fda_lookup, drug_names, limit=50)
-            if faers_terms:
-                faers_warning_stems = faers_terms_to_warning_vocabulary(faers_terms)
-                faers_ar_terms = faers_terms_to_ar_vocabulary(faers_terms)
-                canonical_map = build_canonical_map_from_faers(faers_terms)
-        except Exception as e:
-            print(f"  Warning: FAERS vocabulary build failed: {e}")
-
-    # =========================================================================
-    # Step 3: Label Comparison (FDA + EMA)
-    # =========================================================================
-    label_data = None
-    if include_label_comparison and fda_lookup:
-        label_data = compare_labels(
-            fda_lookup_func=fda_lookup,
-            ema_search_func=ema_search,
-            drug_names=drug_names,
-            tracker=tracker,
-            faers_warning_stems=faers_warning_stems,
-            faers_ar_terms=faers_ar_terms,
-        )
-    elif include_label_comparison:
-        tracker.start_step('label_comparison', "Skipping labels (no FDA)")
-        tracker.complete_step("Skipped: FDA not available")
-
-    # =========================================================================
-    # Step 4: Trial Safety Signals (CT.gov)
-    # =========================================================================
-    trial_signals = None
-    if include_trial_signals and ctgov_search:
-        trial_signals = scan_trial_safety_signals(
-            ctgov_search_func=ctgov_search,
-            drug_names=drug_names,
-            target_name=resolved_target,
-            tracker=tracker,
-        )
-    elif include_trial_signals:
-        tracker.start_step('trial_signals', "Skipping trials (no CT.gov)")
-        tracker.complete_step("Skipped: CT.gov not available")
-
-    # =========================================================================
-    # Step 5: Literature Synthesis (PubMed + bioRxiv)
-    # =========================================================================
-    literature_data = None
-    if include_literature and pubmed_search:
-        literature_data = synthesize_literature(
-            pubmed_search_func=pubmed_search,
-            biorxiv_search_func=biorxiv_search,
-            drug_names=drug_names,
-            target_name=resolved_target,
-            tracker=tracker,
-        )
-    elif include_literature:
-        tracker.start_step('literature', "Skipping literature (no PubMed)")
-        tracker.complete_step("Skipped: PubMed not available")
-
-    # =========================================================================
-    # Step 6: Interaction Analysis (DrugBank + ChEMBL fallback)
-    # =========================================================================
-    interaction_data = None
-    if include_interactions and (drugbank_search or chembl_get_admet):
-        interaction_data = analyze_interactions(
-            drugbank_search_func=drugbank_search,
-            drug_names=drug_names,
-            tracker=tracker,
-            chembl_get_admet_func=chembl_get_admet,
-            chembl_drug_search_func=chembl_drug_search,
-            chembl_get_mechanism_func=chembl_get_mechanism,
-        )
-    elif include_interactions:
-        tracker.start_step('interactions', "Skipping interactions (no DrugBank or ChEMBL)")
-        tracker.complete_step("Skipped: No interaction data sources available")
-
-    # =========================================================================
-    # Step 7: Epidemiology Context (CDC + WHO) - Optional
-    # =========================================================================
-    epidemiology_data = None
-    if include_epidemiology and (cdc_health_data or who_health_data):
-        # Gather top adverse events for contextualization
-        top_events = []
-        if label_data:
-            for ce in label_data.get('class_effects', [])[:5]:
-                top_events.append(ce.get('event', ''))
-        if trial_signals:
-            for signal in trial_signals.get('safety_signals', [])[:5]:
-                top_events.append(signal.get('reason', ''))
-
-        epidemiology_data = get_epidemiology_context(
-            cdc_health_data_func=cdc_health_data,
-            who_health_data_func=who_health_data,
-            adverse_events=top_events,
-            tracker=tracker,
-        )
-
-    # =========================================================================
-    # Step 8: Risk Matrix + Report
-    # =========================================================================
-    tracker.start_step('risk_matrix', "Building risk matrix...")
-
-    risk_matrix = build_risk_matrix(
-        label_data=label_data,
-        trial_signals=trial_signals,
-        literature_data=literature_data,
-        target_biology=target_biology_result,
-        interaction_data=interaction_data,
-        epidemiology_data=epidemiology_data,
-        canonical_map=canonical_map,
-        faers_terms=faers_terms,
-    )
-
-    tracker.update_step(0.5, "Generating report...")
-
-    # Generate visualization
-    visualization = generate_full_report(
-        input_summary=input_summary,
-        target_biology=target_biology_result,
-        label_data=label_data,
-        trial_signals=trial_signals,
-        literature_data=literature_data,
-        interaction_data=interaction_data,
-        epidemiology_data=epidemiology_data,
-        risk_matrix=risk_matrix,
-    )
-
-    tracker.complete_step("Analysis complete!")
-
-    # Print report to console
-    print(visualization)
-
-    return {
-        'input_summary': input_summary,
-        'target_biology': target_biology_result,
-        'label_comparison': label_data,
-        'trial_signals': trial_signals,
-        'literature': literature_data,
-        'interactions': interaction_data,
-        'epidemiology': epidemiology_data,
-        'risk_matrix': risk_matrix,
-        'recommendations': risk_matrix.get('recommendations', []),
-        'visualization': visualization,
-    }
+        cdc, who = functions.get('cdc_health_data'), functions.get('who_health_data')
+        if include_epidemiology and (cdc or who):
+            labels = evidence['label_data'] or {}
+            trials = evidence['trial_signals'] or {}
+            events = [row.get('event', '') for row in labels.get('class_effects', [])[:5]]
+            events.extend(row.get('reason', '') for row in trials.get('safety_signals', [])[:5])
+            evidence['epidemiology_data'] = get_epidemiology_context(
+                cdc_health_data_func=cdc, who_health_data_func=who, adverse_events=events, tracker=tracker
+            )
+        return _finish(query, tracker, evidence, terms, canonical)
 
 
-# CLI execution
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(
         description='Drug Safety Intelligence Analysis',
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -718,17 +393,10 @@ Examples:
 
     # Resolve positional args
     target_name = args.target
-    drug_name = args.drug
-    drug_class = args.drug_class
-
-    if args.query:
-        query = ' '.join(args.query)
-        if not target_name and not drug_name and not drug_class:
-            # Default: treat positional arg as target name
-            target_name = query
-
-    if not target_name and not drug_name and not drug_class:
-        parser.error("Must provide a target, drug, or drug class")
+    if not (target_name or args.drug or args.drug_class):
+        target_name = ' '.join(args.query)
+        if not target_name:
+            parser.error("Must provide a target, drug, or drug class")
 
     def progress_printer(pct, msg):
         print(f"[{pct:3d}%] {msg}")
@@ -739,9 +407,9 @@ Examples:
 
     # BioClaw: mcp_funcs=None triggers auto-init via McpClient
     result = get_drug_safety_intelligence(
-        drug_name=drug_name,
+        drug_name=args.drug,
         target_name=target_name,
-        drug_class=drug_class,
+        drug_class=args.drug_class,
         include_target_biology=not args.no_target_biology,
         include_label_comparison=not args.no_labels,
         include_trial_signals=not args.no_trials,
@@ -765,3 +433,8 @@ Examples:
           f"{summary.get('moderate_risk_count', 0)} MODERATE, "
           f"{summary.get('low_risk_count', 0)} LOW)")
     print(f"{'=' * 80}")
+
+
+
+if __name__ == '__main__':
+    main()

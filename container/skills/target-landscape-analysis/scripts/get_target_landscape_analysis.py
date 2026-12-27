@@ -1,516 +1,267 @@
 #!/usr/bin/env python3
-"""
-Target Landscape Analysis - Phase 1: Core Target Discovery
+"""Combine target, drug, trial, company and safety data into a landscape report."""
 
-Provides comprehensive competitive intelligence around a biological target.
-
-Phase 1 (Current):
-- Target resolution (Open Targets)
-- Genetic validation and druggability
-- Drug discovery (DrugBank)
-- Clinical trials search (ClinicalTrials.gov)
-
-Future Phases:
-- Phase 2: FDA/EMA regulatory status + company analysis
-- Phase 3: Safety profiling (FAERS, label warnings)
-"""
-
-import sys
 import os
-from typing import Dict, Any
+import sys
+from contextlib import ExitStack
+from functools import partial
+from typing import Any, Dict
 
-# Add script directory for local imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from mcp_client import McpClient
-
-# Import utility modules
-from target_utils import (
-    resolve_target_identity,
-    get_druggability_assessment,
-    get_genetic_validation
-)
+from company_utils import aggregate_by_company
+from deduplication_utils import add_data_quality_indicators, deduplicate_drugs
 from drug_utils import (
-    search_drugs_hybrid,
-    get_drug_details_batch,
-    classify_drugs_by_status,
-    summarize_drug_discovery,
-    filter_active_drugs
+    classify_drugs_by_status, filter_active_drugs, get_drug_details_batch,
+    search_drugs_hybrid, summarize_drug_discovery,
 )
+from mcp_client import McpClient
+from regulatory_utils import get_regulatory_status_batch
+from safety_utils import aggregate_class_wide_safety, get_safety_profile_batch
+from target_utils import get_druggability_assessment, get_genetic_validation, resolve_target_identity
 from trial_utils import (
-    aggregate_trials_by_drug,
-    get_phase_distribution_summary,
-    generate_trial_intelligence_summary
-)
-from regulatory_utils import (
-    get_regulatory_status_batch
-)
-from company_utils import (
-    aggregate_by_company
-)
-from safety_utils import (
-    get_safety_profile_batch,
-    aggregate_class_wide_safety
+    aggregate_trials_by_drug, generate_trial_intelligence_summary, get_phase_distribution_summary,
 )
 from visualization_utils import (
-    generate_ascii_visualization,
-    format_summary_stats,
-    create_progress_printer,
-    generate_radial_chart_data
+    create_progress_printer, format_summary_stats, generate_ascii_visualization, generate_radial_chart_data,
 )
-from deduplication_utils import (
-    deduplicate_drugs,
-    add_data_quality_indicators
-)
+
+
+def _connect(stack):
+    tools = {}
+    for server, tool, methods in (
+        ('opentargets', 'opentargets_info', {
+            'opentargets_search': 'search_targets',
+            'opentargets_get_target': 'get_target_details',
+            'opentargets_get_associations': 'get_target_disease_associations',
+        }),
+        ('drugbank', 'drugbank_info', {
+            'drugbank_search_by_target': 'search_by_target',
+            'drugbank_get_drug': 'get_drug_details',
+            'drugbank_search_by_indication': 'search_by_indication',
+        }),
+        ('ctgov', 'ct_gov_studies', {'ctgov_search': 'search', 'ctgov_get_study': 'get'}),
+        ('fda', 'fda_info', {'fda_lookup': 'lookup_drug'}),
+        ('ema', 'ema_info', {'ema_search': 'search_medicines'}),
+    ):
+        try:
+            client = stack.enter_context(McpClient(server))
+        except Exception as exc:
+            print(f"  Warning: {server}: {exc}", file=sys.stderr)
+            continue
+        for key, method in methods.items():
+            tools[key] = partial(client.call, tool, method=method)
+    print(f"  BioClaw MCP: {len(tools)} functions loaded")
+    return tools
+
+
+def _discover(tools, target, validation, limit, report):
+    gene = target['gene_symbol']
+    report(25, f"Searching for drugs targeting {gene}...")
+    associations = (validation or {}).get('key_associations') or []
+    search = search_drugs_hybrid(
+        drugbank_search_by_target=tools.get('drugbank_search_by_target'),
+        drugbank_get_drug_details=tools.get('drugbank_get_drug'),
+        drugbank_search_by_indication=tools.get('drugbank_search_by_indication'),
+        opentargets_get_target_details=tools.get('opentargets_get_target'),
+        ctgov_search=tools.get('ctgov_search'), ctgov_get_study=tools.get('ctgov_get_study'),
+        gene_symbol=gene, target_name=target['official_name'], target_id=target['ensembl_id'],
+        key_indications=[row['disease'] for row in associations[:3]], max_drugs=limit,
+    )
+    if 'error' in search:
+        return search
+
+    source = search.get('source', 'unknown')
+    strategy = search.get('strategy', 'unknown')
+    report(30, f"Found {search['total']} drugs (strategy: {strategy})")
+    rows = search['drugs']
+    if source == 'drugbank':
+        report(35, "Fetching detailed drug information...")
+        rows = get_drug_details_batch(
+            tools.get('drugbank_get_drug'), rows, max_details=limit,
+            target_gene=gene, target_name=target['official_name'], classify=True,
+        )
+    else:
+        label = 'Open Targets' if source == 'open_targets' else 'trial-derived'
+        report(35, f"Processing {label} drug data...")
+    report(40, f"Retrieved details for {len(rows)} drugs")
+
+    filtered = filter_active_drugs(rows)
+    active = filtered['active_drugs']
+    counts = filtered['excluded_counts']
+    excluded = filtered['total_excluded']
+    report(42, f"Filtered to {len(active)} active drugs (excluded {excluded}: "
+               f"{counts['withdrawn']} withdrawn, {counts['illicit']} illicit, "
+               f"{counts['nutraceutical']} nutraceutical, {counts['vet_only']} vet-only)")
+    report(43, "Deduplicating drugs across data sources...")
+    unique = deduplicate_drugs(active, threshold=0.85)
+    removed = len(active) - len(unique)
+    if removed:
+        report(44, f"Deduplicated {removed} duplicate drugs, {len(unique)} unique drugs remain")
+    else:
+        report(44, f"No duplicates found, {len(unique)} unique drugs")
+    report(45, "Calculating data quality metrics...")
+    drugs = add_data_quality_indicators(unique)
+    status = summarize_drug_discovery(classify_drugs_by_status(drugs), len(drugs))['by_status']
+    summary = {
+        'total_drugs_found': len(rows), 'total_drugs': len(drugs),
+        'drugs_excluded': excluded, 'excluded_breakdown': counts,
+        **{name: status[name] for name in ('approved', 'investigational', 'experimental')},
+        'drug_discovery_source': source, 'drug_discovery_tier': search.get('tier'),
+        'drug_discovery_strategy': strategy, 'duplicates_removed': removed,
+        **_quality_summary(drugs),
+    }
+    # The radial chart uses active records before cross-source deduplication.
+    return {'active': active, 'drugs': drugs, 'summary': summary}
+
+
+def _quality_summary(drugs):
+    quality = [drug.get('data_quality', {}) for drug in drugs]
+    scores = [row.get('confidence_score', 0) for row in quality]
+    return {
+        'high_quality_drugs': sum(score >= 0.85 for score in scores),
+        'medium_quality_drugs': sum(0.70 <= score < 0.85 for score in scores),
+        'low_quality_drugs': sum(score < 0.70 for score in scores),
+        'deduplicated_drugs': sum(bool(row.get('is_deduplicated')) for row in quality),
+        'avg_confidence_score': round(sum(scores) / len(scores), 2) if scores else 0,
+    }
+
+
+def _company_report(tools, drugs, trials, report):
+    report(77, "Checking FDA/EMA approval status...")
+    approvals = get_regulatory_status_batch(
+        tools.get('fda_lookup'), tools.get('ema_search'), drugs, include_fda=True, include_ema=True,
+    )
+    totals = approvals['summary']
+    report(78, f"Found {totals['fda_approved']} FDA approved, {totals['ema_approved']} EMA approved")
+    report(79, "Aggregating drugs by company...")
+    companies = aggregate_by_company(
+        drugs, regulatory_batch=approvals, trials_by_drug=trials, get_study_func=tools.get('ctgov_get_study'),
+    )
+    report(80, f"Found {companies['summary']['total_companies']} companies")
+    return approvals, companies
+
+
+def _safety_report(tools, drugs, target, report):
+    report(81, "Analyzing safety profiles (FAERS adverse events)...")
+    safety = get_safety_profile_batch(
+        tools.get('fda_lookup'), drugs, include_adverse_events=True, include_warnings=True,
+    )
+    signals = aggregate_class_wide_safety(safety, target_name=target['gene_symbol'] or target['official_name'])
+    safety['class_wide_safety'] = signals
+    report(82, f"Safety data: {safety['summary']['drugs_with_adverse_event_data']} "
+               f"with AE data, {signals['total_reaction_reports']:,} total reaction reports")
+    return safety
+
+
+def _features(approvals, companies, safety):
+    completed = ['Target resolution', 'Genetic validation', 'Drug discovery', 'Clinical trials']
+    pending = []
+    current = 'Phase 1'
+    for name, data, phase in (
+        ('Regulatory status', approvals, 2),
+        ('Company analysis', companies, 2),
+        ('Safety profiling', safety, 3),
+    ):
+        if data:
+            completed.append(name)
+            current = 'Phase 3 (Complete)' if phase == 3 else 'Phase 2'
+        else:
+            pending.append(f"{name} (Phase {phase})")
+    return dict(current=current, completed=completed, pending=pending)
 
 
 def get_target_landscape_analysis(
     target_name: str = None,
     gene_symbol: str = None,
     include_genetic_validation: bool = True,
-    include_company_positioning: bool = True,  # Phase 2 (enabled by default - provides regulatory + company data)
-    include_safety_analysis: bool = True,  # Phase 3 (enabled by default - provides valuable FAERS data)
+    include_company_positioning: bool = True,
+    include_safety_analysis: bool = True,
     max_drugs: int = None,
     max_trials_per_drug: int = None,
     progress_callback=None,
-    mcp_funcs: Dict[str, Any] = None
+    mcp_funcs: Dict[str, Any] = None,
 ) -> Dict[str, Any]:
-    """
-    Analyze competitive landscape for a biological target.
-
-    Phases:
-    - Phase 1 (always): Target resolution, genetic validation, drug/trial discovery
-    - Phase 2 (optional): FDA/EMA regulatory status + company analysis
-    - Phase 3 (optional): Safety profiling (FAERS adverse events)
-
-    Args:
-        target_name: Common name (e.g., "GLP-1 receptor", "PD-1")
-        gene_symbol: Gene symbol (e.g., "GLP1R", "PDCD1")
-        include_genetic_validation: Get genetic evidence (default: True)
-        include_company_positioning: Enable Phase 2 - regulatory + companies (default: False)
-        include_safety_analysis: Enable Phase 3 - safety profiling (default: False)
-        max_drugs: Max drugs to analyze (default: None = all)
-        max_trials_per_drug: Max trials per drug (default: None = all)
-        progress_callback: Optional callback(percent, message)
-
-    Returns:
-        dict with target_summary, genetic_validation, competitive_landscape, etc.
-    """
-
+    """Resolve a target and report active drugs and associated trials."""
     if not target_name and not gene_symbol:
         raise ValueError("Must provide either target_name or gene_symbol")
-
-    # BioClaw: auto-init MCP functions via McpClient if not injected
-    if not mcp_funcs:
-        _clients = {}
-        mcp_funcs = {}
-        _server_map = {
-            'opentargets': ('opentargets_info', {
-                'opentargets_search': {'method': 'search_targets'},
-                'opentargets_get_target': {'method': 'get_target_details'},
-                'opentargets_get_associations': {'method': 'get_target_disease_associations'},
-            }),
-            'drugbank': ('drugbank_info', {
-                'drugbank_search_by_target': {'method': 'search_by_target'},
-                'drugbank_get_drug': {'method': 'get_drug_details'},
-                'drugbank_search_by_indication': {'method': 'search_by_indication'},
-            }),
-            'ctgov': ('ct_gov_studies', {
-                'ctgov_search': {'method': 'search'},
-                'ctgov_get_study': {'method': 'get'},
-            }),
-            'fda': ('fda_info', {
-                'fda_lookup': {'method': 'lookup_drug'},
-            }),
-            'ema': ('ema_info', {
-                'ema_search': {'method': 'search_medicines'},
-            }),
+    report = progress_callback or (lambda percent, message: None)
+    with ExitStack() as stack:
+        tools = mcp_funcs or _connect(stack)
+        search = tools.get('opentargets_search')
+        if not search:
+            return {'error': 'Open Targets search function not available'}
+        report(0, "Starting target landscape analysis...")
+        report(5, "Resolving target identity via Open Targets...")
+        identity = resolve_target_identity(search, target_name=target_name, gene_symbol=gene_symbol)
+        if 'error' in identity:
+            return {'error': identity['error']}
+        gene, name = identity['gene_symbol'], identity['official_name']
+        identifier = identity['ensembl_id']
+        report(10, f"Target resolved: {gene} ({name})")
+        report(12, "Assessing druggability...")
+        target = {
+            'official_name': name, 'gene_symbol': gene, 'ensembl_id': identifier,
+            'uniprot_id': identity.get('uniprot_id'), 'target_class': identity['target_class'],
+            'druggability_assessment': get_druggability_assessment(tools.get('opentargets_get_target'), identifier),
         }
-        for srv_name, (tool_name, funcs) in _server_map.items():
-            try:
-                client = McpClient(srv_name)
-                client.connect()
-                _clients[srv_name] = client
-                for func_key, defaults in funcs.items():
-                    def make_fn(c, t, d):
-                        def fn(**kw):
-                            merged = {**d, **kw}
-                            return c.call(t, **merged)
-                        return fn
-                    mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
-            except Exception:
-                pass
-        print(f"  BioClaw MCP: {len(mcp_funcs)} functions loaded")
+        validation = None
+        if include_genetic_validation:
+            report(15, "Analyzing genetic validation...")
+            validation = get_genetic_validation(tools.get('opentargets_get_associations'), identifier, top_n=5)
+            report(20, f"Genetic validation score: {validation['overall_score']}")
 
-    search_targets = mcp_funcs.get('opentargets_search')
-    get_target_details = mcp_funcs.get('opentargets_get_target')
-    get_target_disease_associations = mcp_funcs.get('opentargets_get_associations')
-    search_by_target = mcp_funcs.get('drugbank_search_by_target')
-    get_drug_details = mcp_funcs.get('drugbank_get_drug')
-    search_by_indication = mcp_funcs.get('drugbank_search_by_indication')
-    search_ctgov = mcp_funcs.get('ctgov_search')
-    get_study = mcp_funcs.get('ctgov_get_study')
-    fda_lookup = mcp_funcs.get('fda_lookup')
-    ema_search = mcp_funcs.get('ema_search')
+        discovery = _discover(tools, target, validation, 1000 if max_drugs is None else max_drugs, report)
+        if 'error' in discovery:
+            return {'error': discovery['error']}
+        drugs = discovery['drugs']
+        report(45, f"Searching clinical trials for {len(drugs)} drugs...")
+        trials = aggregate_trials_by_drug(
+            tools.get('ctgov_search'), drugs,
+            max_trials_per_drug=1000 if max_trials_per_drug is None else max_trials_per_drug,
+        )
+        total = trials['summary']['total_trials']
+        by_drug = trials['trials_by_drug']
+        phases = trials['phase_distribution']
+        report(75, f"Found {total} total trials")
+        intelligence = generate_trial_intelligence_summary(by_drug, phases, total)
+        approvals = companies = None
+        if include_company_positioning:
+            approvals, companies = _company_report(tools, drugs, by_drug, report)
+        safety = _safety_report(tools, drugs, target, report) if include_safety_analysis else None
 
-    if not search_targets:
-        return {'error': 'Open Targets search function not available'}
-
-    # Set defaults for None values
-    if max_drugs is None:
-        max_drugs = 1000  # High limit to get all drugs
-    if max_trials_per_drug is None:
-        max_trials_per_drug = 1000  # High limit to get all trials
-
-    if progress_callback:
-        progress_callback(0, "Starting target landscape analysis...")
-
-    # Step 1: Resolve target identity
-    if progress_callback:
-        progress_callback(5, "Resolving target identity via Open Targets...")
-
-    target_identity = resolve_target_identity(
-        search_targets,
-        target_name=target_name,
-        gene_symbol=gene_symbol
+    report(86, "Building competitive landscape summary...")
+    summary = discovery['summary']
+    summary.update(
+        total_trials=total, drugs_with_trials=trials['summary']['drugs_with_trials'],
+        fda_approved=approvals['summary']['fda_approved'] if approvals else 0,
+        ema_approved=approvals['summary']['ema_approved'] if approvals else 0,
+        total_companies=companies['summary']['total_companies'] if companies else 0,
+        drugs_with_safety_data=safety['summary']['drugs_with_adverse_event_data'] if safety else 0,
+        drugs_with_boxed_warnings=safety['summary']['drugs_with_boxed_warnings'] if safety else 0,
     )
-
-    if 'error' in target_identity:
-        return {'error': target_identity['error']}
-
-    resolved_gene = target_identity['gene_symbol']
-    resolved_name = target_identity['official_name']
-    ensembl_id = target_identity['ensembl_id']
-
-    if progress_callback:
-        progress_callback(10, f"Target resolved: {resolved_gene} ({resolved_name})")
-
-    # Step 2: Get druggability assessment
-    if progress_callback:
-        progress_callback(12, "Assessing druggability...")
-
-    druggability = get_druggability_assessment(get_target_details, ensembl_id)
-
-    target_summary = {
-        'official_name': resolved_name,
-        'gene_symbol': resolved_gene,
-        'ensembl_id': ensembl_id,
-        'uniprot_id': target_identity.get('uniprot_id'),
-        'target_class': target_identity['target_class'],
-        'druggability_assessment': druggability
+    landscape = {
+        'summary': summary, 'drugs': drugs, 'phase_distribution': get_phase_distribution_summary(phases),
+        'trials_by_drug': by_drug, 'trial_intelligence': intelligence,
     }
-
-    # Step 3: Genetic validation
-    genetic_validation = None
-    if include_genetic_validation:
-        if progress_callback:
-            progress_callback(15, "Analyzing genetic validation...")
-
-        genetic_validation = get_genetic_validation(get_target_disease_associations, ensembl_id, top_n=5)
-
-        if progress_callback:
-            progress_callback(20, f"Genetic validation score: {genetic_validation['overall_score']}")
-
-    # Step 4: Drug discovery (hybrid approach with 3-tier fallback)
-    if progress_callback:
-        progress_callback(25, f"Searching for drugs targeting {resolved_gene}...")
-
-    # Extract key indications from genetic validation for fallback search
-    key_indications = []
-    if genetic_validation and genetic_validation['key_associations']:
-        key_indications = [assoc['disease'] for assoc in genetic_validation['key_associations'][:3]]
-
-    # Use hybrid search: DrugBank → Open Targets → ClinicalTrials.gov
-    drugs_search = search_drugs_hybrid(
-        # DrugBank functions
-        drugbank_search_by_target=search_by_target,
-        drugbank_get_drug_details=get_drug_details,
-        drugbank_search_by_indication=search_by_indication,
-        # Open Targets functions
-        opentargets_get_target_details=get_target_details,
-        # ClinicalTrials.gov functions
-        ctgov_search=search_ctgov,
-        ctgov_get_study=get_study,
-        # Target info
-        gene_symbol=resolved_gene,
-        target_name=resolved_name,
-        target_id=ensembl_id,  # Ensembl ID for Open Targets
-        key_indications=key_indications,
-        max_drugs=max_drugs
+    report(88, "Generating radial chart visualization data...")
+    chart = generate_radial_chart_data(drugs=discovery['active'], trials_by_drug=by_drug)
+    report(90, "Generating visualization...")
+    visual = generate_ascii_visualization(
+        target_summary=target, genetic_validation=validation, competitive_landscape=landscape,
+        company_analysis=companies, safety_analysis=safety,
     )
-
-    if 'error' in drugs_search:
-        return {'error': drugs_search['error']}
-
-    tier = drugs_search.get('tier', None)
-    source = drugs_search.get('source', 'unknown')
-    strategy_used = drugs_search.get('strategy', 'unknown')
-
-    if progress_callback:
-        progress_callback(30, f"Found {drugs_search['total']} drugs (strategy: {strategy_used})")
-
-    # Step 5: Get drug details
-    # For DrugBank (tier 1), fetch full details from DrugBank
-    # For Open Targets/ClinicalTrials.gov (tier 2-3), use data as-is
-    if source == 'drugbank':
-        if progress_callback:
-            progress_callback(35, "Fetching detailed drug information...")
-
-        drugs_with_details = get_drug_details_batch(
-            get_drug_details,
-            drugs_search['drugs'],
-            max_details=max_drugs,  # Use the max_drugs parameter from function args
-            target_gene=resolved_gene,  # Enable classification with primary target
-            target_name=resolved_name,  # Provide target name for mechanism classification
-            classify=True  # Enable modality, mechanism, and selectivity classification
-        )
-    else:
-        if progress_callback:
-            if source == 'open_targets':
-                progress_callback(35, "Processing Open Targets drug data...")
-            else:
-                progress_callback(35, "Processing trial-derived drug data...")
-        # Open Targets and ClinicalTrials.gov drugs already have basic info
-        drugs_with_details = drugs_search['drugs']
-
-    if progress_callback:
-        progress_callback(40, f"Retrieved details for {len(drugs_with_details)} drugs")
-
-    # Step 6: Filter to active drugs only (exclude withdrawn/illicit/nutraceutical/vet)
-    filtering_result = filter_active_drugs(drugs_with_details)
-    drugs_active = filtering_result['active_drugs']
-    excluded_counts = filtering_result['excluded_counts']
-
-    if progress_callback:
-        total_excluded = filtering_result['total_excluded']
-        progress_callback(42, f"Filtered to {len(drugs_active)} active drugs (excluded {total_excluded}: "
-                              f"{excluded_counts['withdrawn']} withdrawn, {excluded_counts['illicit']} illicit, "
-                              f"{excluded_counts['nutraceutical']} nutraceutical, {excluded_counts['vet_only']} vet-only)")
-
-    # Step 6b: Deduplicate drugs across sources (cross-tier matching)
-    if progress_callback:
-        progress_callback(43, "Deduplicating drugs across data sources...")
-
-    drugs_deduplicated = deduplicate_drugs(drugs_active, threshold=0.85)
-    num_duplicates = len(drugs_active) - len(drugs_deduplicated)
-
-    if progress_callback:
-        if num_duplicates > 0:
-            progress_callback(44, f"Deduplicated {num_duplicates} duplicate drugs, {len(drugs_deduplicated)} unique drugs remain")
-        else:
-            progress_callback(44, f"No duplicates found, {len(drugs_deduplicated)} unique drugs")
-
-    # Step 6c: Add data quality indicators
-    if progress_callback:
-        progress_callback(45, "Calculating data quality metrics...")
-
-    drugs_with_quality = add_data_quality_indicators(drugs_deduplicated)
-
-    # Step 7: Classify drugs by status
-    classified_drugs = classify_drugs_by_status(drugs_with_quality)
-    drug_summary = summarize_drug_discovery(classified_drugs, len(drugs_with_quality))
-
-    # Step 8: Search clinical trials
-    if progress_callback:
-        progress_callback(45, f"Searching clinical trials for {len(drugs_with_quality)} drugs...")
-
-    trials_data = aggregate_trials_by_drug(
-        search_ctgov,
-        drugs_with_quality,  # Use deduplicated drugs with quality metrics
-        max_trials_per_drug=max_trials_per_drug
-    )
-
-    if progress_callback:
-        progress_callback(75, f"Found {trials_data['summary']['total_trials']} total trials")
-
-    # Generate trial intelligence summary
-    trial_intelligence = generate_trial_intelligence_summary(
-        trials_data['trials_by_drug'],
-        trials_data['phase_distribution'],
-        trials_data['summary']['total_trials']
-    )
-
-    # Step 9: Get regulatory status (Phase 2)
-    regulatory_status = None
-    if include_company_positioning:  # Uses same flag as company analysis
-        if progress_callback:
-            progress_callback(77, "Checking FDA/EMA approval status...")
-
-        regulatory_status = get_regulatory_status_batch(
-            fda_lookup,
-            ema_search,
-            drugs_with_quality,  # Use deduplicated drugs with quality metrics
-            include_fda=True,
-            include_ema=True
-        )
-
-        if progress_callback:
-            progress_callback(78, f"Found {regulatory_status['summary']['fda_approved']} FDA approved, "
-                                   f"{regulatory_status['summary']['ema_approved']} EMA approved")
-
-    # Step 10: Company analysis (Phase 2)
-    company_analysis = None
-    if include_company_positioning:
-        if progress_callback:
-            progress_callback(79, "Aggregating drugs by company...")
-
-        company_analysis = aggregate_by_company(
-            drugs_with_quality,  # Use deduplicated drugs with quality metrics
-            regulatory_batch=regulatory_status,
-            trials_by_drug=trials_data['trials_by_drug'],
-            get_study_func=get_study
-        )
-
-        if progress_callback:
-            progress_callback(80, f"Found {company_analysis['summary']['total_companies']} companies")
-
-    # Step 11: Safety profiling (Phase 3)
-    safety_analysis = None
-    if include_safety_analysis:
-        if progress_callback:
-            progress_callback(81, "Analyzing safety profiles (FAERS adverse events)...")
-
-        safety_analysis = get_safety_profile_batch(
-            fda_lookup,
-            drugs_with_quality,  # Use deduplicated drugs with quality metrics
-            include_adverse_events=True,
-            include_warnings=True
-        )
-
-        # Aggregate class-wide safety signals
-        class_wide_safety = aggregate_class_wide_safety(
-            safety_analysis,
-            target_name=target_identity.get('gene_symbol') or target_identity.get('official_name', 'this target')
-        )
-        safety_analysis['class_wide_safety'] = class_wide_safety
-
-        if progress_callback:
-            progress_callback(82, f"Safety data: {safety_analysis['summary']['drugs_with_adverse_event_data']} "
-                                   f"with AE data, {class_wide_safety['total_reaction_reports']:,} total reaction reports")
-
-    # Step 11: Build competitive landscape
-    if progress_callback:
-        progress_callback(86, "Building competitive landscape summary...")
-
-    # Calculate data quality statistics
-    high_quality = sum(1 for d in drugs_with_quality if d.get('data_quality', {}).get('confidence_score', 0) >= 0.85)
-    medium_quality = sum(1 for d in drugs_with_quality if 0.70 <= d.get('data_quality', {}).get('confidence_score', 0) < 0.85)
-    low_quality = sum(1 for d in drugs_with_quality if d.get('data_quality', {}).get('confidence_score', 0) < 0.70)
-    deduplicated_count = sum(1 for d in drugs_with_quality if d.get('data_quality', {}).get('is_deduplicated', False))
-    avg_confidence = sum(d.get('data_quality', {}).get('confidence_score', 0) for d in drugs_with_quality) / len(drugs_with_quality) if drugs_with_quality else 0
-
-    competitive_landscape = {
-        'summary': {
-            'total_drugs_found': len(drugs_with_details),  # Total before filtering
-            'total_drugs': len(drugs_with_quality),  # Active drugs after filtering and deduplication
-            'drugs_excluded': filtering_result['total_excluded'],
-            'excluded_breakdown': excluded_counts,
-            'approved': drug_summary['by_status']['approved'],
-            'investigational': drug_summary['by_status']['investigational'],
-            'experimental': drug_summary['by_status']['experimental'],
-            'total_trials': trials_data['summary']['total_trials'],
-            'drugs_with_trials': trials_data['summary']['drugs_with_trials'],
-            # Phase 2 additions
-            'fda_approved': regulatory_status['summary']['fda_approved'] if regulatory_status else 0,
-            'ema_approved': regulatory_status['summary']['ema_approved'] if regulatory_status else 0,
-            'total_companies': company_analysis['summary']['total_companies'] if company_analysis else 0,
-            # Phase 3 additions
-            'drugs_with_safety_data': safety_analysis['summary']['drugs_with_adverse_event_data'] if safety_analysis else 0,
-            'drugs_with_boxed_warnings': safety_analysis['summary']['drugs_with_boxed_warnings'] if safety_analysis else 0,
-            # Drug discovery metadata (hybrid source tracking)
-            'drug_discovery_source': source,  # 'drugbank', 'open_targets', or 'clinicaltrials_gov'
-            'drug_discovery_tier': tier,  # 1, 2, 3, or None
-            'drug_discovery_strategy': strategy_used,
-            # Data quality metrics
-            'duplicates_removed': num_duplicates,
-            'high_quality_drugs': high_quality,
-            'medium_quality_drugs': medium_quality,
-            'low_quality_drugs': low_quality,
-            'deduplicated_drugs': deduplicated_count,
-            'avg_confidence_score': round(avg_confidence, 2)
-        },
-        'drugs': drugs_with_quality,  # Return deduplicated drugs with quality metrics
-        'phase_distribution': get_phase_distribution_summary(trials_data['phase_distribution']),
-        'trials_by_drug': trials_data['trials_by_drug'],
-        'trial_intelligence': trial_intelligence  # Add intelligence summary
-    }
-
-    # Step 12b: Generate radial chart data (Phase B)
-    if progress_callback:
-        progress_callback(88, "Generating radial chart visualization data...")
-
-    radial_chart = generate_radial_chart_data(
-        drugs=drugs_active,
-        trials_by_drug=trials_data['trials_by_drug']
-    )
-
-    # Step 13: Determine current phase based on features enabled
-    if safety_analysis:
-        current_phase = 'Phase 3 (Complete)'
-    elif regulatory_status or company_analysis:
-        current_phase = 'Phase 2'
-    else:
-        current_phase = 'Phase 1'
-
-    completed_features = [
-        'Target resolution',
-        'Genetic validation',
-        'Drug discovery',
-        'Clinical trials'
-    ]
-    if regulatory_status:
-        completed_features.append('Regulatory status')
-    if company_analysis:
-        completed_features.append('Company analysis')
-    if safety_analysis:
-        completed_features.append('Safety profiling')
-
-    pending_features = []
-    if not regulatory_status or not company_analysis:
-        if not regulatory_status:
-            pending_features.append('Regulatory status (Phase 2)')
-        if not company_analysis:
-            pending_features.append('Company analysis (Phase 2)')
-    if not safety_analysis:
-        pending_features.append('Safety profiling (Phase 3)')
-
-    phase_implementation = {
-        'current': current_phase,
-        'completed': completed_features,
-        'pending': pending_features
-    }
-
-    # Step 14: Generate visualization
-    if progress_callback:
-        progress_callback(90, "Generating visualization...")
-
-    visualization = generate_ascii_visualization(
-        target_summary=target_summary,
-        genetic_validation=genetic_validation,
-        competitive_landscape=competitive_landscape,
-        company_analysis=company_analysis,
-        safety_analysis=safety_analysis
-    )
-
-    if progress_callback:
-        progress_callback(100, "Analysis complete!")
-
+    report(100, "Analysis complete!")
     return {
         'query_parameters': {
-            'target_name': target_name,
-            'gene_symbol': gene_symbol,
-            'resolved_gene': resolved_gene,
-            'resolved_name': resolved_name
+            'target_name': target_name, 'gene_symbol': gene_symbol,
+            'resolved_gene': gene, 'resolved_name': name,
         },
-        'target_summary': target_summary,
-        'genetic_validation': genetic_validation,
-        'competitive_landscape': competitive_landscape,
-        'regulatory_status': regulatory_status,
-        'company_analysis': company_analysis,
-        'safety_analysis': safety_analysis,
-        'visualization': visualization,
-        'phase_implementation': phase_implementation,
-        'radial_chart': radial_chart  # Phase B: Radial chart data for frontend
+        'target_summary': target, 'genetic_validation': validation,
+        'competitive_landscape': landscape, 'regulatory_status': approvals,
+        'company_analysis': companies, 'safety_analysis': safety,
+        'visualization': visual, 'phase_implementation': _features(approvals, companies, safety),
+        'radial_chart': chart,
     }
 
 

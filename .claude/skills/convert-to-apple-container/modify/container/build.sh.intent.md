@@ -1,17 +1,3 @@
-# Intent: container/build.sh modifications
+# Apple Container build
 
-## What changed
-Changed the default container runtime from `docker` to `container` (Apple Container CLI).
-
-## Key sections
-- `CONTAINER_RUNTIME` default: `docker` → `container`
-- All build/run commands use `${CONTAINER_RUNTIME}` variable (unchanged)
-
-## Invariants
-- The `CONTAINER_RUNTIME` environment variable override still works
-- IMAGE_NAME and TAG logic unchanged
-- Build and test echo commands unchanged
-
-## Must-keep
-- The `CONTAINER_RUNTIME` env var override pattern
-- The test command echo at the end
+Use `container` as the default when `CONTAINER_RUNTIME` is unset or empty. Keep runtime overrides, image tagging and the printed smoke test.

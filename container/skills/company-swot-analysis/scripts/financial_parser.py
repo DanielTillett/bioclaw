@@ -6,6 +6,7 @@ This module provides functions for:
 - XBRL parsing (units, contexts, segment revenue)
 """
 
+from collections import Counter
 import json
 import re
 import urllib.request
@@ -99,61 +100,23 @@ def get_historical_exchange_rate(currency: str, date: str | None = None, *, stri
 # ============================================================================
 
 def parse_xbrl_units(xml_root) -> dict[str, str]:
-    """Parse XBRL units to detect currency.
-
-    Args:
-        xml_root: Parsed XML ElementTree root
-
-    Returns:
-        dict: unit_id -> currency_code (e.g., {'usd': 'USD', 'iso4217_DKK': 'DKK'})
-    """
+    ns = '{http://www.xbrl.org/2003/instance}'
     units = {}
-
-    for unit in xml_root.findall('.//{http://www.xbrl.org/2003/instance}unit'):
-        unit_id = unit.get('id')
-        if not unit_id:
-            continue
-
-        # Look for measure element (e.g., <measure>iso4217:DKK</measure>)
-        measure = unit.find('{http://www.xbrl.org/2003/instance}measure')
-        if measure is not None and measure.text:
-            measure_text = measure.text.strip()
-            # Extract currency from iso4217:XXX format
-            if 'iso4217' in measure_text.lower():
-                currency = measure_text.split(':')[-1].upper()
-                units[unit_id] = currency
-            elif measure_text.upper() in CURRENCY_TO_USD:
-                units[unit_id] = measure_text.upper()
-
+    for unit in xml_root.iterfind('.//' + ns + 'unit'):
+        key = unit.get('id')
+        measure = (unit.findtext(ns + 'measure') or '').strip().upper()
+        if key and ('ISO4217' in measure or measure in CURRENCY_TO_USD):
+            units[key] = measure.split(':')[-1]
     return units
 
 
 def detect_reporting_currency(xml_root) -> str:
-    """Detect the primary reporting currency from XBRL.
-
-    Counts facts by currency unit to find the dominant reporting currency.
-
-    Args:
-        xml_root: Parsed XML ElementTree root
-
-    Returns:
-        str: Currency code (e.g., 'USD', 'DKK', 'EUR')
-    """
-    units = parse_xbrl_units(xml_root)
-
-    # Count facts by currency to find the dominant one
-    currency_counts = {}
-    for unit_id, currency in units.items():
-        # Count how many facts reference this unit
-        for elem in xml_root.iter():
-            if elem.get('unitRef') == unit_id:
-                currency_counts[currency] = currency_counts.get(currency, 0) + 1
-
-    if currency_counts:
-        # Return the most common currency
-        return max(currency_counts, key=currency_counts.get)
-
-    return 'USD'  # Default to USD
+    refs = Counter(elem.get('unitRef') for elem in xml_root.iter())
+    totals = Counter()
+    for key, currency in parse_xbrl_units(xml_root).items():
+        if refs[key]:
+            totals[currency] += refs[key]
+    return max(totals, key=totals.get, default='USD')
 
 
 # ============================================================================
@@ -253,172 +216,76 @@ def normalize_xbrl_geography_name(raw_geography: str) -> str | None:
 
 
 def parse_xbrl_contexts(xml_root) -> dict[str, dict]:
-    """Parse XBRL contexts to extract dimensional information (segment, geography, time).
-
-    Args:
-        xml_root: Parsed XML ElementTree root
-
-    Returns:
-        dict: context_id -> {start_date, end_date, segments_by_axis, geographies_by_axis}
-    """
     contexts = {}
-
-    for context in xml_root.findall('.//{http://www.xbrl.org/2003/instance}context'):
-        context_id = context.get('id')
-
-        # Extract period information
-        period = context.find('{http://www.xbrl.org/2003/instance}period')
-        start_date = None
-        end_date = None
-
-        if period is not None:
-            instant = period.find('{http://www.xbrl.org/2003/instance}instant')
-            if instant is not None:
-                end_date = instant.text
-            else:
-                start_elem = period.find('{http://www.xbrl.org/2003/instance}startDate')
-                end_elem = period.find('{http://www.xbrl.org/2003/instance}endDate')
-                if start_elem is not None:
-                    start_date = start_elem.text
-                if end_elem is not None:
-                    end_date = end_elem.text
-
-        # Extract dimensions (segment, geography)
-        segments_by_axis = {}
-        geographies_by_axis = {}
-
-        entity = context.find('{http://www.xbrl.org/2003/instance}entity')
-        if entity is not None:
-            for member in entity.findall('.//{http://xbrl.org/2006/xbrldi}explicitMember'):
-                dimension_attr = member.get('dimension')
-                member_value = member.text
-
-                if not dimension_attr or not member_value:
-                    continue
-
-                # Extract local name from member value
-                if ':' in member_value:
-                    member_value = member_value.split(':')[1]
-
-                axis_name = dimension_attr.split(':')[-1] if ':' in dimension_attr else dimension_attr
-                dim_lower = dimension_attr.lower()
-
-                # Classify as segment or geography
-                if 'segment' in dim_lower or 'product' in dim_lower or 'business' in dim_lower:
-                    normalized = normalize_xbrl_segment_name(member_value)
-                    if normalized:
-                        segments_by_axis[dimension_attr] = {'segment': normalized, 'axis': axis_name}
-
-                elif ('geograph' in dim_lower or 'region' in dim_lower or 'country' in dim_lower
-                      or 'statement' in dim_lower and 'axis' in dim_lower  # StatementGeographicalAxis
-                      or 'territory' in dim_lower or 'market' in dim_lower):
-                    normalized = normalize_xbrl_geography_name(member_value)
-                    if normalized:
-                        geographies_by_axis[dimension_attr] = normalized
-
-        contexts[context_id] = {
-            'start_date': start_date,
-            'end_date': end_date,
-            'segments_by_axis': segments_by_axis,
-            'geographies_by_axis': geographies_by_axis
+    instance = '{http://www.xbrl.org/2003/instance}'
+    member = '{http://xbrl.org/2006/xbrldi}explicitMember'
+    for context in xml_root.iterfind('.//' + instance + 'context'):
+        period = instance + 'period/' + instance
+        instant = context.find(period + 'instant')
+        if instant is None:
+            start = context.findtext(period + 'startDate') or None
+            end = context.findtext(period + 'endDate') or None
+        else:
+            start, end = None, instant.text
+        segments, regions = {}, {}
+        for item in context.iterfind(instance + 'entity/.//' + member):
+            dimension = item.get('dimension')
+            if not dimension or not item.text:
+                continue
+            axis = dimension.split(':')[-1]
+            kind = dimension.lower()
+            value = item.text.split(':')[-1]
+            if any(word in kind for word in ('segment', 'product', 'business')):
+                name = normalize_xbrl_segment_name(value)
+                if name:
+                    segments[dimension] = {'segment': name, 'axis': axis}
+            elif (any(word in kind for word in ('geograph', 'country', 'region', 'territory', 'market'))
+                  or ('statement' in kind and 'axis' in kind)):
+                name = normalize_xbrl_geography_name(value)
+                if name:
+                    regions[dimension] = name
+        contexts[context.get('id')] = {
+            'start_date': start, 'end_date': end,
+            'segments_by_axis': segments, 'geographies_by_axis': regions,
         }
-
     return contexts
 
 
 def extract_xbrl_segment_revenue(xml_root, contexts: dict) -> list[dict]:
-    """Extract revenue facts with dimensional context from XBRL.
-
-    Args:
-        xml_root: Parsed XML ElementTree root
-        contexts: Parsed context dictionary from parse_xbrl_contexts
-
-    Returns:
-        list: Revenue facts with segment/geography information
-    """
-    facts = []
-
-    # Discover namespaces
-    namespaces_found = {}
+    namespaces = {}
     for elem in xml_root.iter():
-        tag = elem.tag
-        if '}' in tag:
-            ns = tag.split('}')[0].strip('{')
-            if 'us-gaap' in ns:
-                namespaces_found['us-gaap'] = ns
-            elif 'ifrs-full' in ns.lower():
-                namespaces_found['ifrs-full'] = ns
-        if len(namespaces_found) >= 2:
+        ns, separator, _ = elem.tag.partition('}')
+        if not separator:
+            continue
+        if 'us-gaap' in ns:
+            namespaces['us-gaap'] = ns
+        elif 'ifrs-full' in ns.lower():
+            namespaces['ifrs-full'] = ns
+        if len(namespaces) == 2:
             break
 
-    if not namespaces_found:
-        return facts
-
-    revenue_concepts = [
-        'RevenueFromContractWithCustomerExcludingAssessedTax',
-        'Revenues',
-        'SalesRevenueNet',
-        'Revenue'
-    ]
-
-    for concept_name in revenue_concepts:
-        for ns_uri in namespaces_found.values():
-            xpath = f".//{{{ns_uri}}}{concept_name}"
-            for elem in xml_root.findall(xpath):
-                context_ref = elem.get('contextRef')
-
-                if context_ref and elem.text and context_ref in contexts:
-                    try:
-                        value = float(elem.text)
-                        context_info = contexts[context_ref]
-
-                        if not context_info['end_date']:
-                            continue
-
-                        segments_by_axis = context_info.get('segments_by_axis', {})
-                        geographies_by_axis = context_info.get('geographies_by_axis', {})
-
-                        # Extract segment facts
-                        if segments_by_axis:
-                            for axis, seg_info in segments_by_axis.items():
-                                facts.append({
-                                    'concept': concept_name,
-                                    'value': value,
-                                    'start_date': context_info['start_date'],
-                                    'end_date': context_info['end_date'],
-                                    'segment': seg_info['segment'],
-                                    'geography': None,
-                                    'axis': seg_info['axis']
-                                })
-
-                        # Extract geography facts (standalone or combined with segment)
-                        if geographies_by_axis:
-                            for axis, geo_name in geographies_by_axis.items():
-                                facts.append({
-                                    'concept': concept_name,
-                                    'value': value,
-                                    'start_date': context_info['start_date'],
-                                    'end_date': context_info['end_date'],
-                                    'segment': None,
-                                    'geography': geo_name,
-                                    'axis': axis
-                                })
-
-                        # Consolidated (no dimensions)
-                        if not segments_by_axis and not geographies_by_axis:
-                            facts.append({
-                                'concept': concept_name,
-                                'value': value,
-                                'start_date': context_info['start_date'],
-                                'end_date': context_info['end_date'],
-                                'segment': None,
-                                'geography': None,
-                                'axis': None
-                            })
-
-                    except (ValueError, TypeError):
-                        pass
-
+    facts = []
+    for concept in ('RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'Revenue'):
+        for ns in namespaces.values():
+            for elem in xml_root.iterfind('.//' + ns + '}' + concept):
+                ref = elem.get('contextRef')
+                context = contexts.get(ref)
+                if not ref or not context or not context['end_date']:
+                    continue
+                try:
+                    value = float(elem.text)
+                except (ValueError, TypeError):
+                    continue
+                base = dict(concept=concept, value=value, start_date=context['start_date'],
+                            end_date=context['end_date'], segment=None, geography=None, axis=None)
+                segments = context.get('segments_by_axis', {})
+                regions = context.get('geographies_by_axis', {})
+                if not segments and not regions:
+                    facts.append(base)
+                for item in segments.values():
+                    facts.append(dict(base, segment=item['segment'], axis=item['axis']))
+                for axis, region in regions.items():
+                    facts.append(dict(base, geography=region, axis=axis))
     return facts
 
 

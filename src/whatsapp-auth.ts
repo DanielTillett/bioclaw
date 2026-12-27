@@ -1,15 +1,6 @@
-/**
- * WhatsApp Authentication Script
- *
- * Run this during setup to authenticate with WhatsApp.
- * Displays QR code, waits for scan, saves credentials, then exits.
- *
- * Usage: npx tsx src/whatsapp-auth.ts
- */
 import fs from 'fs';
-import pino from 'pino';
-import qrcode from 'qrcode-terminal';
-import readline from 'readline';
+import { createInterface } from 'readline/promises';
+import { parseArgs } from 'util';
 
 import makeWASocket, {
   Browsers,
@@ -18,168 +9,129 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys';
+import pino from 'pino';
+import qrcode from 'qrcode-terminal';
 
-const AUTH_DIR = './store/auth';
-const QR_FILE = './store/qr-data.txt';
-const STATUS_FILE = './store/auth-status.txt';
+const authDir = 'store/auth';
+const qrFile = 'store/qr-data.txt';
+const statusFile = 'store/auth-status.txt';
+const logger = pino({ level: 'warn' });
 
-const logger = pino({
-  level: 'warn', // Quiet logging - only show errors
-});
+function status(value: string): void {
+  fs.writeFileSync(statusFile, value, { mode: 0o600 });
+}
 
-// Check for --pairing-code flag and phone number
-const usePairingCode = process.argv.includes('--pairing-code');
-const phoneArg = process.argv.find((_, i, arr) => arr[i - 1] === '--phone');
-
-function askQuestion(prompt: string): Promise<string> {
-  const rl = readline.createInterface({
+async function phoneNumber(): Promise<string | undefined> {
+  const { values } = parseArgs({
+    options: { 'pairing-code': { type: 'boolean' }, phone: { type: 'string' } },
+  });
+  if (!values['pairing-code']) return;
+  if (values.phone) return values.phone;
+  const terminal = createInterface({
     input: process.stdin,
     output: process.stdout,
   });
-  return new Promise((resolve) => {
-    rl.question(prompt, (answer) => {
-      rl.close();
-      resolve(answer.trim());
-    });
-  });
+  try {
+    const number = await terminal.question(
+      'Enter your phone number with country code, without + or spaces (e.g. 14155551234): ',
+    );
+    return number.trim();
+  } finally {
+    terminal.close();
+  }
 }
 
-async function connectSocket(
-  phoneNumber?: string,
-  isReconnect = false,
-): Promise<void> {
-  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+function failure(error: unknown): string {
+  const code = (error as { output?: { statusCode?: number } })?.output
+    ?.statusCode;
+  if (code === DisconnectReason.loggedOut) return 'logged_out';
+  if (code === DisconnectReason.timedOut) return 'qr_timeout';
+  return String(code || 'unknown');
+}
 
-  if (state.creds.registered && !isReconnect) {
-    fs.writeFileSync(STATUS_FILE, 'already_authenticated');
-    console.log('✓ Already authenticated with WhatsApp');
-    console.log(
-      '  To re-authenticate, delete the store/auth folder and run again.',
-    );
-    process.exit(0);
+async function authenticate(): Promise<void> {
+  fs.mkdirSync(authDir, { recursive: true, mode: 0o700 });
+  for (const file of [statusFile, qrFile]) fs.rmSync(file, { force: true });
+  const phone = await phoneNumber();
+  const { state, saveCreds } = await useMultiFileAuthState(authDir);
+  if (state.creds.registered) {
+    status('already_authenticated');
+    console.log('Already authenticated with WhatsApp.');
+    return;
   }
 
-  const { version } = await fetchLatestWaWebVersion({}).catch((err) => {
+  console.log('Starting WhatsApp authentication...');
+  const latest = await fetchLatestWaWebVersion({}).catch(() => {
     logger.warn(
-      { err },
-      'Failed to fetch latest WA Web version, using default',
+      'Could not fetch the WhatsApp Web version. Using the bundled version.',
     );
-    return { version: undefined };
   });
-  const sock = makeWASocket({
-    version,
+  const socket = makeWASocket({
+    autoConnect: false,
+    // WhatsApp asks for a fresh connection to complete pairing.
+    reconnect: ({ statusCode }) =>
+      statusCode === DisconnectReason.restartRequired ? 0 : false,
+    ...(latest && { version: latest.version }),
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, logger),
     },
-    printQRInTerminal: false,
-    logger,
     browser: Browsers.macOS('Chrome'),
+    logger,
   });
 
-  if (usePairingCode && phoneNumber && !state.creds.me) {
-    // Request pairing code after a short delay for connection to initialize
-    // Only on first connect (not reconnect after 515)
-    setTimeout(async () => {
+  socket.ev.on('creds.update', saveCreds);
+  socket.ev.on('connection.update', ({ qr }) => {
+    if (!qr) return;
+    fs.writeFileSync(qrFile, qr, { mode: 0o600 });
+    if (!phone) {
+      console.log(
+        'In WhatsApp, open Settings → Linked Devices → Link a Device and scan this code.',
+      );
+      qrcode.generate(qr, { small: true });
+    }
+  });
+
+  let timer: NodeJS.Timeout | undefined;
+  if (phone && !state.creds.me) {
+    // Give the initial connection time to start. Request only once across restarts.
+    timer = setTimeout(async () => {
       try {
-        const code = await sock.requestPairingCode(phoneNumber!);
-        console.log(`\n🔗 Your pairing code: ${code}\n`);
-        console.log('  1. Open WhatsApp on your phone');
-        console.log('  2. Tap Settings → Linked Devices → Link a Device');
-        console.log('  3. Tap "Link with phone number instead"');
-        console.log(`  4. Enter this code: ${code}\n`);
-        fs.writeFileSync(STATUS_FILE, `pairing_code:${code}`);
-      } catch (err: any) {
-        console.error('Failed to request pairing code:', err.message);
-        process.exit(1);
+        const code = await socket.requestPairingCode(phone);
+        status(`pairing_code:${code}`);
+        console.log(
+          'Open Settings → Linked Devices → Link a Device → Link with phone number instead.',
+        );
+        console.log(`Your pairing code: ${code}`);
+      } catch (err) {
+        await socket.destroy(
+          err instanceof Error ? err : new Error('Pairing failed'),
+        );
       }
     }, 3000);
   }
 
-  sock.ev.on('connection.update', (update) => {
-    const { connection, lastDisconnect, qr } = update;
-
-    if (qr) {
-      // Write raw QR data to file so the setup skill can render it
-      fs.writeFileSync(QR_FILE, qr);
-      console.log('Scan this QR code with WhatsApp:\n');
-      console.log('  1. Open WhatsApp on your phone');
-      console.log('  2. Tap Settings → Linked Devices → Link a Device');
-      console.log('  3. Point your camera at the QR code below\n');
-      qrcode.generate(qr, { small: true });
-    }
-
-    if (connection === 'close') {
-      const reason = (lastDisconnect?.error as any)?.output?.statusCode;
-
-      if (reason === DisconnectReason.loggedOut) {
-        fs.writeFileSync(STATUS_FILE, 'failed:logged_out');
-        console.log('\n✗ Logged out. Delete store/auth and try again.');
-        process.exit(1);
-      } else if (reason === DisconnectReason.timedOut) {
-        fs.writeFileSync(STATUS_FILE, 'failed:qr_timeout');
-        console.log('\n✗ QR code timed out. Please try again.');
-        process.exit(1);
-      } else if (reason === 515) {
-        // 515 = stream error, often happens after pairing succeeds but before
-        // registration completes. Reconnect to finish the handshake.
-        console.log('\n⟳ Stream error (515) after pairing — reconnecting...');
-        connectSocket(phoneNumber, true);
-      } else {
-        fs.writeFileSync(STATUS_FILE, `failed:${reason || 'unknown'}`);
-        console.log('\n✗ Connection failed. Please try again.');
-        process.exit(1);
-      }
-    }
-
-    if (connection === 'open') {
-      fs.writeFileSync(STATUS_FILE, 'authenticated');
-      // Clean up QR file now that we're connected
-      try {
-        fs.unlinkSync(QR_FILE);
-      } catch {
-        // Best-effort cleanup; the file may already be gone.
-      }
-      console.log('\n✓ Successfully authenticated with WhatsApp!');
-      console.log('  Credentials saved to store/auth/');
-      console.log('  You can now start the NanoClaw service.\n');
-
-      // Give it a moment to save credentials, then exit
-      setTimeout(() => process.exit(0), 1000);
-    }
-  });
-
-  sock.ev.on('creds.update', saveCreds);
+  try {
+    await socket.connect();
+    await saveCreds();
+  } finally {
+    clearTimeout(timer);
+    await socket.destroy();
+  }
+  fs.rmSync(qrFile, { force: true });
+  status('authenticated');
+  console.log(
+    'Successfully authenticated with WhatsApp. Credentials saved to store/auth/.',
+  );
 }
 
-async function authenticate(): Promise<void> {
-  fs.mkdirSync(AUTH_DIR, { recursive: true });
-
-  // Clean up any stale QR/status files from previous runs
-  try {
-    fs.unlinkSync(QR_FILE);
-  } catch {
-    // Best-effort cleanup; the file may already be gone.
-  }
-  try {
-    fs.unlinkSync(STATUS_FILE);
-  } catch {
-    // Best-effort cleanup; the file may already be gone.
-  }
-
-  let phoneNumber = phoneArg;
-  if (usePairingCode && !phoneNumber) {
-    phoneNumber = await askQuestion(
-      'Enter your phone number (with country code, no + or spaces, e.g. 14155551234): ',
-    );
-  }
-
-  console.log('Starting WhatsApp authentication...\n');
-
-  await connectSocket(phoneNumber);
+try {
+  await authenticate();
+} catch (err) {
+  const reason = failure(err);
+  if (fs.existsSync(authDir)) status(`failed:${reason}`);
+  console.error(
+    `WhatsApp authentication failed (${reason}). Please try again.`,
+  );
+  process.exitCode = 1;
 }
-
-authenticate().catch((err) => {
-  console.error('Authentication failed:', err.message);
-  process.exit(1);
-});

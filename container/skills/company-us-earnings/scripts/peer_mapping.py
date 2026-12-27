@@ -111,103 +111,40 @@ def _local_search_companies_by_sic(sic_code: str, max_results: int = 40, mcp_fun
 
 def get_peers_from_sec_sic(sic_code: str, exclude_ticker: str, max_peers: int = 7,
                            use_broad_search: bool = True, mcp_funcs: dict | None = None) -> list:
-    """Get peer company tickers from SEC using SIC code search.
+    search = (mcp_funcs or {}).get('sec_search_by_sic')
+    exclude = (exclude_ticker or '').upper()
+    peers = {}
 
-    This is the primary method for finding peer companies - uses SEC's official
-    SIC (Standard Industrial Classification) codes which are more reliable than
-    Yahoo Finance's peer suggestions.
+    def collect(code, limit):
+        result = (search(code, max_results=limit) if search else
+                  _local_search_companies_by_sic(code, max_results=limit, mcp_funcs=mcp_funcs))
+        for row in result.get('companies', []):
+            ticker = row.get('ticker')
+            if ticker and ticker.upper() != exclude:
+                peers.setdefault(ticker.upper(), ticker)
 
-    Strategy:
-    1. First search by exact 4-digit SIC code (most specific)
-    2. If use_broad_search=True, also search related SIC codes in the same major group
-       (e.g., for 3845, also search 3841, 3842, etc. in the 384x range)
-    3. Return combined unique peer tickers
-
-    Args:
-        sic_code: 4-digit SIC code (e.g., '2834')
-        exclude_ticker: Main company ticker to exclude
-        max_peers: Maximum number of peer tickers to return
-        use_broad_search: If True, also search related SIC codes for more coverage
-
-    Returns:
-        list: List of peer ticker symbols
-    """
-    exclude_upper = exclude_ticker.upper() if exclude_ticker else None
-    all_peer_tickers = []
-    seen_tickers = set()
-
-    # Search function helper
-    def search_sic(code: str, max_results: int) -> list:
-        if mcp_funcs:
-            sec_sic_search = mcp_funcs.get('sec_search_by_sic')
-            if sec_sic_search:
-                result = sec_sic_search(code, max_results=max_results)
-            else:
-                result = _local_search_companies_by_sic(code, max_results=max_results, mcp_funcs=mcp_funcs)
-        else:
-            result = _local_search_companies_by_sic(code, max_results=max_results, mcp_funcs=mcp_funcs)
-        return result.get('companies', [])
-
-    def add_companies(companies: list):
-        for company in companies:
-            ticker = company.get('ticker')
-            if ticker and ticker.upper() not in seen_tickers and ticker.upper() != exclude_upper:
-                all_peer_tickers.append(ticker)
-                seen_tickers.add(ticker.upper())
-
-    # First: Search by exact 4-digit SIC code
-    companies = search_sic(sic_code, max_results=max_peers * 5)
-    add_companies(companies)
-
-    # Second: If broad search enabled, search related SIC codes in the same 3-digit group
-    # For medical devices: 3841, 3842, 3844, 3845 are all related
+    collect(sic_code, max_peers * 5)
     if use_broad_search and sic_code and len(sic_code) >= 3:
-        sic_3digit = sic_code[:3]  # e.g., '384' from '3845'
-
-        # Search a few related SIC codes (limited to avoid slow API calls)
-        for last_digit in range(10):
-            related_sic = f"{sic_3digit}{last_digit}"
-            if related_sic != sic_code:
-                companies = search_sic(related_sic, max_results=30)
-                add_companies(companies)
-                # Stop after collecting enough candidates
-                if len(all_peer_tickers) >= max_peers * 2:
+        for digit in range(10):
+            related = sic_code[:3] + str(digit)
+            if related != sic_code:
+                collect(related, 30)
+                if len(peers) >= max_peers * 2:
                     break
-
-    # Return up to max_peers (but typically we'll filter by market cap later)
-    return all_peer_tickers[:max_peers]
+    return list(peers.values())[:max_peers]
 
 
 def get_company_sic(ticker: str, mcp_funcs: dict | None = None) -> dict:
-    """Get SIC code and industry description for a company from SEC EDGAR.
-
-    Args:
-        ticker: Stock ticker symbol (e.g., 'ABT', 'JNJ')
-        mcp_funcs: Dictionary of MCP functions
-
-    Returns:
-        dict: {
-            'sic': str (e.g., '2834'),
-            'sic_description': str (e.g., 'Pharmaceutical Preparations'),
-            'company_name': str
-        }
-    """
+    empty = {'sic': None, 'sic_description': None, 'company_name': None}
     try:
-        if not mcp_funcs:
-            return {'sic': None, 'sic_description': None, 'company_name': None, 'error': 'mcp_funcs required'}
-
-        get_submissions = mcp_funcs.get('sec_get_filing')
-        if not get_submissions:
-            return {'sic': None, 'sic_description': None, 'company_name': None, 'error': 'sec_get_filing not available'}
-
-        submissions = get_submissions(cik_or_ticker=ticker.upper())
-        return {
-            'sic': submissions.get('sic'),
-            'sic_description': submissions.get('sicDescription'),
-            'company_name': submissions.get('name'),
-        }
-    except LOOKUP_ERRORS as e:
-        return {'sic': None, 'sic_description': None, 'company_name': None, 'error': str(e)}
+        fetch = (mcp_funcs or {}).get('sec_get_filing')
+        if not fetch:
+            return dict(empty, error='sec_get_filing not available' if mcp_funcs else 'mcp_funcs required')
+        company = fetch(cik_or_ticker=ticker.upper())
+        return dict(sic=company.get('sic'), sic_description=company.get('sicDescription'),
+                    company_name=company.get('name'))
+    except LOOKUP_ERRORS as error:
+        return dict(empty, error=str(error))
 
 
 def validate_yahoo_peers(ticker: str, yahoo_peers: list, ticker_sic: str | None = None, mcp_funcs: dict | None = None) -> dict:

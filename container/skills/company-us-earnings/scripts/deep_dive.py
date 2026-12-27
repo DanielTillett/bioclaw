@@ -231,59 +231,20 @@ def search_concept_in_text(text: str, concept: str, context_window: int = 500) -
 
 
 def link_mentions_to_segments(mentions: list, segment_names: list) -> dict:
-    """
-    Map text mentions to segment names from financial data
-
-    Args:
-        mentions: List of concept mentions with context
-        segment_names: List of segment names from XBRL data
-
-    Returns:
-        dict mapping segments to relevant mentions:
-        {
-            'Cardiac Rhythm And Heart Failure': [mention1, mention2],
-            'Unknown': [mention3]  # Mentions not linked to specific segment
-        }
-    """
     if not mentions:
         return {}
-
-    segment_links = defaultdict(list)
-
-    # Create keyword variants for each segment
-    segment_keywords = {}
-    for segment in segment_names:
-        # Split segment name into keywords
-        # E.g., "Cardiac Rhythm And Heart Failure" -> ["cardiac", "rhythm", "heart", "failure"]
-        keywords = [word.lower() for word in re.findall(r'\b\w+\b', segment)
-                   if word.lower() not in ['and', 'or', 'the', 'of', 'in']]
-        segment_keywords[segment] = keywords
-
-    # Link each mention to segments
+    ignore = {'and', 'or', 'the', 'of', 'in'}
+    terms = {name: [word.lower() for word in re.findall(r'\b\w+\b', name) if word.lower() not in ignore]
+             for name in segment_names}
+    links = defaultdict(list)
     for mention in mentions:
-        # Search in context and sentence for segment keywords
-        search_text = (mention['context'] + ' ' + mention['sentence']).lower()
-
-        matched_segment = None
-        max_keyword_matches = 0
-
-        # Find segment with most keyword matches
-        for segment, keywords in segment_keywords.items():
-            # Count how many keywords from this segment appear in the mention context
-            matches = sum(1 for kw in keywords if kw in search_text)
-
-            if matches > max_keyword_matches:
-                max_keyword_matches = matches
-                matched_segment = segment
-
-        # Require at least 2 keyword matches for confident linking
-        # (or 1 match if segment name is very specific)
-        if max_keyword_matches >= 2 or (max_keyword_matches == 1 and len(segment_keywords.get(matched_segment, [])) <= 2):
-            segment_links[matched_segment].append(mention)
-        else:
-            segment_links['Unknown'].append(mention)
-
-    return dict(segment_links)
+        text = (mention['context'] + ' ' + mention['sentence']).lower()
+        scores = {name: sum(word in text for word in words) for name, words in terms.items()}
+        best = max(scores, key=scores.get, default=None)
+        score = scores.get(best, 0)
+        linked = score >= 2 or (score == 1 and len(terms[best]) <= 2)
+        links[best if linked else 'Unknown'].append(mention)
+    return dict(links)
 
 
 def perform_deep_dive(cik: str, quarters: list, concepts: list, segment_names: list) -> dict:

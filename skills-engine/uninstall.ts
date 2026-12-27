@@ -2,230 +2,115 @@ import { execFileSync, execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
-import { clearBackup, createBackup, restoreBackup } from './backup.js';
-import { BASE_DIR } from './constants.js';
-import { acquireLock } from './lock.js';
+import { withBackup } from './backup.js';
+import { message, projectPath } from './fs-utils.js';
+import { withLock } from './lock.js';
+import { readManifest } from './manifest.js';
 import { loadPathRemap, resolvePathRemap } from './path-remap.js';
-import { computeFileHash, readState, writeState } from './state.js';
-import { findSkillDir, replaySkills } from './replay.js';
-import type { UninstallResult } from './types.js';
+import { findSkillDir, replayPlans, type ReplayPlan } from './replay.js';
+import { backupFiles, planFiles, resetFiles } from './skill-files.js';
+import { readState, refreshHashes, trackedFiles, writeState } from './state.js';
+import { structuredFiles } from './structured.js';
+import type { AppliedSkill, UninstallResult } from './types.js';
 
-export async function uninstallSkill(
-  skillName: string,
-): Promise<UninstallResult> {
-  const projectRoot = process.cwd();
-  const state = readState();
+function runTests(skills: AppliedSkill[]) {
+  const results: Record<string, boolean> = {};
+  for (const { name, structured_outcomes } of skills) {
+    const test = structured_outcomes?.test;
+    if (!test) continue;
+    try {
+      execSync(test as string, { stdio: 'pipe', timeout: 120_000 });
+      results[name] = true;
+    } catch {
+      results[name] = false;
+    }
+  }
+  return results;
+}
 
-  // 1. Block after rebase — skills are baked into base
-  if (state.rebased_at) {
-    return {
-      success: false,
-      skill: skillName,
-      error:
+export async function uninstallSkill(skill: string): Promise<UninstallResult> {
+  const fail = (error: string): UninstallResult => ({
+    success: false,
+    skill,
+    error,
+  });
+  return withLock<UninstallResult>(async () => {
+    const root = process.cwd();
+    const state = readState();
+    if (state.rebased_at)
+      return fail(
         'Cannot uninstall individual skills after rebase. The base includes all skill modifications. To remove a skill, start from a clean core and re-apply the skills you want.',
-    };
-  }
-
-  // 2. Verify skill exists
-  const skillEntry = state.applied_skills.find((s) => s.name === skillName);
-  if (!skillEntry) {
-    return {
-      success: false,
-      skill: skillName,
-      error: `Skill "${skillName}" is not applied.`,
-    };
-  }
-
-  // 3. Check for custom patch — warn but don't block
-  if (skillEntry.custom_patch) {
-    return {
-      success: false,
-      skill: skillName,
-      customPatchWarning: `Skill "${skillName}" has a custom patch (${skillEntry.custom_patch_description ?? 'no description'}). Uninstalling will lose these customizations. Re-run with confirmation to proceed.`,
-    };
-  }
-
-  // 4. Acquire lock
-  const releaseLock = acquireLock();
-
-  try {
-    // 4. Backup all files touched by any applied skill
-    const allTouchedFiles = new Set<string>();
-    for (const skill of state.applied_skills) {
-      for (const filePath of Object.keys(skill.file_hashes)) {
-        allTouchedFiles.add(filePath);
-      }
-    }
-    if (state.custom_modifications) {
-      for (const mod of state.custom_modifications) {
-        for (const f of mod.files_modified) {
-          allTouchedFiles.add(f);
-        }
-      }
-    }
-
-    const filesToBackup = [...allTouchedFiles].map((f) =>
-      path.join(projectRoot, f),
-    );
-    createBackup(filesToBackup);
-
-    // 5. Build remaining skill list (original order, minus removed)
-    const remainingSkills = state.applied_skills
-      .filter((s) => s.name !== skillName)
-      .map((s) => s.name);
-
-    // 6. Locate all skill dirs
-    const skillDirs: Record<string, string> = {};
-    for (const name of remainingSkills) {
-      const dir = findSkillDir(name, projectRoot);
-      if (!dir) {
-        restoreBackup();
-        clearBackup();
-        return {
-          success: false,
-          skill: skillName,
-          error: `Cannot find skill package for "${name}" in .claude/skills/. All remaining skills must be available for replay.`,
-        };
-      }
-      skillDirs[name] = dir;
-    }
-
-    // 7. Reset files exclusive to the removed skill; replaySkills handles the rest
-    const baseDir = path.join(projectRoot, BASE_DIR);
-    const pathRemap = loadPathRemap();
-
-    const remainingSkillFiles = new Set<string>();
-    for (const skill of state.applied_skills) {
-      if (skill.name === skillName) continue;
-      for (const filePath of Object.keys(skill.file_hashes)) {
-        remainingSkillFiles.add(filePath);
-      }
-    }
-
-    const removedSkillFiles = Object.keys(skillEntry.file_hashes);
-    for (const filePath of removedSkillFiles) {
-      if (remainingSkillFiles.has(filePath)) continue; // replaySkills handles it
-      const resolvedPath = resolvePathRemap(filePath, pathRemap);
-      const currentPath = path.join(projectRoot, resolvedPath);
-      const basePath = path.join(baseDir, resolvedPath);
-
-      if (fs.existsSync(basePath)) {
-        fs.mkdirSync(path.dirname(currentPath), { recursive: true });
-        fs.copyFileSync(basePath, currentPath);
-      } else if (fs.existsSync(currentPath)) {
-        // Add-only file not in base — remove
-        fs.unlinkSync(currentPath);
-      }
-    }
-
-    // 8. Replay remaining skills on clean base
-    const replayResult = await replaySkills({
-      skills: remainingSkills,
-      skillDirs,
-      projectRoot,
-    });
-
-    // 9. Check replay result before proceeding
-    if (!replayResult.success) {
-      restoreBackup();
-      clearBackup();
+      );
+    const removed = state.applied_skills.find((item) => item.name === skill);
+    if (!removed) return fail(`Skill "${skill}" is not applied.`);
+    if (removed.custom_patch) {
       return {
         success: false,
-        skill: skillName,
-        error: `Replay failed: ${replayResult.error}`,
+        skill,
+        customPatchWarning: `Skill "${skill}" has a custom patch (${removed.custom_patch_description ?? 'no description'}). Uninstalling will lose these customizations. Re-run with confirmation to proceed.`,
       };
     }
 
-    // 10. Re-apply standalone custom_modifications
-    if (state.custom_modifications) {
-      for (const mod of state.custom_modifications) {
-        const patchPath = path.join(projectRoot, mod.patch_file);
-        if (fs.existsSync(patchPath)) {
+    try {
+      const remaining = state.applied_skills.filter(
+        (item) => item.name !== skill,
+      );
+      const plans: ReplayPlan[] = [];
+      const remap = loadPathRemap(state);
+      const files = [...trackedFiles(state), ...structuredFiles];
+      for (const { name } of remaining) {
+        const dir = findSkillDir(name, root);
+        if (!dir)
+          return fail(
+            `Cannot find skill package for "${name}" in .claude/skills/. All remaining skills must be available for replay.`,
+          );
+        const plan = planFiles(readManifest(dir), dir, root, remap);
+        plans.push({ name, plan });
+        files.push(...backupFiles(plan));
+      }
+
+      const shared = new Set(
+        remaining.flatMap((item) => Object.keys(item.file_hashes)),
+      );
+      const exclusive = Object.keys(removed.file_hashes)
+        .filter((file) => !shared.has(file))
+        .map((file) => resolvePathRemap(file, remap));
+      return await withBackup<UninstallResult>([...files, ...exclusive], () => {
+        resetFiles(exclusive, root);
+        const replay = replayPlans(plans, root);
+        if (!replay.success) return fail(`Replay failed: ${replay.error}`);
+
+        for (const mod of state.custom_modifications ?? []) {
+          const patch = path.resolve(projectPath(mod.patch_file));
+          if (!fs.existsSync(patch)) continue;
           try {
-            execFileSync('git', ['apply', '--3way', patchPath], {
+            execFileSync('git', ['apply', '--3way', patch], {
               stdio: 'pipe',
-              cwd: projectRoot,
             });
           } catch {
-            // Custom patch failure is non-fatal but noted
+            // Standalone custom patches are best effort.
           }
         }
-      }
+        const replayResults = runTests(remaining);
+        const tests = Object.keys(replayResults);
+        const failed = tests.filter((name) => !replayResults[name]);
+        if (failed.length)
+          return {
+            ...fail(`Tests failed after uninstall: ${failed.join(', ')}`),
+            replayResults,
+          };
+
+        state.applied_skills = remaining;
+        refreshHashes(state);
+        writeState(state);
+        return {
+          success: true,
+          skill,
+          replayResults: tests.length ? replayResults : undefined,
+        };
+      });
+    } catch (err) {
+      return fail(message(err));
     }
-
-    // 11. Run skill tests
-    const replayResults: Record<string, boolean> = {};
-    for (const skill of state.applied_skills) {
-      if (skill.name === skillName) continue;
-      const outcomes = skill.structured_outcomes as
-        | Record<string, unknown>
-        | undefined;
-      if (!outcomes?.test) continue;
-
-      try {
-        execSync(outcomes.test as string, {
-          stdio: 'pipe',
-          cwd: projectRoot,
-          timeout: 120_000,
-        });
-        replayResults[skill.name] = true;
-      } catch {
-        replayResults[skill.name] = false;
-      }
-    }
-
-    // Check for test failures
-    const testFailures = Object.entries(replayResults).filter(
-      ([, passed]) => !passed,
-    );
-    if (testFailures.length > 0) {
-      restoreBackup();
-      clearBackup();
-      return {
-        success: false,
-        skill: skillName,
-        replayResults,
-        error: `Tests failed after uninstall: ${testFailures.map(([n]) => n).join(', ')}`,
-      };
-    }
-
-    // 11. Update state
-    state.applied_skills = state.applied_skills.filter(
-      (s) => s.name !== skillName,
-    );
-
-    // Update file hashes for remaining skills
-    for (const skill of state.applied_skills) {
-      const newHashes: Record<string, string> = {};
-      for (const filePath of Object.keys(skill.file_hashes)) {
-        const absPath = path.join(projectRoot, filePath);
-        if (fs.existsSync(absPath)) {
-          newHashes[filePath] = computeFileHash(absPath);
-        }
-      }
-      skill.file_hashes = newHashes;
-    }
-
-    writeState(state);
-
-    // 12. Cleanup
-    clearBackup();
-
-    return {
-      success: true,
-      skill: skillName,
-      replayResults:
-        Object.keys(replayResults).length > 0 ? replayResults : undefined,
-    };
-  } catch (err) {
-    restoreBackup();
-    clearBackup();
-    return {
-      success: false,
-      skill: skillName,
-      error: err instanceof Error ? err.message : String(err),
-    };
-  } finally {
-    releaseLock();
-  }
+  });
 }

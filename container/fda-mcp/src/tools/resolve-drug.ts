@@ -1,15 +1,8 @@
-/**
- * Drug identity resolution & cross-MCP lookup hub (`resolve_drug`)
- * Ranks exact single-ingredient / exact brand matches above combination products,
- * preserves product-to-identifier relationships, flags ambiguity, and extracts BLA numbers cleanly.
- */
-
 import { z } from 'zod';
-import { BaseTool, CancellationToken } from './base.js';
-import { ToolExecutionResult } from '../types/index.js';
-import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
+import { CancellationToken, checkCancellation } from './base.js';
+import { ApiTool } from './api-tool.js';
+import { FdaApiClient } from '../api/client.js';
 import { getOrangePurpleBookService } from '../services/orange-purple-book/index.js';
-import { errorHandler } from '../errors/index.js';
 import type { FdaResponse } from '../types/fda.js';
 import { createDrugIdentity, formatResolvedDrug, type DrugIdentity } from './resolve-drug-format.js';
 import {
@@ -42,17 +35,10 @@ function collectCandidateValues(identity: DrugIdentity, candidates: CandidatePro
   for (const c of candidates) {
     if (c.application_number) identity.application_numbers.add(c.application_number);
     if (c.sponsor) identity.sponsors.add(c.sponsor);
-    c.brand_names.forEach((v) => identity.brand_names.add(v));
-    c.generic_names.forEach((v) => identity.generic_names.add(v));
-    c.active_ingredients.forEach((v) => identity.active_ingredients.add(v));
-    c.dosage_forms.forEach((v) => identity.dosage_forms.add(v));
-    c.routes.forEach((v) => identity.routes.add(v));
-    c.pharm_class_epc.forEach((v) => identity.pharm_class_epc.add(v));
-    c.pharm_class_moa.forEach((v) => identity.pharm_class_moa.add(v));
-    c.unii.forEach((v) => identity.unii.add(v));
-    c.rxcui.forEach((v) => identity.rxcui.add(v));
-    c.spl_set_ids.forEach((v) => identity.spl_set_ids.add(v));
-    c.product_ndcs.forEach((v) => identity.product_ndcs.add(v));
+    for (const key of ['brand_names', 'generic_names', 'active_ingredients', 'dosage_forms', 'routes',
+      'pharm_class_epc', 'pharm_class_moa', 'unii', 'rxcui', 'spl_set_ids', 'product_ndcs'] as const) {
+      for (const value of c[key]) identity[key].add(value);
+    }
   }
 }
 
@@ -146,111 +132,80 @@ function openFdaProvenance(response: FdaResponse | null) {
   };
 }
 
-export class ResolveDrugTool extends BaseTool<ResolveDrugParams> {
-  private apiClient: FdaApiClient;
+export class ResolveDrugTool extends ApiTool<ResolveDrugParams> {
 
   constructor(apiClient?: FdaApiClient) {
     super(
       'resolve_drug',
       'Resolve a drug name or identifier into a canonical identity record (prioritizing exact single-ingredient/brand matches over combination products) with NDA/ANDA/BLA, UNII, RxCUI, SPL Set ID, NDC, and cross-MCP lookup hints for ChEMBL, Open Targets, ClinicalTrials.gov, and PubMed.',
-      ResolveDrugParamsSchema
+      ResolveDrugParamsSchema, apiClient
     );
-    this.apiClient = apiClient ?? getSharedFdaClient();
   }
 
-  protected async execute(
-    params: ResolveDrugParams,
-    requestId: string,
-    cancellationToken?: CancellationToken
-  ): Promise<ToolExecutionResult> {
-    const startTime = Date.now();
+  protected async query(params: ResolveDrugParams, requestId: string, cancellationToken?: CancellationToken) {
+
     const query = params.query;
     const normalizedQuery = query.toUpperCase().replace(/\s+/g, ' ');
 
-    try {
-      if (cancellationToken?.isCancelled) {
-        throw new Error(`Operation cancelled: ${cancellationToken.reason || 'No reason provided'}`);
-      }
+    const [drugsFdaRes, labelRes] = await Promise.allSettled([
+      this.apiClient.search(
+        { method: 'lookup_drug', search_type: 'general', search_term: query, limit: 10 },
+        `${requestId}-drugsfda`,
+        { signal: cancellationToken?.signal }
+      ),
+      this.apiClient.search(
+        { method: 'lookup_drug', search_type: 'label', search_term: query, limit: 5 },
+        `${requestId}-label`,
+        { signal: cancellationToken?.signal }
+      )
+    ]);
 
-      const [drugsFdaRes, labelRes] = await Promise.allSettled([
-        this.apiClient.search(
-          { method: 'lookup_drug', search_type: 'general', search_term: query, limit: 10 },
-          `${requestId}-drugsfda`,
-          { signal: cancellationToken?.signal }
-        ),
-        this.apiClient.search(
-          { method: 'lookup_drug', search_type: 'label', search_term: query, limit: 5 },
-          `${requestId}-label`,
-          { signal: cancellationToken?.signal }
-        )
-      ]);
+    checkCancellation(cancellationToken);
 
-      if (cancellationToken?.isCancelled) {
-        throw new Error(`Operation cancelled: ${cancellationToken.reason || 'No reason provided'}`);
-      }
+    const drugsFda = drugsFdaRes.status === 'fulfilled' ? drugsFdaRes.value : null;
+    const labels = labelRes.status === 'fulfilled' ? labelRes.value : null;
 
-      const drugsFda = drugsFdaRes.status === 'fulfilled' ? drugsFdaRes.value : null;
-      const labels = labelRes.status === 'fulfilled' ? labelRes.value : null;
-
-      // If all requested upstream OpenFDA endpoints failed, return an error instead of false success
-      if (!drugsFda && !labels) {
-        const firstReason =
-          (drugsFdaRes.status === 'rejected' && drugsFdaRes.reason) ||
-          (labelRes.status === 'rejected' && labelRes.reason);
-        throw firstReason instanceof Error ? firstReason : new Error('All OpenFDA drug resolution requests failed');
-      }
-
-      const { primary, others } = selectCandidates(
-        buildCandidates(drugsFda?.results || [], labels?.results || [], normalizedQuery)
-      );
-      const identity = createDrugIdentity();
-      collectCandidateValues(identity, primary);
-
-      const includeLocalBooks = params.include_orange_purple_book !== false;
-      const localBooks = includeLocalBooks
-        ? await collectLocalBookValues(identity, query, normalizedQuery, primary.length === 0)
-        : { orange_book_brands: 0, purple_book_rows: 0 };
-
-      if (cancellationToken?.isCancelled) {
-        throw new Error(`Operation cancelled: ${cancellationToken.reason || 'No reason provided'}`);
-      }
-
-      // Derive BLA numbers from ALL collected application_numbers (not only Purple Book)
-      for (const appNo of identity.application_numbers) {
-        const match = /^BLA(\d+)$/i.exec(appNo.replace(/\s+/g, ''));
-        if (match) {
-          identity.bla_numbers.add(match[1]);
-        }
-      }
-
-      const data = {
-        ...formatResolvedDrug(query, identity, others, ingredientProfiles(primary)),
-        provenance: {
-          retrieved_at: new Date().toISOString(),
-          sources: {
-            drugsfda: openFdaProvenance(drugsFda),
-            label: openFdaProvenance(labels),
-            orange_purple_book: { included: includeLocalBooks, ...localBooks }
-          }
-        }
-      };
-
-      return {
-        success: true,
-        data,
-        metadata: {
-          executionTime: Date.now() - startTime,
-          requestId
-        }
-      };
-    } catch (error) {
-      const fdaError = errorHandler.handleUnexpectedError(error, 'ResolveDrugTool.execute', requestId);
-      const wasCancelled = cancellationToken?.isCancelled || fdaError.code === 'OPERATION_CANCELLED';
-      return {
-        success: false,
-        error: { error: fdaError.message, code: wasCancelled ? 'OPERATION_CANCELLED' : fdaError.code, success: false },
-        metadata: { executionTime: Date.now() - startTime, requestId, cancelled: wasCancelled }
-      };
+    // If all requested upstream OpenFDA endpoints failed, return an error instead of false success
+    if (!drugsFda && !labels) {
+      const firstReason =
+        (drugsFdaRes.status === 'rejected' && drugsFdaRes.reason) ||
+        (labelRes.status === 'rejected' && labelRes.reason);
+      throw firstReason instanceof Error ? firstReason : new Error('All OpenFDA drug resolution requests failed');
     }
+
+    const { primary, others } = selectCandidates(
+      buildCandidates(drugsFda?.results || [], labels?.results || [], normalizedQuery)
+    );
+    const identity = createDrugIdentity();
+    collectCandidateValues(identity, primary);
+
+    const includeLocalBooks = params.include_orange_purple_book !== false;
+    const localBooks = includeLocalBooks
+      ? await collectLocalBookValues(identity, query, normalizedQuery, primary.length === 0)
+      : { orange_book_brands: 0, purple_book_rows: 0 };
+
+    checkCancellation(cancellationToken);
+
+    // Derive BLA numbers from ALL collected application_numbers (not only Purple Book)
+    for (const appNo of identity.application_numbers) {
+      const match = /^BLA(\d+)$/i.exec(appNo.replace(/\s+/g, ''));
+      if (match) {
+        identity.bla_numbers.add(match[1]);
+      }
+    }
+
+    const data = {
+      ...formatResolvedDrug(query, identity, others, ingredientProfiles(primary)),
+      provenance: {
+        retrieved_at: new Date().toISOString(),
+        sources: {
+          drugsfda: openFdaProvenance(drugsFda),
+          label: openFdaProvenance(labels),
+          orange_purple_book: { included: includeLocalBooks, ...localBooks }
+        }
+      }
+    };
+
+    return { data };
   }
 }

@@ -3,104 +3,83 @@ import path from 'path';
 
 import { LOCK_FILE } from './constants.js';
 
-const STALE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
-
 interface LockInfo {
   pid: number;
   timestamp: number;
 }
 
-function getLockPath(): string {
-  return path.join(process.cwd(), LOCK_FILE);
-}
-
-function isStale(lock: LockInfo): boolean {
-  return Date.now() - lock.timestamp > STALE_TIMEOUT_MS;
-}
-
-function isProcessAlive(pid: number): boolean {
+function readLock(file: string): LockInfo | undefined {
   try {
-    process.kill(pid, 0);
-    return true;
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
+    return undefined;
+  }
+}
+
+function active(lock: LockInfo | undefined): lock is LockInfo {
+  if (
+    !lock ||
+    !Number.isInteger(lock.pid) ||
+    lock.pid <= 0 ||
+    !Number.isFinite(lock.timestamp) ||
+    Date.now() - lock.timestamp > 300_000
+  )
     return false;
+  try {
+    process.kill(lock.pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
 export function acquireLock(): () => void {
-  const lockPath = getLockPath();
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-
-  const lockInfo: LockInfo = { pid: process.pid, timestamp: Date.now() };
-
+  const file = path.resolve(LOCK_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const info = { pid: process.pid, timestamp: Date.now() };
+  const create = () =>
+    fs.writeFileSync(file, JSON.stringify(info), { flag: 'wx' });
   try {
-    // Atomic creation — fails if file already exists
-    fs.writeFileSync(lockPath, JSON.stringify(lockInfo), { flag: 'wx' });
-    return () => releaseLock();
-  } catch {
-    // Lock file exists — check if it's stale or from a dead process
-    try {
-      const existing: LockInfo = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
-      if (!isStale(existing) && isProcessAlive(existing.pid)) {
-        throw new Error(
-          `Operation in progress (pid ${existing.pid}, started ${new Date(existing.timestamp).toISOString()}). If this is stale, delete ${LOCK_FILE}`,
-        );
-      }
-      // Stale or dead process — overwrite
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        err.message.startsWith('Operation in progress')
-      ) {
-        throw err;
-      }
-      // Corrupt or unreadable — overwrite
+    create();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    const owner = readLock(file);
+    if (active(owner)) {
+      throw new Error(
+        `Operation in progress (pid ${owner.pid}, started ${new Date(owner.timestamp).toISOString()}). If this is stale, delete ${LOCK_FILE}`,
+      );
     }
-
+    fs.rmSync(file, { force: true });
     try {
-      fs.unlinkSync(lockPath);
-    } catch {
-      /* already gone */
-    }
-    try {
-      fs.writeFileSync(lockPath, JSON.stringify(lockInfo), { flag: 'wx' });
+      create();
     } catch {
       throw new Error(
         'Lock contention: another process acquired the lock. Retry.',
       );
     }
-    return () => releaseLock();
   }
+  return () => {
+    const owner = readLock(file);
+    if (owner?.pid === info.pid && owner.timestamp === info.timestamp)
+      fs.rmSync(file, { force: true });
+  };
 }
 
 export function releaseLock(): void {
-  const lockPath = getLockPath();
-  if (fs.existsSync(lockPath)) {
-    try {
-      const lock: LockInfo = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
-      // Only release our own lock
-      if (lock.pid === process.pid) {
-        fs.unlinkSync(lockPath);
-      }
-    } catch {
-      // Corrupt or missing — safe to remove
-      try {
-        fs.unlinkSync(lockPath);
-      } catch {
-        // Already gone
-      }
-    }
-  }
+  const owner = readLock(LOCK_FILE);
+  if (!owner || owner.pid === process.pid)
+    fs.rmSync(LOCK_FILE, { force: true });
 }
 
 export function isLocked(): boolean {
-  const lockPath = getLockPath();
-  if (!fs.existsSync(lockPath)) return false;
+  return active(readLock(LOCK_FILE));
+}
 
+export async function withLock<T>(action: () => Promise<T>): Promise<T> {
+  const release = acquireLock();
   try {
-    const lock: LockInfo = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
-    return !isStale(lock) && isProcessAlive(lock.pid);
-  } catch {
-    return false;
+    return await action();
+  } finally {
+    release();
   }
 }

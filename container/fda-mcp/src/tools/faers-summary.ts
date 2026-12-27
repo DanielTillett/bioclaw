@@ -1,15 +1,8 @@
-/**
- * Reproducible FAERS cohort summary & disproportionality analysis (`summarise_adverse_events`)
- * Computes exact report counts, serious outcome breakdowns, top MedDRA PTs,
- * optional comparator cohort, and 2x2 ROR / PRR with 95% confidence intervals.
- */
-
 import { z } from 'zod';
-import { BaseTool, CancellationToken } from './base.js';
-import { ToolExecutionResult } from '../types/index.js';
-import { FdaApiClient, getSharedFdaClient } from '../api/client.js';
+import { CancellationToken, checkCancellation } from './base.js';
+import { ApiTool, escapePhrase } from './api-tool.js';
+import { FdaApiClient } from '../api/client.js';
 import { FdaDateRangeSchema } from '../types/mcp-schemas.js';
-import { errorHandler } from '../errors/index.js';
 
 export const SummariseAdverseEventsParamsSchema = z.object({
   drug_name: z
@@ -135,25 +128,19 @@ export function computeDisproportionality(
   };
 }
 
-function escapePhrase(value: string): string {
-  return value.trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
-
 function buildDrugClause(drugName: string): string {
   const esc = escapePhrase(drugName);
   return `(patient.drug.medicinalproduct:"${esc}" OR patient.drug.openfda.brand_name:"${esc}" OR patient.drug.openfda.generic_name:"${esc}")`;
 }
 
-export class SummariseAdverseEventsTool extends BaseTool<SummariseAdverseEventsParams> {
-  private apiClient: FdaApiClient;
+export class SummariseAdverseEventsTool extends ApiTool<SummariseAdverseEventsParams> {
 
   constructor(apiClient?: FdaApiClient) {
     super(
       'summarise_adverse_events',
       'Generate a reproducible FAERS safety cohort summary for a drug (total reports across all drug roles, serious/death/hospitalization counts, top MedDRA reactions), optional comparator drug, and 2x2 disproportionality analysis (ROR & PRR with 95% CIs) for a target reaction.',
-      SummariseAdverseEventsParamsSchema
+      SummariseAdverseEventsParamsSchema, apiClient
     );
-    this.apiClient = apiClient ?? getSharedFdaClient();
   }
 
   private async countMatchingReports(
@@ -249,99 +236,75 @@ export class SummariseAdverseEventsTool extends BaseTool<SummariseAdverseEventsP
     };
   }
 
-  protected async execute(
-    params: SummariseAdverseEventsParams,
-    requestId: string,
-    cancellationToken?: CancellationToken
-  ): Promise<ToolExecutionResult> {
-    const startTime = Date.now();
+  protected async query(params: SummariseAdverseEventsParams, requestId: string, cancellationToken?: CancellationToken) {
+
     const signal = cancellationToken?.signal;
 
-    try {
-      if (cancellationToken?.isCancelled) {
-        throw new Error(`Operation cancelled: ${cancellationToken.reason || 'No reason provided'}`);
-      }
-
-      const scopeClauses: string[] = [];
-      if (params.receivedate) {
-        scopeClauses.push(`receivedate:${params.receivedate}`);
-      }
-      if (params.serious_only) {
-        scopeClauses.push('serious:1');
-      }
-      const scopeExpr = scopeClauses.length > 0 ? scopeClauses.join(' AND ') : null;
-
-      let backgroundTotal: number | null = null;
-      let backgroundReactionTotal: number | null = null;
-      if (params.reaction) {
-        const rxnClause = `patient.reaction.reactionmeddrapt.exact:"${escapePhrase(params.reaction.toUpperCase())}"`;
-        const rxnBgExpr = scopeExpr ? `${scopeExpr} AND ${rxnClause}` : rxnClause;
-        [backgroundTotal, backgroundReactionTotal] = await Promise.all([
-          this.countMatchingReports(scopeExpr, `${requestId}-bg-total`, signal),
-          this.countMatchingReports(rxnBgExpr, `${requestId}-bg-rxn`, signal)
-        ]);
-      }
-
-      if (cancellationToken?.isCancelled) {
-        throw new Error(`Operation cancelled: ${cancellationToken.reason || 'No reason provided'}`);
-      }
-
-      const [primaryCohort, comparatorCohort] = await Promise.all([
-        this.buildDrugCohort(
-          params.drug_name,
-          scopeClauses,
-          params.top_reactions_limit ?? 15,
-          params.reaction,
-          backgroundTotal,
-          backgroundReactionTotal,
-          `${requestId}-primary`,
-          signal
-        ),
-        params.comparator_drug
-          ? this.buildDrugCohort(
-              params.comparator_drug,
-              scopeClauses,
-              params.top_reactions_limit ?? 15,
-              params.reaction,
-              backgroundTotal,
-              backgroundReactionTotal,
-              `${requestId}-comp`,
-              signal
-            )
-          : Promise.resolve(null)
-      ]);
-
-      return {
-        success: true,
-        data: {
-          cohort: primaryCohort,
-          ...(comparatorCohort ? { comparator: comparatorCohort } : {}),
-          parameters: {
-            drug_roles_included: 'all (suspect, concomitant, and interacting; OpenFDA search API does not support nested per-drug role joins)',
-            serious_only: params.serious_only ?? false,
-            receivedate: params.receivedate ?? 'all_available'
-          },
-          caveats: [
-            'FAERS is a spontaneous reporting database combining mandatory manufacturer reports with voluntary reports from healthcare professionals and consumers; counts reflect reporting volume, not true clinical incidence or risk.',
-            'Cohorts include all FAERS reports mentioning the drug in any role (suspect, concomitant, or interacting) because OpenFDA flattens patient.drug arrays and cannot restrict drugcharacterization to the same drug element.',
-            'ROR and PRR measure disproportionality within FAERS against the FAERS background population and do not establish causality; stimulated reporting, notoriety bias, and duplicate reports can affect values.'
-          ],
-          provenance: {
-            endpoint: '/drug/event.json',
-            background_scope: scopeExpr ?? 'all_faers',
-            retrieved_at: new Date().toISOString()
-          }
-        },
-        metadata: { executionTime: Date.now() - startTime, requestId }
-      };
-    } catch (error) {
-      const fdaError = errorHandler.handleUnexpectedError(error, 'SummariseAdverseEventsTool.execute', requestId);
-      const wasCancelled = cancellationToken?.isCancelled || fdaError.code === 'OPERATION_CANCELLED';
-      return {
-        success: false,
-        error: { error: fdaError.message, code: wasCancelled ? 'OPERATION_CANCELLED' : fdaError.code, success: false },
-        metadata: { executionTime: Date.now() - startTime, requestId, cancelled: wasCancelled }
-      };
+    const scopeClauses: string[] = [];
+    if (params.receivedate) {
+      scopeClauses.push(`receivedate:${params.receivedate}`);
     }
+    if (params.serious_only) {
+      scopeClauses.push('serious:1');
+    }
+    const scopeExpr = scopeClauses.length > 0 ? scopeClauses.join(' AND ') : null;
+
+    let backgroundTotal: number | null = null;
+    let backgroundReactionTotal: number | null = null;
+    if (params.reaction) {
+      const rxnClause = `patient.reaction.reactionmeddrapt.exact:"${escapePhrase(params.reaction.toUpperCase())}"`;
+      const rxnBgExpr = scopeExpr ? `${scopeExpr} AND ${rxnClause}` : rxnClause;
+      [backgroundTotal, backgroundReactionTotal] = await Promise.all([
+        this.countMatchingReports(scopeExpr, `${requestId}-bg-total`, signal),
+        this.countMatchingReports(rxnBgExpr, `${requestId}-bg-rxn`, signal)
+      ]);
+    }
+
+    checkCancellation(cancellationToken);
+
+    const [primaryCohort, comparatorCohort] = await Promise.all([
+      this.buildDrugCohort(
+        params.drug_name,
+        scopeClauses,
+        params.top_reactions_limit ?? 15,
+        params.reaction,
+        backgroundTotal,
+        backgroundReactionTotal,
+        `${requestId}-primary`,
+        signal
+      ),
+      params.comparator_drug
+        ? this.buildDrugCohort(
+            params.comparator_drug,
+            scopeClauses,
+            params.top_reactions_limit ?? 15,
+            params.reaction,
+            backgroundTotal,
+            backgroundReactionTotal,
+            `${requestId}-comp`,
+            signal
+          )
+        : Promise.resolve(null)
+    ]);
+
+    return { data: {
+        cohort: primaryCohort,
+        ...(comparatorCohort ? { comparator: comparatorCohort } : {}),
+        parameters: {
+          drug_roles_included: 'all (suspect, concomitant, and interacting; OpenFDA search API does not support nested per-drug role joins)',
+          serious_only: params.serious_only ?? false,
+          receivedate: params.receivedate ?? 'all_available'
+        },
+        caveats: [
+          'FAERS is a spontaneous reporting database combining mandatory manufacturer reports with voluntary reports from healthcare professionals and consumers; counts reflect reporting volume, not true clinical incidence or risk.',
+          'Cohorts include all FAERS reports mentioning the drug in any role (suspect, concomitant, or interacting) because OpenFDA flattens patient.drug arrays and cannot restrict drugcharacterization to the same drug element.',
+          'ROR and PRR measure disproportionality within FAERS against the FAERS background population and do not establish causality; stimulated reporting, notoriety bias, and duplicate reports can affect values.'
+        ],
+        provenance: {
+          endpoint: '/drug/event.json',
+          background_scope: scopeExpr ?? 'all_faers',
+          retrieved_at: new Date().toISOString()
+        }
+      } };
   }
 }

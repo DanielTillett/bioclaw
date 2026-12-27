@@ -1,18 +1,5 @@
-# Intent: src/container-runner.ts modifications
+# Ollama host settings and activity
 
-## What changed
-Surface Ollama MCP server log lines at info level so they appear in `nanoclaw.log` for the monitoring watcher script.
+Include `OLLAMA_HOST` in the existing stdin settings passed by `readSecrets`. In the stderr handler log lines containing `[OLLAMA]` at info level for the watcher and other non-empty lines at debug level.
 
-## Key sections
-
-### container.stderr handler (inside runContainerAgent)
-- Changed: empty line check from `if (line)` to `if (!line) continue;`
-- Added: `[OLLAMA]` tag detection — lines containing `[OLLAMA]` are logged at `logger.info` instead of `logger.debug`
-- All other stderr lines remain at `logger.debug` level
-
-## Invariants (must-keep)
-- Stderr truncation logic unchanged
-- Timeout reset logic unchanged (stderr doesn't reset timeout)
-- Stdout parsing logic unchanged
-- Volume mount logic unchanged
-- All other container lifecycle unchanged
+Keep the bounded stderr buffer, timeout policy, mounts, output framing and delivery queue.

@@ -1,17 +1,8 @@
 #!/usr/bin/env python3
-"""
-Clinical Trial Landscape - Main entry point & orchestrator.
+"""Build the clinical trial landscape from sequential registry and literature queries."""
 
-Produces a comprehensive clinical trial landscape analysis for a drug or indication
-by aggregating data from CT.gov, PubMed, and OpenTargets.
-
-Usage:
-    python3 scripts/get_clinical_trial_landscape.py "semaglutide"
-    python3 scripts/get_clinical_trial_landscape.py "non-small cell lung cancer" --query-type indication
-
-Ported from riot-flames for BioClaw container execution.
-"""
-
+from collections import Counter
+from functools import partial
 import os
 import re
 import sys
@@ -192,76 +183,44 @@ def _detect_query_type(query: str, ctgov_search=None) -> str:
 
 
 def _parse_trials_from_markdown(text: str) -> List[Dict]:
-    """Parse trial data from CT.gov markdown response text.
-
-    CT.gov returns structured markdown like:
-        ### 1. NCT07160634
-        **Title:** A Study of SGT-003 Gene Therapy...
-        **Status:** Recruiting
-        **Phase:** Phase3
-        **Enrollment:** 80 participants
-        **Lead Sponsor:** Solid Biosciences Inc.
-    """
-    if not text or not isinstance(text, str):
+    """Attach each labelled field to the most recent trial identifier."""
+    if not isinstance(text, str):
         return []
-
-    lines = text.split('\n')
-    trial_map = {}
-    current_nct = None
-
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-
-        # Detect NCT ID line (e.g., "### 1. NCT07160634" or just "NCT07160634")
-        nct_match = re.search(r'(NCT\d{8})', line)
-        if nct_match:
-            nct_id = nct_match.group(1)
-            if nct_id not in trial_map:
-                trial_map[nct_id] = {'nct_id': nct_id, 'title': '', 'enrollment': 0, 'sponsor': '', 'phase': '', 'start_date': ''}
-            current_nct = nct_id
-            continue
-
-        # Parse structured fields for the current trial
-        if current_nct and current_nct in trial_map:
-            trial = trial_map[current_nct]
-
-            # **Title:** ...
-            title_match = re.match(r'\*{0,2}Title:?\*{0,2}[:\s]*(.+)', line)
-            if title_match and not trial['title']:
-                trial['title'] = title_match.group(1).strip().strip('*').strip()[:200]
+    records = {}
+    trial = None
+    for line in map(str.strip, text.splitlines()):
+        match = re.search(r'NCT\d{8}', line)
+        if match:
+            key = match.group()
+            trial = records.setdefault(key, dict(
+                nct_id=key, title='', enrollment=0, sponsor='', phase='', start_date='',
+            ))
+        elif line.startswith('---'):
+            trial = None
+        elif trial is not None:
+            field = re.match(
+                r'\*{0,2}(Title|Enrollment|Phase|Lead\s*Sponsor|Start\s*Date|Study\s*Start):?\*{0,2}[:\s]*(.+)',
+                line, re.IGNORECASE,
+            )
+            if not field:
                 continue
-
-            # **Enrollment:** 80 participants
-            enroll_match = re.match(r'\*{0,2}Enrollment:?\*{0,2}[:\s]*(\d[\d,]*)', line)
-            if enroll_match:
-                trial['enrollment'] = int(enroll_match.group(1).replace(',', ''))
-                continue
-
-            # **Phase:** Phase3 or Phase2, Phase3
-            phase_match = re.match(r'\*{0,2}Phase:?\*{0,2}[:\s]*(Phase\s*\d)', line)
-            if phase_match:
-                trial['phase'] = phase_match.group(1)
-                continue
-
-            # **Lead Sponsor:** Name (Industry)
-            sponsor_match = re.match(r'\*{0,2}Lead\s*Sponsor:?\*{0,2}[:\s]*([^(\n]+)', line)
-            if sponsor_match:
-                trial['sponsor'] = sponsor_match.group(1).strip().strip('*').strip()[:80]
-                continue
-
-            # **Start Date:** January 2024 / 2024-01-15
-            date_match = re.match(r'\*{0,2}(?:Start\s*Date|Study\s*Start):?\*{0,2}[:\s]*(.+)', line, re.IGNORECASE)
-            if date_match:
-                trial['start_date'] = date_match.group(1).strip().strip('*').strip()
-                continue
-
-            # Section separator -- stop associating lines with current trial
-            if line.startswith('---'):
-                current_nct = None
-
-    return list(trial_map.values())
+            label = ''.join(field[1].lower().split())
+            value = field[2].strip().strip('*').strip()
+            if label == 'title' and not trial['title']:
+                trial['title'] = value[:200]
+            elif label == 'enrollment':
+                amount = re.match(r'\d[\d,]*', value)
+                if amount:
+                    trial['enrollment'] = int(amount[0].replace(',', ''))
+            elif label == 'phase':
+                phase = re.match(r'Phase\s*\d', value)
+                if phase:
+                    trial['phase'] = phase[0]
+            elif label == 'leadsponsor':
+                trial['sponsor'] = value.partition('(')[0].strip()[:80]
+            elif label in ('startdate', 'studystart'):
+                trial['start_date'] = value
+    return list(records.values())
 
 
 def _parse_total_count(text: str) -> int:
@@ -543,531 +502,282 @@ def _build_dynamic_noise_set(query: str) -> set:
 # ─── Section builders ─────────────────────────────────────────
 
 def _build_overview(query: str, query_type: str, ctgov_search, tracker) -> Dict[str, Any]:
-    """Build overview section with total trials, phase and status breakdown."""
-    result = {
-        'total_trials': 0,
-        'phase_breakdown': {},
-        'status_breakdown': {},
-        'all_nct_ids': [],
-        'provenance': [],
-    }
-
+    result = dict(total_trials=0, phase_breakdown={}, status_breakdown={}, all_nct_ids=[], provenance=[])
     if not ctgov_search:
-        result['error'] = 'CT.gov search not available'
-        return result
+        return dict(result, error='CT.gov search not available')
 
-    search_kwargs = {}
-    if query_type == 'drug':
-        search_kwargs['intervention'] = query[:100]
-    else:
-        search_kwargs['condition'] = query[:100]
+    field = 'intervention' if query_type == 'drug' else 'condition'
+    search = partial(_safe_call, ctgov_search, **{field: query[:100]})
+    trials = {}
+    for index, code in enumerate(PHASES):
+        label = PHASE_LABELS.get(code, code)
+        tracker.update_step(index / len(PHASES) * 0.7, f"Searching {label}...")
+        response = search(phase=code, pageSize=200)
+        if not response:
+            continue
+        text = _extract_from_response(response)
+        records = _parse_trials_from_markdown(text)
+        result['phase_breakdown'][label] = max(len(records), _parse_total_count(text))
+        for row in records:
+            trials.setdefault(row['nct_id'], dict(row, phase=label))
 
-    # Search per phase to get counts
-    all_nct_ids = []
-    seen_nct_ids = set()
-    for phase in PHASES:
-        tracker.update_step(PHASES.index(phase) / len(PHASES) * 0.7, f"Searching {PHASE_LABELS.get(phase, phase)}...")
-        resp = _safe_call(ctgov_search, **search_kwargs, phase=phase, pageSize=200)
-        if resp:
-            text = _extract_from_response(resp)
-            trials = _parse_trials_from_markdown(text)
+    for index, status in enumerate(STATUSES):
+        label = status.replace('_', ' ').title()
+        tracker.update_step(0.7 + index / len(STATUSES) * 0.3, f"Checking {label} trials...")
+        response = search(status=status, pageSize=1)
+        if response:
+            text = _extract_from_response(response)
+            result['status_breakdown'][label] = _parse_total_count(text) or len(_parse_trials_from_markdown(text))
 
-            # Try to get total count from response (may exceed pageSize)
-            total_for_phase = _parse_total_count(text)
-            parsed_count = len(trials)
-            # Use the larger of parsed count or reported total
-            count = max(parsed_count, total_for_phase)
-
-            result['phase_breakdown'][PHASE_LABELS.get(phase, phase)] = count
-            result['total_trials'] += count
-            for t in trials:
-                if t['nct_id'] not in seen_nct_ids:
-                    seen_nct_ids.add(t['nct_id'])
-                    t['phase'] = PHASE_LABELS.get(phase, phase)
-                    all_nct_ids.append(t)
-
-    # Search per status
-    for status in STATUSES:
-        tracker.update_step(0.7 + STATUSES.index(status) / len(STATUSES) * 0.3,
-                            f"Checking {status.replace('_', ' ').title()} trials...")
-        resp = _safe_call(ctgov_search, **search_kwargs, status=status, pageSize=1)
-        if resp:
-            text = _extract_from_response(resp)
-            total_count = _parse_total_count(text)
-            if total_count > 0:
-                result['status_breakdown'][status.replace('_', ' ').title()] = total_count
-            else:
-                trials = _parse_trials_from_markdown(text)
-                result['status_breakdown'][status.replace('_', ' ').title()] = len(trials)
-
-    result['all_nct_ids'] = all_nct_ids
-    result['provenance'].append(f"ClinicalTrials.gov search: {query} ({len(all_nct_ids)} unique trials parsed, {result['total_trials']} total)")
-
+    # Published phase totals can exceed the number of individual records returned.
+    result['total_trials'] = sum(result['phase_breakdown'].values())
+    result['all_nct_ids'] = list(trials.values())
+    result['provenance'].append(
+        f"ClinicalTrials.gov search: {query} ({len(trials)} unique trials parsed, {result['total_trials']} total)"
+    )
     return result
 
 
-def _build_phase_distribution(overview_data: Dict, ctgov_search, query: str, query_type: str, tracker) -> Dict[str, Any]:
-    """Build phase distribution (year trends populated later after enrollment)."""
-    result = {
+def _build_phase_distribution(overview_data, ctgov_search, query, query_type, tracker):
+    return {
         'phases': overview_data.get('phase_breakdown', {}),
         'year_trends': {},
-        'provenance': [],
+        'provenance': ["Phase distribution from CT.gov per-phase search counts"],
     }
-    result['provenance'].append("Phase distribution from CT.gov per-phase search counts")
-    return result
+
+
+def _start_date(text):
+    match = re.search(r'(?:start\s*date|study\s*start)[:\s*]+([^\n]{4,30})', text, re.I)
+    return match[1].strip().strip('*').strip() if match else ''
 
 
 def _populate_year_trends(overview_data: Dict, phase_dist: Dict) -> None:
-    """Populate year trends from trial start dates and detail text.
-
-    Called AFTER enrollment step when _detail_text is available on trials.
-    Mutates phase_dist in place.
-    """
-    all_trials = overview_data.get('all_nct_ids', [])
-    year_counts = {}
-    for trial in all_trials:
-        year = None
-        # From parsed start_date field
-        if trial.get('start_date'):
-            year = _extract_year_from_date(trial['start_date'])
-        # Fallback: from detail text
+    years = Counter()
+    for trial in overview_data.get('all_nct_ids', []):
+        year = _extract_year_from_date(trial.get('start_date'))
         if not year and trial.get('_detail_text'):
-            date_match = re.search(
-                r'(?:start\s*date|study\s*start)[:\s*]+([^\n]{4,30})',
-                trial['_detail_text'], re.IGNORECASE
-            )
-            if date_match:
-                year = _extract_year_from_date(date_match.group(1))
+            year = _extract_year_from_date(_start_date(trial['_detail_text']))
         if year and 2000 <= year <= 2030:
-            year_counts[year] = year_counts.get(year, 0) + 1
+            years[year] += 1
+    if years:
+        phase_dist['year_trends'] = dict(sorted(years.items()))
+        phase_dist['provenance'].append(f"Year trends from {sum(years.values())} trials with start dates")
 
-    if year_counts:
-        phase_dist['year_trends'] = dict(sorted(year_counts.items()))
-        phase_dist['provenance'].append(f"Year trends from {sum(year_counts.values())} trials with start dates")
+
+def _details(records, get_study, tracker, message, weight=1.0):
+    if not get_study:
+        return
+    for index, trial in enumerate(records):
+        key = trial['nct_id']
+        tracker.update_step(index / len(records) * weight, f"{message} {key}...")
+        response = _safe_call(get_study, nctId=key)
+        if response:
+            trial['_detail_text'] = _extract_from_response(response)
+            yield trial
+
+
+def _update_trial(trial):
+    text = trial['_detail_text']
+    enrollment = (re.search(r'[Ee]nrollment[:\s*]+(\d[\d,]*)', text)
+                  or re.search(r'(\d[\d,]*)\s+participants', text, re.I))
+    if enrollment:
+        trial['enrollment'] = int(enrollment[1].replace(',', ''))
+    if not trial.get('sponsor'):
+        sponsor = (re.search(r'\*{0,2}Lead\s+Sponsor\*{0,2}[:\s]*\*{0,2}\s*([^(\n]+)', text)
+                   or re.search(r'(?:sponsor|lead\s*organization)[:\s*]+([^\n(|,]+)', text, re.I))
+        if sponsor:
+            trial['sponsor'] = sponsor[1].strip().strip('*').strip()[:80]
+    if not trial.get('start_date'):
+        date = _start_date(text)
+        if date:
+            trial['start_date'] = date
 
 
 def _build_enrollment(overview_data: Dict, ctgov_get_study, tracker) -> Dict[str, Any]:
-    """Build enrollment section from individual study details."""
-    result = {
-        'total_enrolled': 0,
-        'median_per_trial': 0,
-        'trials_with_data': 0,
-        'largest_trials': [],
-        'provenance': [],
+    trials = overview_data.get('all_nct_ids', [])
+    limit = min(50, max(20, len(trials) // 5))
+    missing = [row for row in trials if row.get('enrollment', 0) == 0]
+    known = [row for row in trials if row.get('enrollment', 0) > 0]
+    quota = limit * 3 // 4
+    sample = missing[:quota] + known[:limit - quota]
+    for trial in _details(sample, ctgov_get_study, tracker, "Getting details for"):
+        _update_trial(trial)
+
+    enrolled = [row for row in trials if row.get('enrollment', 0) > 0]
+    counts = [row['enrollment'] for row in enrolled]
+    fields = ('nct_id', 'enrollment', 'title', 'phase', 'sponsor')
+    provenance = []
+    if trials:
+        provenance.append(
+            f"Enrollment data from {len(counts)} trials with reported enrollment "
+            f"(detail fetched for {len(sample)} of {len(trials)} trials)"
+        )
+    return {
+        'total_enrolled': sum(counts), 'median_per_trial': int(median(counts)) if counts else 0,
+        'trials_with_data': len(counts),
+        'largest_trials': [
+            {field: trial.get(field, '') for field in fields}
+            for trial in sorted(enrolled, key=lambda row: row['enrollment'], reverse=True)
+        ],
+        'provenance': provenance,
     }
 
-    all_trials = overview_data.get('all_nct_ids', [])
-    if not all_trials:
-        return result
 
-    # Dynamic detail fetch limit: proportional to total trials
-    # Fetch up to 20% of trials or at least 20, capped at 50 (MCP call budget)
-    trials_with_enrollment = [t for t in all_trials if t.get('enrollment', 0) > 0]
-    trials_without = [t for t in all_trials if t.get('enrollment', 0) == 0]
+def _build_endpoints(overview_data, ctgov_get_study, pubmed_search, query, query_type, tracker):
+    trials = overview_data.get('all_nct_ids', [])
+    records = [trial for trial in trials if trial.get('_detail_text')]
+    missing = [trial for trial in trials if not trial.get('_detail_text')]
+    sample = missing[:min(30, max(10, len(missing) // 5))]
+    records.extend(_details(sample, ctgov_get_study, tracker, "Extracting endpoints from", 0.6))
+    counts = Counter()
+    for row in records:
+        counts.update(_extract_endpoints_from_text(row['_detail_text']))
+    ranked = counts.most_common()
+    standard = set(ENDPOINT_ABBREVS.values())
 
-    max_detail_fetch = min(max(len(all_trials) // 5, 20), 50)
-    # Prioritize trials without enrollment data, then add some with data for validation
-    without_limit = int(max_detail_fetch * 0.75)
-    with_limit = max_detail_fetch - without_limit
-    detail_targets = trials_without[:without_limit] + trials_with_enrollment[:with_limit]
-
-    if ctgov_get_study and detail_targets:
-        for i, trial in enumerate(detail_targets):
-            tracker.update_step(i / len(detail_targets), f"Getting details for {trial['nct_id']}...")
-            resp = _safe_call(ctgov_get_study, nctId=trial['nct_id'])
-            if resp:
-                text = _extract_from_response(resp)
-                # Extract enrollment from detail
-                enroll_match = re.search(r'[Ee]nrollment[:\s*]+(\d[\d,]*)', text)
-                if not enroll_match:
-                    enroll_match = re.search(r'(\d[\d,]*)\s+participants', text, re.IGNORECASE)
-                if enroll_match:
-                    trial['enrollment'] = int(enroll_match.group(1).replace(',', ''))
-
-                # Also extract sponsor if missing
-                if not trial.get('sponsor'):
-                    sponsor_match = re.search(r'\*{0,2}Lead\s+Sponsor\*{0,2}[:\s]*\*{0,2}\s*([^(\n]+)', text)
-                    if not sponsor_match:
-                        sponsor_match = re.search(r'(?:sponsor|lead\s*organization)[:\s*]+([^\n(|,]+)', text, re.IGNORECASE)
-                    if sponsor_match:
-                        trial['sponsor'] = sponsor_match.group(1).strip().strip('*').strip()[:80]
-
-                # Extract start date for year trends
-                if not trial.get('start_date'):
-                    date_match = re.search(
-                        r'(?:start\s*date|study\s*start)[:\s*]+([^\n]{4,30})',
-                        text, re.IGNORECASE
-                    )
-                    if date_match:
-                        trial['start_date'] = date_match.group(1).strip().strip('*').strip()
-
-                # Store raw text for endpoint + geography extraction later
-                trial['_detail_text'] = text
-
-    # Compute enrollment stats from ALL trials (including those parsed from search results)
-    enrollments = [t['enrollment'] for t in all_trials if t.get('enrollment', 0) > 0]
-    if enrollments:
-        result['total_enrolled'] = sum(enrollments)
-        result['median_per_trial'] = int(median(enrollments))
-        result['trials_with_data'] = len(enrollments)
-
-    # Sort by enrollment descending for largest trials — no arbitrary cap
-    sorted_trials = sorted(all_trials, key=lambda t: t.get('enrollment', 0), reverse=True)
-    result['largest_trials'] = [
-        {
-            'nct_id': t['nct_id'],
-            'enrollment': t.get('enrollment', 0),
-            'title': t.get('title', ''),
-            'phase': t.get('phase', ''),
-            'sponsor': t.get('sponsor', ''),
-        }
-        for t in sorted_trials
-        if t.get('enrollment', 0) > 0
-    ]
-
-    result['provenance'].append(
-        f"Enrollment data from {result['trials_with_data']} trials with reported enrollment "
-        f"(detail fetched for {len(detail_targets)} of {len(all_trials)} trials)"
-    )
-
-    return result
-
-
-def _build_endpoints(overview_data: Dict, ctgov_get_study, pubmed_search, query: str, query_type: str, tracker) -> Dict[str, Any]:
-    """Build endpoints section from study details and PubMed."""
-    result = {
-        'primary_endpoints': [],
-        'novel_endpoints': [],
-        'pubmed_endpoint_trends': [],
-        'provenance': [],
-    }
-
-    all_trials = overview_data.get('all_nct_ids', [])
-
-    # Collect endpoints from trials that already have detail text
-    endpoint_counts = {}
-    all_endpoint_lists = []
-
-    for trial in all_trials:
-        detail_text = trial.get('_detail_text', '')
-        if detail_text:
-            endpoints = _extract_endpoints_from_text(detail_text)
-            all_endpoint_lists.append(endpoints)
-            for ep in endpoints:
-                endpoint_counts[ep] = endpoint_counts.get(ep, 0) + 1
-
-    # Get details for more trials if we need endpoint data
-    # Dynamic limit: fetch up to 20% of remaining trials without details
-    trials_without_details = [t for t in all_trials if not t.get('_detail_text')]
-    detail_limit = min(max(len(trials_without_details) // 5, 10), 30)
-    if ctgov_get_study and trials_without_details:
-        targets = trials_without_details[:detail_limit]
-        for i, trial in enumerate(targets):
-            tracker.update_step(i / max(len(targets), 1) * 0.6, f"Extracting endpoints from {trial['nct_id']}...")
-            resp = _safe_call(ctgov_get_study, nctId=trial['nct_id'])
-            if resp:
-                text = _extract_from_response(resp)
-                trial['_detail_text'] = text
-                endpoints = _extract_endpoints_from_text(text)
-                all_endpoint_lists.append(endpoints)
-                for ep in endpoints:
-                    endpoint_counts[ep] = endpoint_counts.get(ep, 0) + 1
-
-    # Sort endpoints by frequency — no arbitrary cap
-    sorted_endpoints = sorted(endpoint_counts.items(), key=lambda x: x[1], reverse=True)
-    result['primary_endpoints'] = [
-        {'name': name, 'count': count}
-        for name, count in sorted_endpoints
-    ]
-
-    # Novel endpoints: mentioned infrequently and not in standard abbreviations
-    standard_abbrevs = set(ENDPOINT_ABBREVS.values())
-    result['novel_endpoints'] = [
-        name for name, count in sorted_endpoints
-        if count <= 2 and name not in standard_abbrevs
-    ]
-
-    # PubMed search for endpoint trends — fetch proportional to data richness
     tracker.update_step(0.7, "Searching PubMed for endpoint trends...")
-    if pubmed_search:
-        if query_type == 'drug':
-            pm_query = f"{query} phase 3 results endpoints"
-        else:
-            pm_query = f"{query} clinical endpoints primary outcome"
-
-        pm_resp = _safe_call(pubmed_search, keywords=pm_query, num_results=10)
-        if pm_resp:
-            articles = []
-            if isinstance(pm_resp, dict) and 'articles' in pm_resp:
-                articles = pm_resp['articles']
-            elif isinstance(pm_resp, list):
-                articles = pm_resp
-
-            for art in articles:
-                if isinstance(art, dict):
-                    title = _flatten_pubmed_text(art.get('title', ''))
-                    result['pubmed_endpoint_trends'].append({
-                        'title': title[:200],
-                        'pmid': art.get('pmid', ''),
-                        'year': str(art.get('publication_date', ''))[:4],
-                    })
-            result['provenance'].append(f"PubMed: '{pm_query}' ({len(articles)} results)")
-
-    result['provenance'].append(f"Endpoints extracted from {len(all_endpoint_lists)} trial detail records")
-
-    return result
+    suffix = "phase 3 results endpoints" if query_type == 'drug' else "clinical endpoints primary outcome"
+    keywords = f"{query} {suffix}"
+    response = _safe_call(pubmed_search, keywords=keywords, num_results=10) if pubmed_search else None
+    articles = response.get('articles', []) if isinstance(response, dict) else response
+    if not isinstance(articles, list):
+        articles = []
+    sources = [f"PubMed: '{keywords}' ({len(articles)} results)"] if response else []
+    sources.append(f"Endpoints extracted from {len(records)} trial detail records")
+    return {
+        'primary_endpoints': [dict(name=name, count=count) for name, count in ranked],
+        'novel_endpoints': [name for name, count in ranked if count <= 2 and name not in standard],
+        'pubmed_endpoint_trends': [
+            dict(title=_flatten_pubmed_text(row.get('title', ''))[:200],
+                 pmid=row.get('pmid', ''), year=str(row.get('publication_date', ''))[:4])
+            for row in articles if isinstance(row, dict)
+        ],
+        'provenance': sources,
+    }
 
 
 def _build_sponsors(overview_data: Dict, tracker) -> Dict[str, Any]:
-    """Build sponsors section from trial data."""
-    result = {
-        'top_sponsors': [],
-        'sector_split': {},
-        'provenance': [],
+    names = (trial.get('sponsor', '').strip() for trial in overview_data.get('all_nct_ids', []))
+    counts = Counter(name for name in names if name)
+    sectors = Counter()
+    for name, count in counts.items():
+        sectors[_classify_sponsor(name)] += count
+    return {
+        'top_sponsors': [
+            dict(name=name, count=count, sector=_classify_sponsor(name))
+            for name, count in counts.most_common()
+        ],
+        'sector_split': dict(sectors),
+        'provenance': [
+            f"Sponsor analysis from {len(counts)} unique sponsors across {sum(counts.values())} trials"
+        ],
     }
-
-    all_trials = overview_data.get('all_nct_ids', [])
-
-    # Count sponsors
-    sponsor_counts = {}
-    for trial in all_trials:
-        sponsor = trial.get('sponsor', '').strip()
-        if sponsor:
-            sponsor_counts[sponsor] = sponsor_counts.get(sponsor, 0) + 1
-
-    # Sort by count — no arbitrary cap, return all
-    sorted_sponsors = sorted(sponsor_counts.items(), key=lambda x: x[1], reverse=True)
-
-    result['top_sponsors'] = [
-        {'name': name, 'count': count, 'sector': _classify_sponsor(name)}
-        for name, count in sorted_sponsors
-    ]
-
-    # Sector split
-    sector_counts = {}
-    for name, count in sponsor_counts.items():
-        sector = _classify_sponsor(name)
-        sector_counts[sector] = sector_counts.get(sector, 0) + count
-
-    result['sector_split'] = {k: v for k, v in sector_counts.items() if v > 0}
-
-    result['provenance'].append(f"Sponsor analysis from {len(sponsor_counts)} unique sponsors across {sum(sponsor_counts.values())} trials")
-
-    return result
 
 
 def _build_geography(overview_data: Dict, tracker) -> Dict[str, Any]:
-    """Build geography section from trial data — dynamic country extraction."""
-    result = {
-        'top_countries': [],
-        'regional_distribution': {},
-        'provenance': [],
+    details = [row['_detail_text'] for row in overview_data.get('all_nct_ids', []) if row.get('_detail_text')]
+    countries = Counter(country for text in details for country in _extract_countries_from_text(text))
+    regions = Counter()
+    for country, count in countries.items():
+        regions[_classify_country_region(country)] += count
+    return {
+        'top_countries': [dict(country=name, count=count) for name, count in countries.most_common()],
+        'regional_distribution': dict(regions.most_common()),
+        'provenance': [
+            f"Geography from country mentions in {len(details)} trial detail records" if countries
+            else "Geography data: insufficient detail records for country extraction"
+        ],
     }
 
-    all_trials = overview_data.get('all_nct_ids', [])
 
-    # Extract country mentions dynamically from trial detail text
-    country_counts = {}
-    trials_with_detail = 0
-    for trial in all_trials:
-        detail_text = trial.get('_detail_text', '')
-        if detail_text:
-            trials_with_detail += 1
-            countries = _extract_countries_from_text(detail_text)
-            for country in countries:
-                country_counts[country] = country_counts.get(country, 0) + 1
+def _candidate_drugs(title, query, noise):
+    names = [name.title() for name in re.findall(INN_SUFFIX_PATTERN, title, re.I)]
+    names.extend(re.findall(r'\b([A-Z]{2,5}-\d{2,8})\b', title))
+    for name in names:
+        key = name.lower()
+        if len(key) < 3 or key in noise or key in query or query in key or key.isdigit():
+            continue
+        if re.search(
+            r'university|hospital|institute|medical|center|company|corporation|'
+            r'professor|pharma|gmbh|inc|ltd|llc|foundation|department|ministry|'
+            r'school|college|clinic|health\s+system', key,
+        ):
+            continue
+        if key.split()[0] in ('of', 'in', 'for', 'with', 'and', 'or', 'the', 'a', 'an', 'to', 'on', 'at', 'by'):
+            continue
+        if len(key) <= 10 and ' ' not in key and key.endswith((
+            'peptide', 'poietin', 'kinase', 'lipase', 'protease', 'protein', 'globulin', 'plastin', 'statin',
+        )):
+            continue
+        yield name
 
-    if country_counts:
-        sorted_countries = sorted(country_counts.items(), key=lambda x: x[1], reverse=True)
-        result['top_countries'] = [
-            {'country': name, 'count': count}
-            for name, count in sorted_countries
-        ]
 
-        # Regional aggregation
-        regional = {}
-        for name, count in country_counts.items():
-            region = _classify_country_region(name)
-            regional[region] = regional.get(region, 0) + count
-        result['regional_distribution'] = dict(sorted(regional.items(), key=lambda x: x[1], reverse=True))
+def _competitor_drugs(query, search, tracker):
+    sources, drugs = [], {}
+    noise = _build_dynamic_noise_set(query)
+    if search:
+        tracker.update_step(0.3, "Searching CT.gov for competing drugs...")
+        for number, threshold in ((3, None), (2, 15), (1, 10)):
+            if threshold and len(drugs) >= threshold:
+                break
+            response = _safe_call(search, condition=query[:100], phase=f'PHASE{number}',
+                                  status='RECRUITING', pageSize=200)
+            if not response:
+                continue
+            phase = f'Phase {number}'
+            for row in _parse_trials_from_markdown(_extract_from_response(response)):
+                for name in _candidate_drugs(row['title'], query.lower(), noise):
+                    drugs.setdefault(name.lower(), dict(name=name, phase=phase, status='Recruiting'))
+            sources.append(f"CT.gov {phase} recruiting trials for: {query}")
+    return dict(type='drug', items=list(drugs.values()), provenance=sources)
 
-        result['provenance'].append(f"Geography from country mentions in {trials_with_detail} trial detail records")
-    else:
-        result['provenance'].append("Geography data: insufficient detail records for country extraction")
 
-    return result
+def _indications(query, response):
+    patterns = (
+        r'(?:in|for|treating|treatment of)\s+(?:patients?\s+with\s+)?([^,.(]{5,60})',
+        r'(?:with|having)\s+([^,.(]{5,60})',
+    )
+    counts = Counter()
+    for trial in _parse_trials_from_markdown(_extract_from_response(response)):
+        for pattern in patterns:
+            for match in re.findall(pattern, trial['title'].lower(), re.I):
+                name = match.strip()
+                if len(name) >= 5 and len(name.split()) <= 8 and query.lower() not in name:
+                    counts[name.title()] += 1
+    return [dict(name=name, trial_count=count) for name, count in counts.most_common()]
 
 
 def _build_competitors(
-    query: str, query_type: str,
-    ctgov_search, opentargets_search, opentargets_details, opentargets_drug,
-    tracker
-) -> Dict[str, Any]:
-    """Build competitors section with dynamic noise filtering."""
-    result = {
-        'type': 'drug' if query_type == 'indication' else 'indication',
-        'items': [],
-        'provenance': [],
-    }
-
-    # Build noise set dynamically from query context
-    noise_set = _build_dynamic_noise_set(query)
-
-    # Sponsor/institution detection — structural patterns, not hardcoded names
-    _INSTITUTIONAL_PATTERNS = re.compile(
-        r'university|hospital|institute|medical|center|company|corporation|'
-        r'professor|pharma|gmbh|inc|ltd|llc|foundation|department|ministry|'
-        r'school|college|clinic|health\s+system',
-        re.IGNORECASE
-    )
-
-    def _is_valid_drug_name(name: str, query_lower: str) -> bool:
-        """Filter out noise from candidate drug names using dynamic rules."""
-        if not name or len(name) < 3:
-            return False
-        name_lower = name.lower()
-        if name_lower in noise_set:
-            return False
-        # Skip if it matches the query (disease name leaking)
-        if name_lower in query_lower or query_lower in name_lower:
-            return False
-        # Skip institutional names
-        if _INSTITUTIONAL_PATTERNS.search(name):
-            return False
-        # Skip if starts with preposition/conjunction (fragment)
-        first_word = name_lower.split()[0] if name_lower.split() else ''
-        if first_word in ('of', 'in', 'for', 'with', 'and', 'or', 'the', 'a', 'an', 'to', 'on', 'at', 'by'):
-            return False
-        # Skip pure numbers
-        if re.match(r'^\d+$', name):
-            return False
-        # Skip very short all-caps that aren't drug codes (2-letter abbreviations)
-        if len(name) <= 2 and name.isupper():
-            return False
-        # Skip single words that are common English/science but happen to match INN suffixes
-        # Real drug names are specific coined terms, not dictionary words
-        if ' ' not in name and name_lower.endswith(('peptide', 'poietin', 'kinase', 'lipase',
-                                                      'protease', 'protein', 'globulin',
-                                                      'plastin', 'statin')):
-            # Allow if it also has an INN prefix (e.g., "semaglutide" is fine, "peptide" is not)
-            # Real INN names have a meaningful prefix before the suffix
-            if len(name) <= 10 or name_lower in noise_set:
-                return False
-        return True
-
+    query, query_type, ctgov_search, opentargets_search, opentargets_details, opentargets_drug, tracker,
+):
     if query_type == 'indication':
-        # For indication queries, find drugs being tested
-        if ctgov_search:
-            tracker.update_step(0.3, "Searching CT.gov for competing drugs...")
-            seen_drugs = set()
-            query_lower = query.lower()
-            for phase_label, phase_code in [('Phase 3', 'PHASE3'), ('Phase 2', 'PHASE2'), ('Phase 1', 'PHASE1')]:
-                # Dynamic cutoff: stop searching less mature phases if we have enough
-                if phase_label == 'Phase 2' and len(result['items']) >= 15:
-                    break
-                if phase_label == 'Phase 1' and len(result['items']) >= 10:
-                    break
-                resp = _safe_call(ctgov_search, condition=query[:100], phase=phase_code, status='RECRUITING', pageSize=200)
-                if resp:
-                    text = _extract_from_response(resp)
-                    trials = _parse_trials_from_markdown(text)
-                    for trial in trials:
-                        title = trial.get('title', '')
-                        if not title:
-                            continue
+        return _competitor_drugs(query, ctgov_search, tracker)
 
-                        # Strategy 1: INN suffix matching (most reliable — WHO naming convention)
-                        inn_matches = re.findall(INN_SUFFIX_PATTERN, title, re.IGNORECASE)
-                        for drug in inn_matches:
-                            drug_key = drug.lower()
-                            if drug_key not in seen_drugs and _is_valid_drug_name(drug, query_lower):
-                                seen_drugs.add(drug_key)
-                                result['items'].append({
-                                    'name': drug.title(),
-                                    'phase': phase_label,
-                                    'status': 'Recruiting',
-                                })
+    result = dict(type='indication', items=[], provenance=[])
+    if ctgov_search:
+        tracker.update_step(0.3, f"Searching indications for {query}...")
+        response = _safe_call(ctgov_search, intervention=query[:100], pageSize=200)
+        if response:
+            result['items'] = _indications(query, response)
+            result['provenance'].append(f"CT.gov intervention search for: {query}")
 
-                        # Strategy 2: Drug code pattern (e.g., SGT-003, BCD-264, JNJ-79635322)
-                        code_matches = re.findall(r'\b([A-Z]{2,5}-\d{2,8})\b', title)
-                        for drug in code_matches:
-                            drug_key = drug.lower()
-                            if drug_key not in seen_drugs and _is_valid_drug_name(drug, query_lower):
-                                seen_drugs.add(drug_key)
-                                result['items'].append({
-                                    'name': drug,
-                                    'phase': phase_label,
-                                    'status': 'Recruiting',
-                                })
-
-                    result['provenance'].append(f"CT.gov {phase_label} recruiting trials for: {query}")
-
-    else:
-        # For drug queries, find indications being tested
-        result['type'] = 'indication'
-        if ctgov_search:
-            tracker.update_step(0.3, f"Searching indications for {query}...")
-            resp = _safe_call(ctgov_search, intervention=query[:100], pageSize=200)
-            if resp:
-                text = _extract_from_response(resp)
-                trials = _parse_trials_from_markdown(text)
-
-                # Dynamic indication extraction from trial titles
-                # Instead of matching against INDICATION_HINTS, extract condition-like phrases
-                indication_counts = {}
-                for trial in trials:
-                    title = trial.get('title', '').lower()
-                    if not title:
-                        continue
-
-                    # Strategy 1: Extract condition from title patterns
-                    # "Study of [drug] in [condition]" or "for [condition]"
-                    cond_patterns = [
-                        r'(?:in|for|treating|treatment of)\s+(?:patients?\s+with\s+)?([^,.(]{5,60})',
-                        r'(?:with|having)\s+([^,.(]{5,60})',
-                    ]
-                    for pat in cond_patterns:
-                        matches = re.findall(pat, title, re.IGNORECASE)
-                        for match in matches:
-                            indication = match.strip()
-                            # Skip if it's the drug name itself
-                            if query.lower() in indication.lower():
-                                continue
-                            if len(indication) >= 5 and len(indication.split()) <= 8:
-                                indication = indication.title()
-                                indication_counts[indication] = indication_counts.get(indication, 0) + 1
-
-                sorted_indications = sorted(indication_counts.items(), key=lambda x: x[1], reverse=True)
-                result['items'] = [
-                    {'name': name, 'trial_count': count}
-                    for name, count in sorted_indications
-                ]
-                result['provenance'].append(f"CT.gov intervention search for: {query}")
-
-        # Also use OpenTargets for target-based indication discovery
-        if opentargets_search and len(result['items']) < 5:
-            tracker.update_step(0.7, "Searching OpenTargets for target indications...")
-            resp = _safe_call(opentargets_search, query=query)
-            if resp:
-                text = _extract_from_response(resp)
-                ensg_match = re.search(r'(ENSG\d+)', text[:3000])
-                if ensg_match and opentargets_details:
-                    ensg_id = ensg_match.group(1)
-                    detail_resp = _safe_call(opentargets_details, id=ensg_id)
-                    if detail_resp:
-                        detail_text = _extract_from_response(detail_resp)
-                        disease_matches = re.findall(r'"name":\s*"([^"]{5,60})"', detail_text[:10000])
-                        seen = set(item['name'].lower() for item in result['items'])
-                        for disease in disease_matches:
-                            if disease.lower() not in seen:
-                                seen.add(disease.lower())
-                                result['items'].append({'name': disease, 'trial_count': ''})
-                        result['provenance'].append(f"OpenTargets target details for: {ensg_id}")
-
+    if not opentargets_search or len(result['items']) >= 5:
+        return result
+    tracker.update_step(0.7, "Searching OpenTargets for target indications...")
+    response = _safe_call(opentargets_search, query=query)
+    identifier = re.search(r'ENSG\d+', _extract_from_response(response)[:3000])
+    if not identifier or not opentargets_details:
+        return result
+    details = _safe_call(opentargets_details, id=identifier[0])
+    if details:
+        seen = {item['name'].lower() for item in result['items']}
+        for name in re.findall(r'"name":\s*"([^"]{5,60})"', _extract_from_response(details)[:10000]):
+            if name.lower() not in seen:
+                seen.add(name.lower())
+                result['items'].append(dict(name=name, trial_count=''))
+        result['provenance'].append(f"OpenTargets target details for: {identifier[0]}")
     return result
 
-
-# ─── Main orchestrator ────────────────────────────────────────
 
 def get_clinical_trial_landscape(
     query: str,
@@ -1077,244 +787,107 @@ def get_clinical_trial_landscape(
     mcp_funcs: Optional[Dict] = None,
     progress_callback=None,
 ) -> Dict[str, Any]:
-    """
-    Main orchestrator for clinical trial landscape analysis.
-
-    Sequential execution (MCP client is NOT thread-safe):
-    1. Overview: phase & status breakdown from CT.gov
-    2. Phase distribution: from overview data + year trends
-    3. Enrollment: individual study details (dynamic sampling)
-    4. Endpoints: study details + PubMed (dynamic extraction)
-    5. Sponsors: from trial data (pattern-based classification)
-    6. Geography: dynamic country extraction from detail text
-    7. Competitors: CT.gov + OpenTargets (dynamic noise filtering)
-    8. Assembly: combine + generate report
-    """
+    """Run sections in order so later sections reuse cached trial details."""
     if not query:
-        return {'error': 'query is required', 'visualization': '', 'provenance': [], 'errors': {'input': 'query is required'}}
+        return {'error': 'query is required', 'visualization': '', 'provenance': [],
+                'errors': {'input': 'query is required'}}
 
-    if mcp_funcs is None:
-        mcp_funcs = {}
+    tools = mcp_funcs or {}
+    search = tools.get('ctgov_search')
+    detail = tools.get('ctgov_get_study')
+    flags = {'endpoints': skip_endpoints, 'sponsors': skip_sponsors}
+    skipped = {key for key, flag in flags.items() if flag}
+    tracker = create_progress_tracker(callback=progress_callback, skip_sections=skipped)
+    if query_type == 'auto':
+        query_type = _detect_query_type(query, search)
 
-    # Extract MCP functions
-    ctgov_search = mcp_funcs.get('ctgov_search')
-    ctgov_get_study = mcp_funcs.get('ctgov_get_study')
-    pubmed_search = mcp_funcs.get('pubmed_search')
-    opentargets_search = mcp_funcs.get('opentargets_search')
-    opentargets_details = mcp_funcs.get('opentargets_details')
-    opentargets_drug = mcp_funcs.get('opentargets_drug')
+    errors = {}
+    sections = {}
 
-    # Determine skipped sections
-    skip_set = set()
-    if skip_endpoints:
-        skip_set.add('endpoints')
-    if skip_sponsors:
-        skip_set.add('sponsors')
-
-    tracker = create_progress_tracker(
-        callback=progress_callback,
-        skip_sections=skip_set,
-    )
-
-    # Auto-detect query type using data-driven approach
-    if query_type == "auto":
-        query_type = _detect_query_type(query, ctgov_search)
-
-    result = {
-        'query': query,
-        'query_type': query_type,
-        'overview': {},
-        'phase_distribution': {},
-        'enrollment': {},
-        'endpoints': {},
-        'sponsors': {},
-        'geography': {},
-        'competitors': {},
-        '_skip_endpoints': skip_endpoints,
-        '_skip_sponsors': skip_sponsors,
-        'visualization': '',
-        'provenance': [],
-        'errors': {},
-    }
-
-    # ============================================================
-    # STEP 1: Overview
-    # ============================================================
-    tracker.start_step('overview', f"Building overview for '{query}' (type={query_type})...")
-    try:
-        overview = _build_overview(query, query_type, ctgov_search, tracker)
-        result['overview'] = overview
-        if overview.get('error'):
-            result['errors']['overview'] = overview['error']
-    except Exception as e:
-        result['errors']['overview'] = str(e)
-        result['overview'] = {'error': str(e), 'all_nct_ids': [], 'provenance': [f"Overview failed: {e}"]}
-        traceback.print_exc()
-    tracker.complete_step(f"Overview complete: {result['overview'].get('total_trials', 0)} trials found")
-
-    # ============================================================
-    # STEP 2: Phase Distribution
-    # ============================================================
-    tracker.start_step('phase_distribution', "Analyzing phase distribution...")
-    try:
-        phase_dist = _build_phase_distribution(result['overview'], ctgov_search, query, query_type, tracker)
-        result['phase_distribution'] = phase_dist
-    except Exception as e:
-        result['errors']['phase_distribution'] = str(e)
-        result['phase_distribution'] = {'error': str(e), 'provenance': []}
-        traceback.print_exc()
-    tracker.complete_step("Phase distribution complete")
-
-    # ============================================================
-    # STEP 3: Enrollment
-    # ============================================================
-    tracker.start_step('enrollment', "Analyzing enrollment data...")
-    try:
-        enrollment = _build_enrollment(result['overview'], ctgov_get_study, tracker)
-        result['enrollment'] = enrollment
-        if enrollment.get('error'):
-            result['errors']['enrollment'] = enrollment['error']
-    except Exception as e:
-        result['errors']['enrollment'] = str(e)
-        result['enrollment'] = {'error': str(e), 'provenance': []}
-        traceback.print_exc()
-    tracker.complete_step(f"Enrollment complete: {result['enrollment'].get('total_enrolled', 0)} total enrolled")
-
-    # Populate year trends now that _detail_text is available from enrollment step
-    try:
-        _populate_year_trends(result['overview'], result['phase_distribution'])
-    except Exception as e:
-        print(f"  Year trends failed: {e}")
-
-    # ============================================================
-    # STEP 4: Endpoints (optional)
-    # ============================================================
-    if not skip_endpoints:
-        tracker.start_step('endpoints', "Extracting endpoint data...")
+    def run(name, message, build, *args):
+        if name in skipped:
+            sections[name] = {}
+            return
+        tracker.start_step(name, message)
         try:
-            endpoints = _build_endpoints(result['overview'], ctgov_get_study, pubmed_search, query, query_type, tracker)
-            result['endpoints'] = endpoints
-            if endpoints.get('error'):
-                result['errors']['endpoints'] = endpoints['error']
-        except Exception as e:
-            result['errors']['endpoints'] = str(e)
-            result['endpoints'] = {'error': str(e), 'provenance': []}
+            data = build(*args, tracker)
+        except Exception as exc:
+            data = {'error': str(exc), 'provenance': []}
+            if name == 'overview':
+                data.update(all_nct_ids=[], provenance=[f"Overview failed: {exc}"])
             traceback.print_exc()
-        tracker.complete_step(f"Endpoints complete: {len(result['endpoints'].get('primary_endpoints', []))} endpoints found")
+        sections[name] = data
+        if data.get('error'):
+            errors[name] = data['error']
+        message = name.replace('_', ' ').capitalize() + " complete"
+        if name == 'overview':
+            message += f": {data.get('total_trials', 0)} trials found"
+        elif name == 'enrollment':
+            message += f": {data.get('total_enrolled', 0)} total enrolled"
+        elif name == 'endpoints':
+            message += f": {len(data.get('primary_endpoints', []))} endpoints found"
+        elif name == 'sponsors':
+            message += f": {len(data.get('top_sponsors', []))} sponsors found"
+        elif name == 'competitors':
+            message += f": {len(data.get('items', []))} found"
+        tracker.complete_step(message)
+        return data
 
-    # ============================================================
-    # STEP 5: Sponsors (optional)
-    # ============================================================
-    if not skip_sponsors:
-        tracker.start_step('sponsors', "Analyzing sponsors...")
-        try:
-            sponsors = _build_sponsors(result['overview'], tracker)
-            result['sponsors'] = sponsors
-        except Exception as e:
-            result['errors']['sponsors'] = str(e)
-            result['sponsors'] = {'error': str(e), 'provenance': []}
-            traceback.print_exc()
-        tracker.complete_step(f"Sponsors complete: {len(result['sponsors'].get('top_sponsors', []))} sponsors found")
-
-    # ============================================================
-    # STEP 6: Geography
-    # ============================================================
-    tracker.start_step('geography', "Mapping geographic distribution...")
+    overview = run('overview', f"Building overview for '{query}' (type={query_type})...",
+                   _build_overview, query, query_type, search)
+    distribution = run('phase_distribution', "Analyzing phase distribution...",
+                       _build_phase_distribution, overview, search, query, query_type)
+    run('enrollment', "Analyzing enrollment data...", _build_enrollment, overview, detail)
     try:
-        geography = _build_geography(result['overview'], tracker)
-        result['geography'] = geography
-    except Exception as e:
-        result['errors']['geography'] = str(e)
-        result['geography'] = {'error': str(e), 'provenance': []}
-        traceback.print_exc()
-    tracker.complete_step("Geography complete")
+        _populate_year_trends(overview, distribution)
+    except Exception as exc:
+        print(f"  Year trends failed: {exc}")
+    run('endpoints', "Extracting endpoint data...", _build_endpoints,
+        overview, detail, tools.get('pubmed_search'), query, query_type)
+    run('sponsors', "Analyzing sponsors...", _build_sponsors, overview)
+    run('geography', "Mapping geographic distribution...", _build_geography, overview)
+    run('competitors', "Identifying competitors...", _build_competitors, query, query_type,
+        search, tools.get('opentargets_search'), tools.get('opentargets_details'), tools.get('opentargets_drug'))
 
-    # ============================================================
-    # STEP 7: Competitors
-    # ============================================================
-    tracker.start_step('competitors', "Identifying competitors...")
-    try:
-        competitors = _build_competitors(
-            query, query_type,
-            ctgov_search, opentargets_search, opentargets_details, opentargets_drug,
-            tracker,
-        )
-        result['competitors'] = competitors
-    except Exception as e:
-        result['errors']['competitors'] = str(e)
-        result['competitors'] = {'error': str(e), 'provenance': []}
-        traceback.print_exc()
-    tracker.complete_step(f"Competitors complete: {len(result['competitors'].get('items', []))} found")
-
-    # ============================================================
-    # STEP 8: Assembly
-    # ============================================================
     tracker.start_step('assembly', "Generating landscape report...")
-
-    # Collect all provenance
-    for section_key in ['overview', 'phase_distribution', 'enrollment', 'endpoints', 'sponsors', 'geography', 'competitors']:
-        section_data = result.get(section_key, {})
-        if isinstance(section_data, dict):
-            result['provenance'].extend(section_data.get('provenance', []))
-
-    # Generate ASCII report
-    result['visualization'] = generate_report(result)
-
-    # Clean up internal keys
-    if '_skip_endpoints' in result:
-        del result['_skip_endpoints']
-    if '_skip_sponsors' in result:
-        del result['_skip_sponsors']
-    # Clean up _detail_text from trials
-    for trial in result.get('overview', {}).get('all_nct_ids', []):
+    result = {
+        'query': query, 'query_type': query_type, **sections, 'visualization': '',
+        'provenance': [item for data in sections.values() for item in data.get('provenance', [])],
+        'errors': errors,
+    }
+    result['visualization'] = generate_report(dict(result, _skip_endpoints=skip_endpoints, _skip_sponsors=skip_sponsors))
+    for trial in overview.get('all_nct_ids', []):
         trial.pop('_detail_text', None)
-
     tracker.complete_step("Clinical trial landscape report complete")
-
     if progress_callback:
         progress_callback(100, "Done")
-
     return result
 
 
-# ─── CLI entry point ──────────────────────────────────────────
-
 def _build_bioclaw_mcp_funcs():
-    """Build mcp_funcs dict using McpClient for BioClaw container/local execution."""
     from mcp_client import McpClient
 
-    clients = {}
-    mcp_funcs = {}
-    server_map = {
-        'ctgov': ('ct_gov_studies', {
-            'ctgov_search': {'method': 'search'},
-            'ctgov_get_study': {'method': 'get'},
+    tools, clients = {}, {}
+    for server, tool, methods in (
+        ('ctgov', 'ct_gov_studies', {'ctgov_search': 'search', 'ctgov_get_study': 'get'}),
+        ('pubmed', 'pubmed_articles', {'pubmed_search': 'search_keywords'}),
+        ('opentargets', 'opentargets_info', {
+            'opentargets_search': 'search_targets',
+            'opentargets_details': 'get_target_details',
+            'opentargets_drug': 'search_diseases',
         }),
-        'pubmed': ('pubmed_articles', {
-            'pubmed_search': {'method': 'search_keywords'},
-        }),
-        'opentargets': ('opentargets_info', {
-            'opentargets_search': {'method': 'search_targets'},
-            'opentargets_details': {'method': 'get_target_details'},
-            'opentargets_drug': {'method': 'search_diseases'},
-        }),
-    }
-    for srv_name, (tool_name, funcs) in server_map.items():
+    ):
         try:
-            client = McpClient(srv_name)
+            client = McpClient(server)
             client.connect()
-            clients[srv_name] = client
-            for func_key, defaults in funcs.items():
-                def make_fn(c, t, d):
-                    def fn(**kw):
-                        merged = {**d, **kw}
-                        return c.call(t, **merged)
-                    return fn
-                mcp_funcs[func_key] = make_fn(client, tool_name, defaults)
-        except Exception as e:
-            print(f"  Warning: {srv_name}: {e}")
-    print(f"BioClaw MCP: loaded {len(mcp_funcs)} functions")
-    return mcp_funcs, clients
+        except Exception as exc:
+            print(f"  Warning: {server}: {exc}")
+            continue
+        clients[server] = client
+        for key, method in methods.items():
+            tools[key] = partial(client.call, tool, method=method)
+    print(f"BioClaw MCP: loaded {len(tools)} functions")
+    return tools, clients
 
 
 if __name__ == "__main__":
@@ -1335,17 +908,11 @@ if __name__ == "__main__":
 
     _cli_mcp_funcs, _cli_clients = _build_bioclaw_mcp_funcs()
 
-    result = get_clinical_trial_landscape(
-        query=args.query,
-        query_type=args.query_type,
-        skip_endpoints=args.skip_endpoints,
-        skip_sponsors=args.skip_sponsors,
-        mcp_funcs=_cli_mcp_funcs,
-        progress_callback=progress_cb,
-    )
-
-    for c in _cli_clients.values():
-        c.close()
+    try:
+        result = get_clinical_trial_landscape(**vars(args), mcp_funcs=_cli_mcp_funcs, progress_callback=progress_cb)
+    finally:
+        for client in _cli_clients.values():
+            client.close()
 
     print("\n" + result.get('visualization', 'No visualization generated'))
 

@@ -30,161 +30,73 @@ Extract options:
 USAGE
 }
 
-cmd_extract() {
-  local file=""
-  local layout=false
-  local first_page=""
-  local last_page=""
+fail() { echo "Error: $*" >&2; exit 1; }
 
-  # Parse arguments
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --layout)
-        layout=true
-        shift
-        ;;
-      --pages)
-        if [[ -z "${2:-}" ]]; then
-          echo "Error: --pages requires a range argument (e.g. 1-5)" >&2
-          exit 1
-        fi
-        local range="$2"
-        first_page="${range%-*}"
-        last_page="${range#*-}"
-        shift 2
-        ;;
-      -*)
-        echo "Error: Unknown option: $1" >&2
-        exit 1
-        ;;
-      *)
-        if [[ -z "$file" ]]; then
-          file="$1"
-        else
-          echo "Error: Unexpected argument: $1" >&2
-          exit 1
-        fi
-        shift
-        ;;
-    esac
-  done
-
-  if [[ -z "$file" ]]; then
-    echo "Error: No file specified" >&2
-    echo "Usage: pdf-reader extract <file> [--layout] [--pages N-M]" >&2
-    exit 1
-  fi
-
-  if [[ ! -f "$file" ]]; then
-    echo "Error: File not found: $file" >&2
-    exit 1
-  fi
-
-  # Build pdftotext arguments
-  local args=()
-  if [[ "$layout" == true ]]; then
-    args+=(-layout)
-  fi
-  if [[ -n "$first_page" ]]; then
-    args+=(-f "$first_page")
-  fi
-  if [[ -n "$last_page" ]]; then
-    args+=(-l "$last_page")
-  fi
-
-  pdftotext ${args[@]+"${args[@]}"} "$file" -
+require_pdf() {
+  [[ -n $1 ]] || fail 'No file specified'
+  [[ -f $1 ]] || fail "File not found: $1"
 }
 
-cmd_fetch() {
-  local url="${1:-}"
-  local filename="${2:-}"
+cmd_extract() {
+  local file='' range
+  local -a flags=()
+  while (($#)); do
+    case $1 in
+      --layout) flags+=(-layout) ;;
+      --pages)
+        range=${2:-}
+        [[ $range =~ ^[0-9]+(-[0-9]+)?$ ]] || fail 'Expected --pages N-M'
+        flags+=(-f "${range%-*}" -l "${range#*-}")
+        shift ;;
+      -*) fail "Unknown option: $1" ;;
+      *)
+        [[ -z $file ]] || fail "Unexpected argument: $1"
+        file=$1 ;;
+    esac
+    shift
+  done
+  require_pdf "$file"
+  pdftotext "${flags[@]}" "$file" -
+}
 
-  if [[ -z "$url" ]]; then
-    echo "Error: No URL specified" >&2
-    echo "Usage: pdf-reader fetch <url> [filename]" >&2
-    exit 1
-  fi
-
-  # Create temporary file
-  local tmpfile
-  tmpfile="$(mktemp /tmp/pdf-reader-XXXXXX.pdf)"
-  trap 'rm -f "$tmpfile"' EXIT
-
-  # Download
+# The subshell keeps the temporary file in scope until cleanup on every exit.
+cmd_fetch() (
+  local url=${1:-} filename=${2:-} tmp
+  [[ -n $url ]] || fail 'No URL specified'
+  tmp=$(mktemp "${TMPDIR:-/tmp}/pdf-reader.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
   echo "Downloading: $url" >&2
-  if ! curl -sL -o "$tmpfile" "$url"; then
-    echo "Error: Failed to download: $url" >&2
-    exit 1
-  fi
-
-  # Verify PDF header
-  local header
-  header="$(head -c 4 "$tmpfile")"
-  if [[ "$header" != "%PDF" ]]; then
-    echo "Error: Downloaded file is not a valid PDF (header: $header)" >&2
-    exit 1
-  fi
-
-  # Save with name if requested
-  if [[ -n "$filename" ]]; then
-    cp "$tmpfile" "$filename"
+  curl -fsSL -o "$tmp" -- "$url" || fail "Failed to download: $url"
+  [[ $(head -c 4 "$tmp") == '%PDF' ]] || fail 'Downloaded file is not a valid PDF'
+  if [[ -n $filename ]]; then
+    cp -- "$tmp" "$filename"
     echo "Saved to: $filename" >&2
   fi
+  pdftotext -layout "$tmp" -
+)
 
-  # Extract with layout
-  pdftotext -layout "$tmpfile" -
-}
+size() { du -h -- "$1" | cut -f1; }
 
 cmd_info() {
-  local file="${1:-}"
-
-  if [[ -z "$file" ]]; then
-    echo "Error: No file specified" >&2
-    echo "Usage: pdf-reader info <file>" >&2
-    exit 1
-  fi
-
-  if [[ ! -f "$file" ]]; then
-    echo "Error: File not found: $file" >&2
-    exit 1
-  fi
-
-  pdfinfo "$file"
-  echo ""
-  echo "File size:    $(du -h "$file" | cut -f1)"
+  require_pdf "${1:-}"
+  pdfinfo "$1"
+  printf '\nFile size:    %s\n' "$(size "$1")"
 }
 
 cmd_list() {
-  local found=false
-
-  # Use globbing to find PDFs (globstar makes **/ match recursively)
   shopt -s nullglob globstar
-
-  # Use associative array to deduplicate (*.pdf overlaps with **/*.pdf)
-  declare -A seen
-  for pdf in *.pdf **/*.pdf; do
-    [[ -v seen["$pdf"] ]] && continue
-    seen["$pdf"]=1
+  local pdf pages found=false
+  for pdf in **/*.pdf; do
+    [[ -f $pdf ]] || continue
     found=true
-
-    local pages="?"
-    local size
-    size="$(du -h "$pdf" | cut -f1)"
-
-    # Try to get page count from pdfinfo
-    if page_line="$(pdfinfo "$pdf" 2>/dev/null | grep '^Pages:')"; then
-      pages="$(echo "$page_line" | awk '{print $2}')"
-    fi
-
-    printf "%-60s %5s pages  %8s\n" "$pdf" "$pages" "$size"
+    pages=$(pdfinfo "$pdf" 2>/dev/null | awk '/^Pages:/ {print $2}') || pages='?'
+    printf '%-60s %5s pages  %8s\n' "$pdf" "${pages:-?}" "$(size "$pdf")"
   done
-
-  if [[ "$found" == false ]]; then
-    echo "No PDF files found in current directory tree." >&2
+  if [[ $found == false ]]; then
+    echo 'No PDF files found in current directory tree.' >&2
   fi
 }
 
-# Main dispatch
 command="${1:-help}"
 shift || true
 

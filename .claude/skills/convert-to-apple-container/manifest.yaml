@@ -9,6 +9,7 @@ modifies:
   - src/container-runner.ts
   - container/build.sh
   - container/Dockerfile
+  - container/entrypoint.sh
 structured: {}
 conflicts: []
 depends: []

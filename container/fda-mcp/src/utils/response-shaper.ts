@@ -58,48 +58,22 @@ function truncateText(value: unknown, maxChars: number): unknown {
   return value;
 }
 
-function extractDotPath(current: unknown, parts: string[], index: number): unknown {
-  if (current === null || current === undefined) return undefined;
-  if (index >= parts.length) return current;
-
-  if (Array.isArray(current)) {
-    const collected: unknown[] = [];
-    for (const item of current) {
-      const val = extractDotPath(item, parts, index);
-      if (val !== undefined) {
-        if (Array.isArray(val)) {
-          collected.push(...val);
-        } else {
-          collected.push(val);
-        }
-      }
-    }
-    return collected.length > 0 ? collected : undefined;
+function project(value: unknown, parts: string[]): unknown {
+  if (!parts.length) return value ?? undefined;
+  if (Array.isArray(value)) {
+    const values = value.flatMap(item => project(item, parts)).filter(item => item !== undefined);
+    return values.length ? values : undefined;
   }
-
-  if (typeof current === 'object') {
-    return extractDotPath((current as Record<string, unknown>)[parts[index]], parts, index + 1);
-  }
-
+  const [key, ...rest] = parts;
+  if (isRecord(value) && Object.hasOwn(value, key)) return project(value[key], rest);
   return undefined;
 }
 
-function getByDotPath(obj: Record<string, unknown>, dotPath: string): unknown {
-  const parts = dotPath.split('.').filter(Boolean);
-  return extractDotPath(obj, parts, 0);
-}
-
-function projectFields(record: Record<string, unknown>, fields: string[]): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const field of fields) {
-    const trimmed = field.trim();
-    if (!trimmed) continue;
-    const val = getByDotPath(record, trimmed);
-    if (val !== undefined) {
-      out[trimmed] = val;
-    }
-  }
-  return out;
+function select(record: Record<string, unknown>, keys: readonly string[], nested = false) {
+  const fields = keys.map(key => key.trim()).filter(Boolean);
+  return Object.fromEntries(fields.map(key => [
+    key, nested ? project(record, key.split('.').filter(Boolean)) : Object.hasOwn(record, key) ? record[key] : undefined
+  ]).filter(([, value]) => value !== undefined));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -149,34 +123,12 @@ function shapeLabelRecord(
   };
 
   // Explicit section selection returns full text for requested sections only
-  if (sections && sections.length > 0) {
-    const selected: Record<string, unknown> = {};
-    for (const sec of sections) {
-      const key = sec.trim();
-      if (key && record[key] !== undefined) {
-        selected[key] = record[key];
-      }
-    }
-    return {
-      ...header,
-      sections: selected
-    };
-  }
-
-  if (detail === 'summary') {
-    return header;
-  }
-
-  // Standard detail: header + bounded excerpts of key clinical sections
-  const excerpts: Record<string, unknown> = {};
-  for (const sec of STANDARD_LABEL_SECTIONS) {
-    if (record[sec] !== undefined) {
-      excerpts[sec] = truncateText(record[sec], 1200);
-    }
-  }
+  if (sections?.length) return { ...header, sections: select(record, sections) };
+  if (detail === 'summary') return header;
+  const standard = select(record, STANDARD_LABEL_SECTIONS);
   return {
     ...header,
-    sections: excerpts
+    sections: Object.fromEntries(Object.entries(standard).map(([key, text]) => [key, truncateText(text, 1200)]))
   };
 }
 
@@ -364,33 +316,14 @@ export function shapeSingleRecord(
   sections?: string[],
   fields?: string[]
 ): Record<string, unknown> {
-  const hasFields = Boolean(fields && fields.length > 0);
-  const hasSections = searchType === 'label' && Boolean(sections && sections.length > 0);
-
-  if (hasFields && hasSections) {
-    const projected = projectFields(record, fields!);
-    const selected: Record<string, unknown> = {};
-    for (const sec of sections!) {
-      const key = sec.trim();
-      if (key && record[key] !== undefined) {
-        selected[key] = record[key];
-      }
-    }
-    return {
-      ...projected,
-      sections: selected
-    };
+  const includeSections = searchType === 'label' && sections?.length;
+  if (fields?.length) {
+    const projected = select(record, fields, true);
+    if (includeSections) projected.sections = select(record, sections);
+    return projected;
   }
-
-  if (hasFields) {
-    return projectFields(record, fields!);
-  }
-  if (hasSections) {
-    return shapeLabelRecord(record, detail, sections);
-  }
-  if (detail === 'full') {
-    return record;
-  }
+  if (includeSections) return shapeLabelRecord(record, detail, sections);
+  if (detail === 'full') return record;
 
   switch (searchType) {
     case 'label':
@@ -427,51 +360,27 @@ export function shapeAndCapResults(
   searchType: FdaSearchType,
   envelopeOverheadBytes = 0
 ): ShapedResultsOutput {
-  const detail: FdaDetailLevel = params.detail ?? 'standard';
+  const detail = params.detail ?? 'standard';
   const maxBytes = params.max_bytes ?? (detail === 'full' ? DEFAULT_MAX_BYTES_FULL : DEFAULT_MAX_BYTES_COMPACT);
-  const recordBudget = Math.max(0, maxBytes - envelopeOverheadBytes);
+  const results: Record<string, unknown>[] = [];
+  let estimatedBytes = envelopeOverheadBytes + 2; // Array brackets.
 
-  const shaped: Record<string, unknown>[] = params.count
-    ? (rawResults as Record<string, unknown>[])
-    : rawResults.map((r) =>
-        shapeSingleRecord(
-          (r && typeof r === 'object' ? r : { value: r }) as Record<string, unknown>,
-          searchType,
-          detail,
-          params.sections,
-          params.fields
-        )
-      );
-
-  // Enforce maxBytes cleanly at record/bucket boundaries against the remaining budget
-  const kept: Record<string, unknown>[] = [];
-  let runningBytes = 2; // "[]"
-  let truncatedByByteCap = false;
-
-  for (const item of shaped) {
-    const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8') + (kept.length > 0 ? 1 : 0);
-    if (runningBytes + itemBytes > recordBudget) {
-      truncatedByByteCap = true;
-      break;
-    }
-    kept.push(item);
-    runningBytes += itemBytes;
+  for (const raw of rawResults) {
+    const record = isRecord(raw) ? raw : { value: raw };
+    const next = params.count ? record : shapeSingleRecord(record, searchType, detail, params.sections, params.fields);
+    const size = Buffer.byteLength(JSON.stringify(next)) + (results.length ? 1 : 0);
+    if (estimatedBytes + size > maxBytes) break;
+    results.push(next);
+    estimatedBytes += size;
   }
 
-  const oversizedFirstRecord = truncatedByByteCap && kept.length === 0 && shaped.length > 0;
-  const skip = params.skip || 0;
-  // Only advertise nextSkip when at least 1 record advanced (never emit a non-advancing loop)
-  const canAdvance = truncatedByByteCap && !params.count && kept.length > 0;
-
+  const truncatedByByteCap = results.length < rawResults.length;
+  const canAdvance = truncatedByByteCap && !params.count && results.length > 0;
   return {
-    results: kept,
-    detail,
-    truncatedByByteCap,
-    oversizedFirstRecord,
-    returnedBeforeCap: shaped.length,
-    returnedAfterCap: kept.length,
-    maxBytes,
-    estimatedBytes: runningBytes + envelopeOverheadBytes,
-    ...(canAdvance ? { nextSkip: skip + kept.length } : {})
+    results, detail, truncatedByByteCap, maxBytes, estimatedBytes,
+    oversizedFirstRecord: truncatedByByteCap && !results.length,
+    returnedBeforeCap: rawResults.length,
+    returnedAfterCap: results.length,
+    ...(canAdvance && { nextSkip: (params.skip ?? 0) + results.length })
   };
 }

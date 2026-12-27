@@ -1,23 +1,18 @@
 #!/bin/bash
-# Build the NanoClaw agent container image
+set -eu
 
-set -e
+cd "$(dirname "${BASH_SOURCE[0]}")"
+image="nanoclaw-agent:${1:-latest}"
+read -r -a runtime <<< "${CONTAINER_RUNTIME:-container}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+printf 'Building NanoClaw agent container image...\nImage: %s\n' "$image"
+"${runtime[@]}" build -t "$image" .
 
-IMAGE_NAME="nanoclaw-agent"
-TAG="${1:-latest}"
-CONTAINER_RUNTIME="${CONTAINER_RUNTIME:-container}"
+cat <<EOF
 
-echo "Building NanoClaw agent container image..."
-echo "Image: ${IMAGE_NAME}:${TAG}"
+Build complete!
+Image: $image
 
-${CONTAINER_RUNTIME} build -t "${IMAGE_NAME}:${TAG}" .
-
-echo ""
-echo "Build complete!"
-echo "Image: ${IMAGE_NAME}:${TAG}"
-echo ""
-echo "Test with:"
-echo "  echo '{\"prompt\":\"What is 2+2?\",\"groupFolder\":\"test\",\"chatJid\":\"test@g.us\",\"isMain\":false}' | ${CONTAINER_RUNTIME} run -i ${IMAGE_NAME}:${TAG}"
+Test with:
+  echo '{"prompt":"What is 2+2?","groupFolder":"test","chatJid":"test@g.us","isMain":false}' | ${runtime[*]} run -i $image
+EOF

@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""
-Disease Burden Analysis - Main entry point & orchestrator.
+"""Report disease burden from registry, population, literature and spending data."""
 
-Produces a comprehensive disease burden profile by aggregating data from
-CDC, WHO, Data Commons, PubMed, ClinicalTrials.gov, and Medicare.
-
-Usage:
-    CLI: PYTHONPATH=.claude:$PYTHONPATH python3 .claude/skills/disease-burden-analysis/scripts/get_disease_burden_analysis.py "type 2 diabetes"
-    Server: Injected via skill executor with mcp_funcs
-"""
-
+from collections import Counter, defaultdict
+from functools import partial
 import sys
 import os
 import re
@@ -24,24 +17,30 @@ from visualization_utils import generate_report
 
 # ─── Helper: safe text extraction ──────────────────────────────
 def _flatten_text(val) -> str:
-    """Flatten PubMed markup dicts or nested structures to plain text."""
-    if isinstance(val, str):
-        return val
-    if isinstance(val, dict):
-        parts = []
-        if '_' in val:
-            parts.append(str(val['_']))
-        for k, v in val.items():
-            if k == '_':
-                continue
-            if isinstance(v, list):
-                parts.extend(str(x) for x in v)
-            else:
-                parts.append(str(v))
-        return ' '.join(parts)
+    """PubMed markup puts the leading text under the underscore key."""
     if isinstance(val, list):
-        return ' '.join(_flatten_text(x) for x in val)
-    return str(val) if val else ''
+        return ' '.join(map(_flatten_text, val))
+    if not isinstance(val, dict):
+        return str(val) if val else ''
+    parts = [str(val['_'])] if '_' in val else []
+    for key, value in val.items():
+        if key != '_':
+            parts.extend(map(str, value if isinstance(value, list) else [value]))
+    return ' '.join(parts)
+
+
+def _articles(response):
+    if isinstance(response, dict):
+        response = response.get('articles')
+    return response if isinstance(response, list) else []
+
+
+def _numbers(rows, field):
+    for row in rows:
+        try:
+            yield float(row.get(field))
+        except (TypeError, ValueError):
+            continue
 
 
 def _who_keyword(disease: str) -> str:
@@ -162,248 +161,130 @@ def _find_brfss_topic(disease: str) -> Optional[str]:
 
 
 def _parse_brfss_demographics(data_rows: list, section: dict) -> None:
-    """Parse BRFSS comprehensive data into demographic distributions.
-
-    BRFSS uses break_out_category ('Age Group', 'Sex', 'Race/Ethnicity')
-    and break_out ('18-24', 'Male', 'White, non-Hispanic', etc.) for
-    stratification. National-level rows have no breakdowns, so state-level
-    data is averaged across states per group.
-    """
-    from collections import defaultdict
-
-    # Accumulate values per (category, group) for cross-state averaging
-    accum = defaultdict(list)  # (category, group) -> [values]
-
-    for row in data_rows:
-        if not row:  # Skip empty dicts
-            continue
-        cat = row.get('break_out_category', '')
-        group = row.get('break_out', '')
-        val = row.get('data_value')
-        if not cat or not group or val is None:
-            continue
-        try:
-            val = float(val)
-        except (ValueError, TypeError):
-            continue
-        accum[(cat, group)].append(val)
-
-    # Average across states and classify
-    for (cat, group), values in sorted(accum.items()):
-        if not values:
-            continue
-        avg = sum(values) / len(values)
-
-        if cat == 'Age Group':
-            section['age_distribution'].append({'group': group, 'percent': round(avg, 1)})
-        elif cat == 'Sex':
-            section['sex_distribution'].append({'group': group, 'percent': round(avg, 1)})
-        elif cat == 'Race/Ethnicity':
-            section['race_distribution'].append({'group': group, 'percent': round(avg, 1)})
-        elif cat == 'Household Income':
-            section['income_distribution'].append({'group': group, 'percent': round(avg, 1)})
-        elif cat == 'Education Attained':
-            section['education_distribution'].append({'group': group, 'percent': round(avg, 1)})
-
-
-# ─── Section: Epidemiology ─────────────────────────────────────
-def _fetch_epidemiology(
-    disease: str,
-    geography: str,
-    cdc_search,
-    who_search,
-    datacommons_search,
-    tracker,
-) -> Dict[str, Any]:
-    """Fetch prevalence, incidence, mortality from CDC + WHO + DataCommons."""
-    section = {
-        'prevalence': {},
-        'incidence': {},
-        'mortality': {},
-        'dalys': {},
-        'additional_metrics': [],
-        'provenance': [],
+    """Average reported state percentages within each demographic group."""
+    fields = {
+        'Age Group': 'age_distribution', 'Sex': 'sex_distribution',
+        'Race/Ethnicity': 'race_distribution', 'Household Income': 'income_distribution',
+        'Education Attained': 'education_distribution',
     }
+    groups = defaultdict(list)
+    for row in data_rows:
+        if not row:
+            continue
+        field = fields.get(row.get('break_out_category'))
+        group = row.get('break_out')
+        if field and group:
+            groups[field, group].append(row)
+    for (field, group), rows in sorted(groups.items()):
+        values = list(_numbers(rows, 'data_value'))
+        if values:
+            section[field].append(dict(group=group, percent=round(sum(values) / len(values), 1)))
 
+
+def _cdc_prevalence(disease, search, section):
+    measure = _find_cdc_measure(disease)
+    if measure:
+        for year in ('2024', '2023', '2022'):
+            response = _safe_call(search, method='get_places_data', geography_level='county',
+                                  measure_id=measure, year=year, limit=50)
+            if isinstance(response, dict) and isinstance(response.get('data'), list) and response['data']:
+                break
+    else:
+        response = _safe_call(search, method='search_dataset', dataset_name=disease, limit=50)
+    if not isinstance(response, dict):
+        return
+    rows = response.get('data')
+    if not isinstance(rows, list) or not rows:
+        if isinstance(response.get('content'), str):
+            section['additional_metrics'].append(dict(label='CDC Data', value=response['content'][:200]))
+            section['provenance'].append("CDC: free-text data response")
+        return
+
+    values = []
+    for row in rows:
+        try:
+            values.append(float(row.get('Data_Value') or row.get('data_value')))
+        except (TypeError, ValueError):
+            continue
+    if values:
+        section['prevalence'] = {
+            'value': f"{sum(values) / len(values):.1f}%", 'unit': 'age-adjusted prevalence',
+            'source': 'CDC PLACES', 'year': '2024', 'sample_size': len(values),
+        }
+        section['provenance'].append(f"CDC PLACES: {measure or disease} prevalence ({len(values)} counties)")
+
+
+def _who_reading(search, indicator, *, top, include_year=False, **filters):
+    code = indicator.get('code')
+    if not code:
+        return None
+    response = _safe_call(search, method='get_health_data', indicator_code=code, top=top, **filters)
+    if not isinstance(response, dict):
+        return None
+    rows = response.get('data', response.get('value')) or []
+    if include_year:
+        rows = rows[:5]
+    for row in rows:
+        value = row.get('numeric_value', row.get('NumericValue'))
+        if value is not None:
+            metric = dict(value=str(value), unit=indicator.get('name', ''), source='WHO GHO')
+            if include_year:
+                year = row.get('time_dim', row.get('TimeDim'))
+                metric['year'] = str(year) if year else ''
+            return metric
+    return None
+
+
+def _who_burden(disease, geography, search, section):
+    keyword = _who_keyword(disease)
+    response = _safe_call(search, method='search_indicators', keywords=keyword)
+    if not isinstance(response, dict) or not response.get('indicators'):
+        return
+    indicators = response['indicators']
+
+    def matches(indicator, words):
+        label = (indicator.get('name') or '').lower()
+        return any(word in label for word in words)
+
+    fields = {
+        'mortality': ('death', 'mort'), 'prevalence': ('prevalence',),
+        'incidence': ('incidence',), 'dalys': ('daly', 'disability', 'burden'),
+    }
+    candidates = [item for item in indicators if matches(item, fields['mortality'])] or indicators
+    first = candidates[0]
+    field = next((key for key, words in fields.items() if matches(first, words)), 'prevalence')
+    region = "SpatialDim eq 'USA'" if geography.upper() == 'US' else None
+    reading = _who_reading(search, first, top=20, include_year=True, filter=region)
+    if reading and not section[field].get('value'):
+        section[field] = reading
+    section['provenance'].append(
+        f"WHO GHO: searched '{keyword}' -> {len(indicators)} indicators ({len(candidates)} mortality-related)"
+    )
+
+    dalys = [item for item in indicators if matches(item, fields['dalys'])]
+    if dalys:
+        reading = _who_reading(search, dalys[0], top=10)
+        if reading:
+            section['dalys'] = reading
+        section['provenance'].append(f"WHO GHO: {len(dalys)} DALY-related indicators found")
+
+
+def _fetch_epidemiology(disease, geography, cdc_search, who_search, datacommons_search, tracker):
+    section = dict(prevalence={}, incidence={}, mortality={}, dalys={}, additional_metrics=[], provenance=[])
     tracker.start_step('epidemiology', f"Fetching epidemiology data for {disease}...")
-
-    # --- CDC: US prevalence data ---
     if cdc_search and geography.upper() in ('US', 'GLOBAL'):
         try:
             tracker.update_step(0.1, "Querying CDC for prevalence...")
-            measure_id = _find_cdc_measure(disease)
+            _cdc_prevalence(disease, cdc_search, section)
+        except Exception as exc:
+            section['additional_metrics'].append(dict(label='CDC Error', value=str(exc)[:100]))
 
-            if measure_id:
-                # Use PLACES data for exact measure (try recent years)
-                cdc_resp = None
-                for year in ('2024', '2023', '2022'):
-                    cdc_resp = _safe_call(
-                        cdc_search,
-                        method='get_places_data',
-                        geography_level='county',
-                        measure_id=measure_id,
-                        year=year,
-                        limit=50,
-                    )
-                    if cdc_resp and isinstance(cdc_resp, dict):
-                        data_rows = cdc_resp.get('data', [])
-                        if data_rows and isinstance(data_rows, list):
-                            break  # Found data for this year
-            else:
-                # Fallback: search datasets
-                cdc_resp = _safe_call(
-                    cdc_search,
-                    method='search_dataset',
-                    dataset_name=disease,
-                    limit=50,
-                )
-
-            if cdc_resp and isinstance(cdc_resp, dict):
-                data_rows = cdc_resp.get('data', [])
-                if data_rows and isinstance(data_rows, list):
-                    # Extract average prevalence across counties
-                    values = []
-                    for row in data_rows:
-                        val = row.get('Data_Value') or row.get('data_value')
-                        if val is not None:
-                            try:
-                                values.append(float(val))
-                            except (ValueError, TypeError):
-                                pass
-                    if values:
-                        avg_prev = sum(values) / len(values)
-                        section['prevalence'] = {
-                            'value': f"{avg_prev:.1f}%",
-                            'unit': 'age-adjusted prevalence',
-                            'source': 'CDC PLACES',
-                            'year': '2024',
-                            'sample_size': len(values),
-                        }
-                        section['provenance'].append(
-                            f"CDC PLACES: {measure_id or disease} prevalence ({len(values)} counties)"
-                        )
-                elif isinstance(cdc_resp.get('content'), str):
-                    # Free-text response - extract what we can
-                    text = cdc_resp['content']
-                    section['additional_metrics'].append({
-                        'label': 'CDC Data',
-                        'value': _flatten_text(text)[:200],
-                    })
-                    section['provenance'].append("CDC: free-text data response")
-
-        except Exception as e:
-            section['additional_metrics'].append({
-                'label': 'CDC Error',
-                'value': str(e)[:100],
-            })
-
-    # --- WHO: Global burden ---
     tracker.update_step(0.4, "Querying WHO for global burden...")
     if who_search:
         try:
-            # Search for disease indicators
-            # WHO search_indicators uses OData contains() — multi-word AND
-            # phrases return 0 results. Search single keyword, filter client-side.
-            disease_keyword = _who_keyword(disease)
-            who_indicators = _safe_call(
-                who_search,
-                method='search_indicators',
-                keywords=disease_keyword,
-            )
-            indicators = []
-            if who_indicators and isinstance(who_indicators, dict):
-                indicators = who_indicators.get('indicators', [])
-                # Filter for mortality-related indicators client-side
-                mortality_indicators = [
-                    ind for ind in indicators
-                    if any(w in (ind.get('name', '') or '').lower()
-                           for w in ('death', 'mortality', 'mort'))
-                ]
-                # Determine which field this indicator maps to
-                is_mortality_specific = bool(mortality_indicators)
-                if not mortality_indicators:
-                    mortality_indicators = indicators  # fallback to all
-                if mortality_indicators:
-                    # Take the first relevant indicator and get data
-                    indicator_code = mortality_indicators[0].get('code', '')
-                    indicator_name = mortality_indicators[0].get('name', '')
-                    # Determine correct field based on indicator name
-                    ind_name_lower = (indicator_name or '').lower()
-                    if any(w in ind_name_lower for w in ('death', 'mortality', 'mort')):
-                        who_field = 'mortality'
-                    elif any(w in ind_name_lower for w in ('prevalence', 'incidence')):
-                        who_field = 'prevalence' if 'prevalence' in ind_name_lower else 'incidence'
-                    elif any(w in ind_name_lower for w in ('daly', 'disability', 'burden')):
-                        who_field = 'dalys'
-                    elif is_mortality_specific:
-                        who_field = 'mortality'
-                    else:
-                        who_field = 'prevalence'  # safe default for non-mortality indicators
-
-                    if indicator_code:
-                        who_data = _safe_call(
-                            who_search,
-                            method='get_health_data',
-                            indicator_code=indicator_code,
-                            top=20,
-                            filter="SpatialDim eq 'USA'" if geography.upper() == 'US' else None,
-                        )
-                        if who_data and isinstance(who_data, dict):
-                            # WHO response uses 'data' key with snake_case fields
-                            values_list = who_data.get('data', who_data.get('value', []))
-                            if values_list:
-                                for rec in values_list[:5]:
-                                    num_val = rec.get('numeric_value', rec.get('NumericValue'))
-                                    year = rec.get('time_dim', rec.get('TimeDim'))
-                                    if num_val is not None:
-                                        if not section[who_field].get('value'):
-                                            section[who_field] = {
-                                                'value': str(num_val),
-                                                'unit': indicator_name,
-                                                'year': str(year) if year else '',
-                                                'source': 'WHO GHO',
-                                            }
-                                        break
-
-                    section['provenance'].append(
-                        f"WHO GHO: searched '{disease_keyword}' -> {len(indicators)} indicators ({len(mortality_indicators)} mortality-related)"
-                    )
-
-            # Search for DALY indicators — reuse same indicator list,
-            # filter for DALY-related ones client-side
-            daly_indicators = [
-                ind for ind in indicators
-                if any(w in (ind.get('name', '') or '').lower()
-                       for w in ('daly', 'disability', 'burden'))
-            ]
-            if daly_indicators:
-                daly_code = daly_indicators[0].get('code', '')
-                daly_name = daly_indicators[0].get('name', '')
-                if daly_code:
-                    daly_data = _safe_call(
-                        who_search,
-                        method='get_health_data',
-                        indicator_code=daly_code,
-                        top=10,
-                    )
-                    if daly_data and isinstance(daly_data, dict):
-                        daly_values = daly_data.get('data', daly_data.get('value', []))
-                        if daly_values:
-                            for rec in daly_values:
-                                num_val = rec.get('numeric_value', rec.get('NumericValue'))
-                                if num_val is not None:
-                                    section['dalys'] = {
-                                        'value': str(num_val),
-                                        'unit': daly_name,
-                                        'source': 'WHO GHO',
-                                    }
-                                    break
-                section['provenance'].append(
-                    f"WHO GHO: {len(daly_indicators)} DALY-related indicators found"
-                )
-
-        except Exception as e:
-            section.setdefault('error', str(e))
+            _who_burden(disease, geography, who_search, section)
+        except Exception as exc:
+            section['error'] = str(exc)
 
     # --- DataCommons: population-level indicators ---
     tracker.update_step(0.7, "Querying Data Commons for population indicators...")
@@ -464,38 +345,23 @@ def _fetch_demographics(
         try:
             tracker.update_step(0.2, "Querying CDC BRFSS for demographics...")
 
-            # Map disease to BRFSS topic name
-            brfss_topic = _find_brfss_topic(disease)
-            if brfss_topic:
-                brfss_resp = _safe_call(
-                    cdc_search,
-                    method='search_dataset',
-                    dataset_name='brfss_comprehensive',
-                    where_clause=f"topic='{brfss_topic}' AND response='Yes' AND year='2024'",
-                    limit=1000,
-                    timeout_sec=90,
-                )
-                # Fallback to 2023 if 2024 returns no data
-                if brfss_resp and isinstance(brfss_resp, dict):
-                    data_rows = brfss_resp.get('data', [])
-                    if not data_rows or all(not r for r in data_rows):
-                        brfss_resp = _safe_call(
-                            cdc_search,
-                            method='search_dataset',
-                            dataset_name='brfss_comprehensive',
-                            where_clause=f"topic='{brfss_topic}' AND response='Yes' AND year='2023'",
-                            limit=1000,
-                            timeout_sec=90,
-                        )
-
-                if brfss_resp and isinstance(brfss_resp, dict):
-                    data_rows = brfss_resp.get('data', [])
-                    if data_rows:
-                        _parse_brfss_demographics(data_rows, section)
+            topic = _find_brfss_topic(disease)
+            if topic:
+                for year in ('2024', '2023'):
+                    response = _safe_call(
+                        cdc_search, method='search_dataset', dataset_name='brfss_comprehensive',
+                        where_clause=f"topic='{topic}' AND response='Yes' AND year='{year}'",
+                        limit=1000, timeout_sec=90,
+                    )
+                    if not response or not isinstance(response, dict):
+                        break
+                    rows = response.get('data', [])
+                    if rows and (any(rows) or year == '2023'):
+                        _parse_brfss_demographics(rows, section)
                         section['provenance'].append(
-                            f"CDC BRFSS Comprehensive: {brfss_topic} demographic data ({len(data_rows)} records)"
+                            f"CDC BRFSS Comprehensive: {topic} demographic data ({len(rows)} records)"
                         )
-
+                        break
         except Exception as e:
             section['error'] = str(e)
 
@@ -510,11 +376,7 @@ def _fetch_demographics(
                 num_results=5,
             )
             if pm_resp:
-                articles = []
-                if isinstance(pm_resp, dict):
-                    articles = pm_resp.get('articles', [])
-                elif isinstance(pm_resp, list):
-                    articles = pm_resp
+                articles = _articles(pm_resp)
 
                 disease_lower = disease.lower()
                 for article in articles[:5]:
@@ -571,127 +433,79 @@ def _fetch_demographics(
 
 
 # ─── Section: Trends ───────────────────────────────────────────
-def _fetch_trends(
-    disease: str,
-    geography: str,
-    datacommons_search,
-    datacommons_observations,
-    cdc_search,
-    tracker,
-) -> Dict[str, Any]:
-    """Fetch 5-10 year prevalence and mortality trends."""
-    section = {
-        'prevalence_trend': [],
-        'mortality_trend': [],
-        'summary': '',
-        'provenance': [],
-    }
+def _observations(response):
+    places = response.get('place_observations') if isinstance(response, dict) else None
+    if not isinstance(places, list) or not places:
+        return []
+    series = places[0].get('time_series')
+    if not isinstance(series, list):
+        return []
+    points = [
+        dict(year=str(item[0])[:4], value=item[1])
+        for item in series if isinstance(item, (list, tuple)) and len(item) >= 2
+    ]
+    return sorted(points, key=lambda point: point['year'])[-10:]
 
+
+def _prevalence_series(disease, geography, search, observations, tracker):
+    tracker.update_step(0.2, "Searching Data Commons for trend indicators...")
+    us = geography.upper() == 'US'
+    response = _safe_call(search, query=f"{disease} prevalence",
+                          places=["United States"] if us else None, include_topics=False)
+    if not isinstance(response, dict):
+        return [], []
+    names = response.get('dcid_name_mappings', {})
+    for row in response.get('variables', [])[:3]:
+        variable = row.get('dcid')
+        places = row.get('places_with_data')
+        if not variable or not places:
+            continue
+        place = next((p for p in places if us and 'country/USA' in str(p)), places[0])
+        if not place:
+            continue
+        tracker.update_step(0.5, "Fetching time series from Data Commons...")
+        for date in ('all', 'latest'):
+            series = _observations(_safe_call(observations, variable_dcid=variable, place_dcid=place, date=date))
+            if series:
+                source = f"Data Commons: {names.get(variable, variable)} time series for {names.get(place, place)}"
+                return series, [source]
+    return [], []
+
+
+def _change(start, end):
+    try:
+        first, last = float(start['value']), float(end['value'])
+    except (ValueError, TypeError):
+        return None
+    if first:
+        return (last - first) / first * 100
+    return None
+
+
+def _fetch_trends(disease, geography, datacommons_search, datacommons_observations, cdc_search, tracker):
     tracker.start_step('trends', "Fetching trend data...")
-
-    # --- DataCommons: time series ---
+    section = dict(prevalence_trend=[], mortality_trend=[], summary='', provenance=[])
     if datacommons_search and datacommons_observations:
         try:
-            tracker.update_step(0.2, "Searching Data Commons for trend indicators...")
-            # Step 1: Find variable DCID
-            dc_search_resp = _safe_call(
-                datacommons_search,
-                query=f"{disease} prevalence",
-                places=["United States"] if geography.upper() == 'US' else None,
-                include_topics=False,
+            series, sources = _prevalence_series(
+                disease, geography, datacommons_search, datacommons_observations, tracker,
             )
-
-            if dc_search_resp and isinstance(dc_search_resp, dict):
-                variables = dc_search_resp.get('variables', [])
-                name_map = dc_search_resp.get('dcid_name_mappings', {})
-
-                # Try multiple variables until one returns time series data
-                for var_info in variables[:3]:
-                    if section['prevalence_trend']:
-                        break  # already got data from a previous variable
-                    var_dcid = var_info.get('dcid', '')
-                    places_with_data = var_info.get('places_with_data', [])
-
-                    # Use first available place DCID
-                    place_dcid = None
-                    if geography.upper() == 'US':
-                        # Look for US-level place
-                        for p in places_with_data:
-                            if 'country/USA' in str(p) or p == 'country/USA':
-                                place_dcid = p
-                                break
-                        if not place_dcid and places_with_data:
-                            place_dcid = places_with_data[0]
-                    elif places_with_data:
-                        place_dcid = places_with_data[0]
-
-                    if not (var_dcid and place_dcid):
-                        continue
-
-                    tracker.update_step(0.5, "Fetching time series from Data Commons...")
-                    # Try date='all' first, fallback to 'latest'
-                    for date_param in ('all', 'latest'):
-                        obs_resp = _safe_call(
-                            datacommons_observations,
-                            variable_dcid=var_dcid,
-                            place_dcid=place_dcid,
-                            date=date_param,
-                        )
-
-                        if obs_resp and isinstance(obs_resp, dict):
-                            # DataCommons: {place_observations: [{time_series: [[date_str, val], ...]}]}
-                            place_obs = obs_resp.get('place_observations', [])
-                            if place_obs and isinstance(place_obs, list) and len(place_obs) > 0:
-                                time_series = place_obs[0].get('time_series', [])
-                                if time_series and isinstance(time_series, list):
-                                    for entry in time_series:
-                                        if isinstance(entry, (list, tuple)) and len(entry) >= 2:
-                                            section['prevalence_trend'].append({
-                                                'year': str(entry[0])[:4],
-                                                'value': entry[1],
-                                            })
-                                    # Sort ascending by year (DC returns descending)
-                                    section['prevalence_trend'].sort(key=lambda x: x['year'])
-                                    # Keep last 10
-                                    section['prevalence_trend'] = section['prevalence_trend'][-10:]
-                        if section['prevalence_trend']:
-                            # Calculate year-over-year changes
-                            for i in range(1, len(section['prevalence_trend'])):
-                                try:
-                                    curr = float(section['prevalence_trend'][i]['value'])
-                                    prev = float(section['prevalence_trend'][i - 1]['value'])
-                                    if prev != 0:
-                                        change_pct = ((curr - prev) / prev) * 100
-                                        arrow = '+' if change_pct > 0 else ''
-                                        section['prevalence_trend'][i]['change'] = f"{arrow}{change_pct:.1f}%"
-                                except (ValueError, TypeError):
-                                    pass
-
-                            var_name = name_map.get(var_dcid, var_dcid)
-                            section['provenance'].append(
-                                f"Data Commons: {var_name} time series for {name_map.get(place_dcid, place_dcid)}"
-                            )
-                            break  # got data, stop trying date params
-
-        except Exception as e:
-            section['error'] = str(e)
-
-    # --- Generate summary ---
-    if section['prevalence_trend']:
-        try:
-            first = float(section['prevalence_trend'][0]['value'])
-            last = float(section['prevalence_trend'][-1]['value'])
-            years = len(section['prevalence_trend'])
-            if first != 0:
-                total_change = ((last - first) / first) * 100
-                direction = "increased" if total_change > 0 else "decreased"
+            section.update(prevalence_trend=series, provenance=sources)
+            for previous, current in zip(series, series[1:]):
+                change = _change(previous, current)
+                if change is not None:
+                    sign = '+' if change > 0 else ''
+                    current['change'] = f"{sign}{change:.1f}%"
+            total = _change(series[0], series[-1]) if series else None
+            if total is not None:
+                direction = 'increased' if total > 0 else 'decreased'
+                first, last = float(series[0]['value']), float(series[-1]['value'])
                 section['summary'] = (
-                    f"Over {years} data points, prevalence {direction} by "
-                    f"{abs(total_change):.1f}% (from {first} to {last})"
+                    f"Over {len(series)} data points, prevalence {direction} by "
+                    f"{abs(total):.1f}% (from {first} to {last})"
                 )
-        except (ValueError, TypeError):
-            pass
-
+        except Exception as exc:
+            section['error'] = str(exc)
     tracker.complete_step("Trend data collected")
     return section
 
@@ -887,11 +701,7 @@ def _fetch_treatment_landscape(
                 num_results=5,
             )
 
-            articles = []
-            if isinstance(pm_resp, dict):
-                articles = pm_resp.get('articles', [])
-            elif isinstance(pm_resp, list):
-                articles = pm_resp
+            articles = _articles(pm_resp)
 
             # Build disease keywords for title relevance check
             disease_keywords = [w.lower() for w in disease.lower().split() if len(w) > 3]
@@ -1109,35 +919,13 @@ def _fetch_unmet_need(
                 status='RECRUITING',
             )
             if ct_resp:
-                # CT.gov returns markdown text — parse for trial count
-                text = ''
-                if isinstance(ct_resp, str):
-                    text = ct_resp
-                elif isinstance(ct_resp, dict):
-                    text = ct_resp.get('content', '') or str(ct_resp)
-
-                # Extract total from "X of Y studies found" line
-                # CT.gov MCP returns markdown: "**Results:** 5 of 2,454 studies found"
-                total_match = re.search(r'of\s+([\d,]+)\s+studies?\s+found', text, re.IGNORECASE)
-                if total_match:
-                    total_recruiting = int(total_match.group(1).replace(',', ''))
-                else:
-                    # Fallback: count NCT IDs (capped at pageSize)
-                    nct_ids = re.findall(r'NCT\d{8}', text)
-                    total_recruiting = len(set(nct_ids))
-
-                # Count by phase
-                phase_patterns = {
-                    'Phase 1': r'(?:Phase\s*1|PHASE1)',
-                    'Phase 2': r'(?:Phase\s*2|PHASE2)',
-                    'Phase 3': r'(?:Phase\s*3|PHASE3)',
-                    'Phase 4': r'(?:Phase\s*4|PHASE4)',
-                }
-                for phase_name, pattern in phase_patterns.items():
-                    count = len(re.findall(pattern, text, re.IGNORECASE))
-                    if count > 0:
-                        by_phase[phase_name] = count
-
+                text = ct_resp if isinstance(ct_resp, str) else ''
+                if isinstance(ct_resp, dict):
+                    text = ct_resp.get('content') or str(ct_resp)
+                match = re.search(r'of\s+([\d,]+)\s+studies?\s+found', text, re.I)
+                total_recruiting = int(match[1].replace(',', '')) if match else len(set(re.findall(r'NCT\d{8}', text)))
+                counts = Counter(re.findall(r'phase\s*([1-4])', text, re.I))
+                by_phase = {f'Phase {phase}': counts[phase] for phase in sorted(counts)}
                 section['trial_activity'] = {
                     'total_recruiting': total_recruiting,
                     'by_phase': by_phase,
@@ -1159,11 +947,7 @@ def _fetch_unmet_need(
                 num_results=3,
             )
 
-            articles = []
-            if isinstance(pm_resp, dict):
-                articles = pm_resp.get('articles', [])
-            elif isinstance(pm_resp, list):
-                articles = pm_resp
+            articles = _articles(pm_resp)
 
             for article in articles:
                 abstract = _flatten_text(article.get('abstract', ''))
@@ -1255,65 +1039,31 @@ def _fetch_economic_burden(
         try:
             tracker.update_step(0.2, "Querying Medicaid drug utilization...")
 
-            drug_queries = []
-            if treatment_drugs:
-                drug_queries.extend(treatment_drugs[:5])
-
-            total_spend = 0
-            total_rxs = 0
-            drug_spending_details = []
-
-            for drug_name in drug_queries[:5]:
-                med_resp = _safe_call(
-                    medicaid_info,
-                    method='get_drug_utilization',
-                    drug_name=drug_name,
-                    limit=200,
-                    timeout_sec=90,
-                )
-
-                if med_resp and isinstance(med_resp, dict):
-                    records = med_resp.get('data', [])
-                    if isinstance(records, list) and records:
-                        drug_spend = 0
-                        drug_rxs = 0
-                        for rec in records:
-                            amt = rec.get('total_amount_reimbursed')
-                            rxs = rec.get('number_of_prescriptions')
-                            if amt is not None:
-                                try:
-                                    drug_spend += float(amt)
-                                except (ValueError, TypeError):
-                                    pass
-                            if rxs is not None:
-                                try:
-                                    drug_rxs += int(float(rxs))
-                                except (ValueError, TypeError):
-                                    pass
-                        if drug_spend > 0:
-                            total_spend += drug_spend
-                            total_rxs += drug_rxs
-                            drug_spending_details.append({
-                                'drug': drug_name.title(),
-                                'spending': drug_spend,
-                                'prescriptions': drug_rxs,
-                            })
-
-            if total_spend > 0:
+            spending = []
+            for drug in (treatment_drugs or [])[:5]:
+                response = _safe_call(medicaid_info, method='get_drug_utilization',
+                                      drug_name=drug, limit=200, timeout_sec=90)
+                rows = response.get('data') if isinstance(response, dict) else None
+                if not isinstance(rows, list):
+                    continue
+                amount = sum(_numbers(rows, 'total_amount_reimbursed'))
+                if amount > 0:
+                    prescriptions = sum(map(int, _numbers(rows, 'number_of_prescriptions')))
+                    spending.append(dict(drug=drug.title(), spending=amount, prescriptions=prescriptions))
+            if spending:
+                total = sum(row['spending'] for row in spending)
+                prescriptions = sum(row['prescriptions'] for row in spending)
                 section['medicaid_spending'] = {
-                    'total_spending': total_spend,
-                    'total_prescriptions': total_rxs if total_rxs else None,
-                    'top_drugs': sorted(drug_spending_details, key=lambda x: x['spending'], reverse=True)[:5],
+                    'total_spending': total, 'total_prescriptions': prescriptions or None,
+                    'top_drugs': sorted(spending, key=lambda row: row['spending'], reverse=True),
                 }
-                if total_rxs > 0:
+                if prescriptions > 0:
                     section['per_patient_cost'] = {
-                        'value': total_spend / total_rxs,
-                        'source': 'Medicaid (per prescription, estimated)',
+                        'value': total / prescriptions, 'source': 'Medicaid (per prescription, estimated)',
                     }
                 section['provenance'].append(
-                    f"Medicaid Drug Utilization: spending for {len(drug_spending_details)} drugs related to {disease}"
+                    f"Medicaid Drug Utilization: spending for {len(spending)} drugs related to {disease}"
                 )
-
         except Exception as e:
             section['error'] = str(e)
 
@@ -1363,11 +1113,7 @@ def _fetch_economic_burden(
                 num_results=5,
             )
 
-            articles = []
-            if isinstance(pm_resp, dict):
-                articles = pm_resp.get('articles', [])
-            elif isinstance(pm_resp, list):
-                articles = pm_resp
+            articles = _articles(pm_resp)
 
             for article in articles:
                 abstract = _flatten_text(article.get('abstract', ''))
@@ -1655,213 +1401,88 @@ def get_disease_burden_analysis(
     mcp_funcs: Optional[Dict] = None,
     progress_callback=None,
 ) -> Dict[str, Any]:
-    """
-    Main orchestrator for disease burden analysis.
-
-    Sequential execution of 7 sections, each with error tolerance.
-    MCP client is NOT thread-safe, so sections run sequentially.
-
-    Args:
-        disease: Disease name to analyze (e.g., "type 2 diabetes")
-        geography: Focus region - "US", "EU", or "global"
-        skip_treatments: Skip treatment landscape section
-        skip_economics: Skip economic burden section
-        mcp_funcs: Dict of MCP functions (injected by server)
-        progress_callback: Callback(percent, message)
-
-    Returns:
-        Comprehensive dict with all section data + ASCII visualization
-    """
+    """Build independent sections in order, using treatment names for cost lookups."""
     if not disease:
         return {'error': 'disease is required'}
-
-    if mcp_funcs is None:
-        mcp_funcs = {}
-
-    # Extract MCP functions
-    cdc_search = mcp_funcs.get('cdc_search') or mcp_funcs.get('cdc_health_data')
-    who_search = mcp_funcs.get('who_search')
-    datacommons_search = mcp_funcs.get('datacommons_search')
-    datacommons_observations = mcp_funcs.get('datacommons_observations')
-    pubmed_search = mcp_funcs.get('pubmed_search')
-    ctgov_search = mcp_funcs.get('ctgov_search')
-    medicaid_info = mcp_funcs.get('medicaid_info')
-    fda_search = mcp_funcs.get('fda_search')
-    opentargets_search = mcp_funcs.get('opentargets_search')
-
-    # Determine skipped sections for progress tracker
-    skip_set = set()
+    tools = mcp_funcs or {}
+    cdc = tools.get('cdc_search') or tools.get('cdc_health_data')
+    who, pubmed = tools.get('who_search'), tools.get('pubmed_search')
+    commons = tools.get('datacommons_search')
+    skipped = set()
     if skip_treatments:
-        skip_set.add('treatment_landscape')
+        skipped.add('treatment_landscape')
     if skip_economics:
-        skip_set.add('economic_burden')
+        skipped.add('economic_burden')
+    tracker = create_progress_tracker(callback=progress_callback, skip_sections=skipped)
+    sections, errors = {}, {}
 
-    tracker = create_progress_tracker(
-        callback=progress_callback,
-        skip_sections=skip_set,
-    )
+    def economics():
+        drugs = sections['treatment_landscape'].get('drugs', [])
+        return _fetch_economic_burden(
+            disease, geography, tools.get('medicaid_info'), pubmed, tracker,
+            treatment_drugs=[drug['name'] for drug in drugs[:5]],
+        )
 
-    result = {
-        'disease': disease,
-        'geography': geography,
-        'epidemiology': {},
-        'demographics': {},
-        'trends': {},
-        'treatment_landscape': {},
-        'unmet_need': {},
-        'economic_burden': {},
-        'global_comparison': {},
-        'visualization': '',
-        'provenance': [],
-        'errors': {},
+    steps = {
+        'epidemiology': partial(_fetch_epidemiology, disease, geography, cdc, who, commons, tracker),
+        'demographics': partial(_fetch_demographics, disease, geography, cdc, pubmed, tracker),
+        'trends': partial(_fetch_trends, disease, geography, commons, tools.get('datacommons_observations'),
+                          cdc, tracker),
+        'treatment_landscape': partial(_fetch_treatment_landscape, disease, pubmed, tools.get('fda_search'),
+                                       tools.get('opentargets_search'), tracker),
+        'unmet_need': partial(_fetch_unmet_need, disease, tools.get('ctgov_search'), pubmed, tracker),
+        'economic_burden': economics,
+        'global_comparison': partial(_fetch_global_comparison, disease, geography, who, tracker),
     }
-
-    # ============================================================
-    # PHASE 1: Epidemiology
-    # ============================================================
-    try:
-        result['epidemiology'] = _fetch_epidemiology(
-            disease, geography, cdc_search, who_search, datacommons_search, tracker,
-        )
-        if result['epidemiology'].get('error'):
-            result['errors']['epidemiology'] = result['epidemiology']['error']
-    except Exception as e:
-        result['errors']['epidemiology'] = str(e)
-        print(f"  Warning: epidemiology failed: {e}")
-
-    # ============================================================
-    # PHASE 2: Demographics
-    # ============================================================
-    try:
-        result['demographics'] = _fetch_demographics(
-            disease, geography, cdc_search, pubmed_search, tracker,
-        )
-        if result['demographics'].get('error'):
-            result['errors']['demographics'] = result['demographics']['error']
-    except Exception as e:
-        result['errors']['demographics'] = str(e)
-        print(f"  Warning: demographics failed: {e}")
-
-    # ============================================================
-    # PHASE 3: Trends
-    # ============================================================
-    try:
-        result['trends'] = _fetch_trends(
-            disease, geography, datacommons_search, datacommons_observations,
-            cdc_search, tracker,
-        )
-        if result['trends'].get('error'):
-            result['errors']['trends'] = result['trends']['error']
-    except Exception as e:
-        result['errors']['trends'] = str(e)
-        print(f"  Warning: trends failed: {e}")
-
-    # ============================================================
-    # PHASE 4: Treatment Landscape (skippable)
-    # ============================================================
-    if not skip_treatments:
+    for name, fetch in steps.items():
+        sections[name] = {}
+        if name in skipped:
+            continue
         try:
-            result['treatment_landscape'] = _fetch_treatment_landscape(
-                disease, pubmed_search, fda_search, opentargets_search, tracker,
-            )
-            if result['treatment_landscape'].get('error'):
-                result['errors']['treatment_landscape'] = result['treatment_landscape']['error']
-        except Exception as e:
-            result['errors']['treatment_landscape'] = str(e)
-            print(f"  Warning: treatment_landscape failed: {e}")
+            data = fetch()
+            if data.get('error'):
+                errors[name] = data['error']
+            sections[name] = data
+        except Exception as exc:
+            errors[name] = str(exc)
+            print(f"  Warning: {name} failed: {exc}")
 
-    # ============================================================
-    # PHASE 5: Unmet Need
-    # ============================================================
-    try:
-        result['unmet_need'] = _fetch_unmet_need(
-            disease, ctgov_search, pubmed_search, tracker,
-        )
-        if result['unmet_need'].get('error'):
-            result['errors']['unmet_need'] = result['unmet_need']['error']
-    except Exception as e:
-        result['errors']['unmet_need'] = str(e)
-        print(f"  Warning: unmet_need failed: {e}")
-
-    # ============================================================
-    # PHASE 6: Economic Burden (skippable)
-    # ============================================================
-    if not skip_economics:
-        try:
-            # Pass drug names from treatment landscape to improve Medicaid queries
-            treatment_drugs = [d['name'] for d in result.get('treatment_landscape', {}).get('drugs', [])[:5]]
-            result['economic_burden'] = _fetch_economic_burden(
-                disease, geography, medicaid_info, pubmed_search, tracker,
-                treatment_drugs=treatment_drugs,
-            )
-            if result['economic_burden'].get('error'):
-                result['errors']['economic_burden'] = result['economic_burden']['error']
-        except Exception as e:
-            result['errors']['economic_burden'] = str(e)
-            print(f"  Warning: economic_burden failed: {e}")
-
-    # ============================================================
-    # PHASE 7: Global Comparison
-    # ============================================================
-    try:
-        result['global_comparison'] = _fetch_global_comparison(
-            disease, geography, who_search, tracker,
-        )
-        if result['global_comparison'].get('error'):
-            result['errors']['global_comparison'] = result['global_comparison']['error']
-    except Exception as e:
-        result['errors']['global_comparison'] = str(e)
-        print(f"  Warning: global_comparison failed: {e}")
-
-    # ============================================================
-    # ASSEMBLY: Collect provenance + generate visualization
-    # ============================================================
     tracker.start_step('assembly', "Generating report...")
-
-    # Collect all provenance
-    for section_key in ['epidemiology', 'demographics', 'trends', 'treatment_landscape',
-                        'unmet_need', 'economic_burden', 'global_comparison']:
-        section_data = result.get(section_key, {})
-        if isinstance(section_data, dict):
-            result['provenance'].extend(section_data.get('provenance', []))
-
-    # Generate ASCII report
+    result = {
+        'disease': disease, 'geography': geography, **sections, 'visualization': '',
+        'provenance': [item for data in sections.values() for item in data.get('provenance', [])],
+        'errors': errors,
+    }
     result['visualization'] = generate_report(result)
-
     tracker.complete_step("Disease burden analysis complete")
-
     if progress_callback:
         progress_callback(100, "Done")
-
     return result
 
 
-# ─── CLI entry point ───────────────────────────────────────────
 def _build_bioclaw_mcp_funcs():
-    """Build mcp_funcs via McpClient for BioClaw."""
     from mcp_client import McpClient
-    clients, mcp_funcs = {}, {}
-    for srv, tool, funcs in [
-        ('cdc', 'cdc_health_data', {'cdc_health_data': {}}),
-        ('pubmed', 'pubmed_articles', {'pubmed_search': {'method': 'search_keywords'}}),
-        ('ctgov', 'ct_gov_studies', {'ctgov_search': {'method': 'search'}}),
-        ('medicaid', 'medicaid_info', {'medicaid_info': {}}),
-        ('fda', 'fda_info', {'fda_search': {'method': 'lookup_drug'}}),
-        ('opentargets', 'opentargets_info', {'opentargets_search': {'method': 'search_diseases'}}),
-    ]:
+
+    tools, clients = {}, {}
+    for server, tool, key, method in (
+        ('cdc', 'cdc_health_data', 'cdc_health_data', None),
+        ('pubmed', 'pubmed_articles', 'pubmed_search', 'search_keywords'),
+        ('ctgov', 'ct_gov_studies', 'ctgov_search', 'search'),
+        ('medicaid', 'medicaid_info', 'medicaid_info', None),
+        ('fda', 'fda_info', 'fda_search', 'lookup_drug'),
+        ('opentargets', 'opentargets_info', 'opentargets_search', 'search_diseases'),
+    ):
         try:
-            c = McpClient(srv)
-            c.connect()
-            clients[srv] = c
-            for k, d in funcs.items():
-                def make_fn(cl, t, df):
-                    def fn(**kw): return cl.call(t, **{**df, **kw})
-                    return fn
-                mcp_funcs[k] = make_fn(c, tool, d)
+            client = McpClient(server)
+            client.connect()
         except Exception as exc:
-            print(f"  Warning: {srv}: {exc}")
-    print(f"BioClaw MCP: {len(mcp_funcs)} functions")
-    return mcp_funcs, clients
+            print(f"  Warning: {server}: {exc}")
+            continue
+        clients[server] = client
+        defaults = {'method': method} if method else {}
+        tools[key] = partial(client.call, tool, **defaults)
+    print(f"BioClaw MCP: {len(tools)} functions")
+    return tools, clients
 
 
 if __name__ == "__main__":
@@ -1881,17 +1502,11 @@ if __name__ == "__main__":
 
     _mcp, _clients = _build_bioclaw_mcp_funcs()
 
-    result = get_disease_burden_analysis(
-        disease=args.disease,
-        geography=args.geography,
-        skip_treatments=args.skip_treatments,
-        skip_economics=args.skip_economics,
-        mcp_funcs=_mcp,
-        progress_callback=progress_cb,
-    )
-
-    for c in _clients.values():
-        c.close()
+    try:
+        result = get_disease_burden_analysis(**vars(args), mcp_funcs=_mcp, progress_callback=progress_cb)
+    finally:
+        for client in _clients.values():
+            client.close()
 
     print("\n" + result.get('visualization', 'No visualization generated'))
 

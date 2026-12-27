@@ -1,201 +1,154 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
+import path from 'path';
 import { parse, stringify } from 'yaml';
 
-interface PackageJson {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-  [key: string]: unknown;
-}
+import type { SkillManifest } from './types.js';
 
-interface DockerComposeFile {
-  version?: string;
-  services?: Record<string, unknown>;
-  [key: string]: unknown;
-}
-
-function compareVersionParts(a: string[], b: string[]): number {
-  const len = Math.max(a.length, b.length);
-  for (let i = 0; i < len; i++) {
-    const aNum = parseInt(a[i] ?? '0', 10);
-    const bNum = parseInt(b[i] ?? '0', 10);
-    if (aNum !== bNum) return aNum - bNum;
-  }
-  return 0;
-}
+type Dependencies = Record<string, string>;
 
 export function areRangesCompatible(
   existing: string,
   requested: string,
 ): { compatible: boolean; resolved: string } {
-  if (existing === requested) {
-    return { compatible: true, resolved: existing };
+  if (existing === requested) return { compatible: true, resolved: existing };
+  const prefix = existing[0];
+  const left = existing.slice(1).split('.');
+  const right = requested.slice(1).split('.');
+  if (
+    (prefix !== '^' && prefix !== '~') ||
+    prefix !== requested[0] ||
+    left[0] !== right[0] ||
+    (prefix === '~' && left[1] !== right[1])
+  ) {
+    return { compatible: false, resolved: existing };
   }
-
-  // Both start with ^
-  if (existing.startsWith('^') && requested.startsWith('^')) {
-    const eParts = existing.slice(1).split('.');
-    const rParts = requested.slice(1).split('.');
-    if (eParts[0] !== rParts[0]) {
-      return { compatible: false, resolved: existing };
-    }
-    // Same major — take the higher version
-    const resolved =
-      compareVersionParts(eParts, rParts) >= 0 ? existing : requested;
-    return { compatible: true, resolved };
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const a = parseInt(left[i] ?? '0', 10);
+    const b = parseInt(right[i] ?? '0', 10);
+    if (a !== b)
+      return { compatible: true, resolved: a >= b ? existing : requested };
   }
+  return { compatible: true, resolved: existing };
+}
 
-  // Both start with ~
-  if (existing.startsWith('~') && requested.startsWith('~')) {
-    const eParts = existing.slice(1).split('.');
-    const rParts = requested.slice(1).split('.');
-    if (eParts[0] !== rParts[0] || eParts[1] !== rParts[1]) {
-      return { compatible: false, resolved: existing };
-    }
-    // Same major.minor — take higher patch
-    const resolved =
-      compareVersionParts(eParts, rParts) >= 0 ? existing : requested;
-    return { compatible: true, resolved };
-  }
-
-  // Mismatched prefixes or anything else (exact, >=, *, etc.)
-  return { compatible: false, resolved: existing };
+function sorted(deps: Dependencies) {
+  return Object.fromEntries(
+    Object.entries(deps).sort(([a], [b]) => a.localeCompare(b)),
+  );
 }
 
 export function mergeNpmDependencies(
-  packageJsonPath: string,
-  newDeps: Record<string, string>,
+  file: string,
+  additions: Dependencies,
 ): void {
-  const content = fs.readFileSync(packageJsonPath, 'utf-8');
-  const pkg: PackageJson = JSON.parse(content);
-
-  pkg.dependencies = pkg.dependencies || {};
-
-  for (const [name, version] of Object.entries(newDeps)) {
-    // Check both dependencies and devDependencies to avoid duplicates
-    const existing = pkg.dependencies[name] ?? pkg.devDependencies?.[name];
-    if (existing && existing !== version) {
-      const result = areRangesCompatible(existing, version);
-      if (!result.compatible) {
-        throw new Error(
-          `Dependency conflict: ${name} is already at ${existing}, skill wants ${version}`,
-        );
-      }
-      pkg.dependencies[name] = result.resolved;
-    } else {
-      pkg.dependencies[name] = version;
-    }
-  }
-
-  // Sort dependencies for deterministic output
-  pkg.dependencies = Object.fromEntries(
-    Object.entries(pkg.dependencies).sort(([a], [b]) => a.localeCompare(b)),
-  );
-
-  if (pkg.devDependencies) {
-    pkg.devDependencies = Object.fromEntries(
-      Object.entries(pkg.devDependencies).sort(([a], [b]) =>
-        a.localeCompare(b),
-      ),
+  const pkg: { dependencies?: Dependencies; devDependencies?: Dependencies } =
+    JSON.parse(fs.readFileSync(file, 'utf8'));
+  const deps = pkg.dependencies ?? {};
+  for (const [name, requested] of Object.entries(additions)) {
+    const existing = deps[name] ?? pkg.devDependencies?.[name];
+    const { compatible, resolved } = areRangesCompatible(
+      existing ?? requested,
+      requested,
     );
+    if (!compatible)
+      throw new Error(
+        `Dependency conflict: ${name} is already at ${existing}, skill wants ${requested}`,
+      );
+    deps[name] = resolved;
   }
+  pkg.dependencies = sorted(deps);
+  if (pkg.devDependencies) pkg.devDependencies = sorted(pkg.devDependencies);
+  fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n');
+}
 
-  fs.writeFileSync(
-    packageJsonPath,
-    JSON.stringify(pkg, null, 2) + '\n',
-    'utf-8',
+export function mergeEnvAdditions(file: string, additions: string[]): void {
+  const content = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const existing = new Set(
+    [...content.matchAll(/^([A-Za-z_]\w*)=/gm)].map((match) => match[1]),
+  );
+  const missing = [...new Set(additions)].filter((name) => !existing.has(name));
+  if (!missing.length) return;
+  const newline = content && !content.endsWith('\n') ? '\n' : '';
+  fs.appendFileSync(
+    file,
+    `${newline}\n# Added by skill\n${missing.join('=\n')}=\n`,
   );
 }
 
-export function mergeEnvAdditions(
-  envExamplePath: string,
-  additions: string[],
-): void {
-  let content = '';
-  if (fs.existsSync(envExamplePath)) {
-    content = fs.readFileSync(envExamplePath, 'utf-8');
-  }
-
-  const existingVars = new Set<string>();
-  for (const line of content.split('\n')) {
-    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=/);
-    if (match) existingVars.add(match[1]);
-  }
-
-  const newVars = additions.filter((v) => !existingVars.has(v));
-  if (newVars.length === 0) return;
-
-  if (content && !content.endsWith('\n')) content += '\n';
-  content += '\n# Added by skill\n';
-  for (const v of newVars) {
-    content += `${v}=\n`;
-  }
-
-  fs.writeFileSync(envExamplePath, content, 'utf-8');
-}
-
-function extractHostPort(portMapping: string): string | null {
-  const str = String(portMapping);
-  const parts = str.split(':');
-  if (parts.length >= 2) {
-    return parts[0];
-  }
-  return null;
+function hostPorts(service: unknown): string[] {
+  const ports = (service as { ports?: unknown })?.ports;
+  if (!Array.isArray(ports)) return [];
+  return ports
+    .map(String)
+    .filter((port) => port.includes(':'))
+    .map((port) => port.split(':')[0])
+    .filter(Boolean);
 }
 
 export function mergeDockerComposeServices(
-  composePath: string,
-  services: Record<string, unknown>,
+  file: string,
+  additions: Record<string, unknown>,
 ): void {
-  let compose: DockerComposeFile;
-
-  if (fs.existsSync(composePath)) {
-    const content = fs.readFileSync(composePath, 'utf-8');
-    compose = (parse(content) as DockerComposeFile) || {};
-  } else {
-    compose = { version: '3' };
-  }
-
-  compose.services = compose.services || {};
-
-  // Collect host ports from existing services
-  const usedPorts = new Set<string>();
-  for (const [, svc] of Object.entries(compose.services)) {
-    const service = svc as Record<string, unknown>;
-    if (Array.isArray(service.ports)) {
-      for (const p of service.ports) {
-        const host = extractHostPort(String(p));
-        if (host) usedPorts.add(host);
-      }
+  const compose = fs.existsSync(file)
+    ? (parse(fs.readFileSync(file, 'utf8')) ?? {})
+    : { version: '3' };
+  const services = (compose.services ??= {});
+  const used = new Set(Object.values(services).flatMap(hostPorts));
+  for (const [name, service] of Object.entries(additions)) {
+    if (services[name]) continue;
+    for (const port of hostPorts(service)) {
+      if (used.has(port))
+        throw new Error(
+          `Port collision: host port ${port} from service "${name}" is already in use`,
+        );
+      used.add(port);
     }
+    services[name] = service;
   }
-
-  // Add new services, checking for port collisions
-  for (const [name, definition] of Object.entries(services)) {
-    if (compose.services[name]) continue; // skip existing
-
-    const svc = definition as Record<string, unknown>;
-    if (Array.isArray(svc.ports)) {
-      for (const p of svc.ports) {
-        const host = extractHostPort(String(p));
-        if (host && usedPorts.has(host)) {
-          throw new Error(
-            `Port collision: host port ${host} from service "${name}" is already in use`,
-          );
-        }
-        if (host) usedPorts.add(host);
-      }
-    }
-
-    compose.services[name] = definition;
-  }
-
-  fs.writeFileSync(composePath, stringify(compose), 'utf-8');
+  fs.writeFileSync(file, stringify(compose));
 }
 
-export function runNpmInstall(): void {
-  execSync('npm install --legacy-peer-deps', {
-    stdio: 'inherit',
-    cwd: process.cwd(),
-  });
+export function runNpmInstall(cwd = process.cwd()): void {
+  execSync('npm install', { stdio: 'inherit', cwd });
+}
+
+export const structuredFiles = [
+  'package.json',
+  'package-lock.json',
+  '.env.example',
+  'docker-compose.yml',
+];
+
+export function applyStructured(
+  manifests: SkillManifest[],
+  root: string,
+  replay: boolean,
+): void {
+  const changes = manifests.flatMap((manifest) => manifest.structured ?? []);
+  const dependencies = changes.flatMap((change) =>
+    change.npm_dependencies ? [change.npm_dependencies] : [],
+  );
+  const env = changes.flatMap((change) => change.env_additions ?? []);
+  const services = Object.assign(
+    {},
+    ...changes.map((change) => change.docker_compose_services),
+  );
+  const deps = Object.assign({}, ...dependencies);
+
+  if (dependencies.length)
+    mergeNpmDependencies(path.join(root, 'package.json'), deps);
+  if (env.length) mergeEnvAdditions(path.join(root, '.env.example'), env);
+  if (
+    Object.keys(services).length ||
+    (!replay && changes[0]?.docker_compose_services)
+  ) {
+    mergeDockerComposeServices(path.join(root, 'docker-compose.yml'), services);
+  }
+  if (!dependencies.length || (!replay && !Object.keys(deps).length)) return;
+  try {
+    runNpmInstall(root);
+  } catch (error) {
+    if (!replay) throw error;
+  }
 }

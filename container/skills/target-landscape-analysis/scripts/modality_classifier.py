@@ -1,254 +1,74 @@
-"""
-Modality Classification Module - DATA-DRIVEN VERSION
+"""Apply the report's ordered modality and route rules."""
 
-Classifies drugs by modality using DrugBank categories and target data.
-Avoids hardcoded patterns - relies on actual MCP data instead.
+from typing import Any, Dict
 
-Categories examined from DrugBank:
-- Antibodies: "Antibodies", "Antibodies, Monoclonal", "Antibodies, Monoclonal, Humanized"
-- Peptides: "Amino Acids, Peptides, and Proteins" (without "Antibodies")
-- Small Molecules: Various therapeutic classes without biologic markers
-- Oligonucleotides: "Oligonucleotides", "RNA", "DNA"
 
-Chart Symbol Mapping:
-- triangle: Small Molecule
-- circle: Antibody
-- double-circle: Bispecific Antibody
-- square: Other Biologic (peptide, oligonucleotide, etc.)
-"""
+def _category_names(categories):
+    for item in categories:
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, list):
+            yield from (part for part in item if isinstance(part, str))
+        elif isinstance(item, dict):
+            label = item.get('category', item.get('name'))
+            if label:
+                yield str(label)
 
-from typing import Dict, Any
+
+def _contains(text, *terms):
+    return any(term in text for term in terms)
+
+
+def _route(description):
+    if not description:
+        return 'Unknown'
+    for route, terms in (
+        ('Oral', ('oral', 'tablet', 'capsule')),
+        ('Injectable', ('inject', 'intravenous', 'subcutaneous')),
+        ('Topical', ('topical', 'cream')),
+        ('Inhaled', ('inhal',)),
+    ):
+        if _contains(description, *terms):
+            return route
+    return 'Oral'
+
+
+def _modality(label, category='other_biologic', symbol='square', route='Injectable'):
+    return {'modality': label, 'modality_category': category, 'chart_symbol': symbol, 'route': route}
 
 
 def classify_modality(drug_details: Dict[str, Any]) -> Dict[str, str]:
-    """
-    Classify drug modality from DrugBank data using categories field.
-
-    Args:
-        drug_details: Drug details dict from DrugBank with fields:
-            - name: Drug name
-            - categories: List of category lists from DrugBank
-            - description: Full description text
-            - targets: List of target dicts
-
-    Returns:
-        dict with:
-            - modality: Human-readable modality (e.g., "Peptide", "Antibody")
-            - modality_category: Category for grouping (e.g., "other_biologic")
-            - chart_symbol: Symbol for radial chart ("triangle", "circle", etc.)
-            - route: Administration route if determinable
-
-    Examples:
-        >>> # Semaglutide has categories: ['Amino Acids, Peptides, and Proteins', ...]
-        >>> classify_modality(semaglutide_data)
-        {'modality': 'Peptide', 'modality_category': 'other_biologic', 'chart_symbol': 'square'}
-
-        >>> # Pembrolizumab has categories: ['Antibodies', 'Antibodies, Monoclonal', ...]
-        >>> classify_modality(pembrolizumab_data)
-        {'modality': 'Monoclonal Antibody', 'modality_category': 'antibody', 'chart_symbol': 'circle'}
-    """
-    # Extract data
     name = str(drug_details.get('name', '')).lower()
-    description = str(drug_details.get('description', '')).lower()
-    categories = drug_details.get('categories', [])
-    targets = drug_details.get('targets', [])
-
-    # Flatten categories (they come as nested lists)
-    categories_flat = []
-    for cat in categories:
-        if isinstance(cat, list):
-            categories_flat.extend([c.lower() for c in cat if isinstance(c, str)])
-        elif isinstance(cat, str):
-            categories_flat.append(cat.lower())
-        elif isinstance(cat, dict):
-            # Handle dict format with 'category' or 'name' key
-            cat_name = cat.get('category', cat.get('name', ''))
-            if cat_name:
-                categories_flat.append(str(cat_name).lower())
-
-    categories_str = ' '.join(categories_flat)
-
-    # ========================================================================
-    # BISPECIFIC ANTIBODY DETECTION
-    # ========================================================================
-    # Detect from name patterns or target count
-    has_bispecific_name = any(kw in name for kw in [
-        'bispecific', 'bsab', 'dual-targeting', 'bite'
-    ])
-
-    has_antibody_cat = any(kw in categories_str for kw in [
-        'antibod', 'monoclonal', 'immunoglobulin'
-    ])
-
-    # Bispecific if: (1) name suggests it OR (2) antibody with 2+ unrelated targets
-    if has_bispecific_name and has_antibody_cat:
-        return {
-            'modality': 'Bispecific Antibody',
-            'modality_category': 'bispecific',
-            'chart_symbol': 'double-circle',
-            'route': 'Injectable'
-        }
-
-    # Check if antibody with multiple targets (may be bispecific)
-    if has_antibody_cat and len(targets) >= 2:
-        # Could be bispecific, but verify targets are unrelated
-        return {
-            'modality': 'Bispecific Antibody',
-            'modality_category': 'bispecific',
-            'chart_symbol': 'double-circle',
-            'route': 'Injectable'
-        }
-
-    # ========================================================================
-    # ANTIBODY-DRUG CONJUGATE (ADC) DETECTION
-    # ========================================================================
-    has_adc_cat = 'antibody-drug conjugate' in categories_str or 'immunoconjugates' in categories_str
-    has_adc_name = any(kw in name for kw in [
-        'vedotin', 'deruxtecan', 'mafodotin', 'emtansine'
-    ])
-
-    if has_adc_cat or (has_antibody_cat and has_adc_name):
-        return {
-            'modality': 'Antibody-Drug Conjugate (ADC)',
-            'modality_category': 'antibody',
-            'chart_symbol': 'circle',
-            'route': 'Injectable'
-        }
-
-    # ========================================================================
-    # MONOCLONAL ANTIBODY DETECTION
-    # ========================================================================
-    # DrugBank categories: "Antibodies", "Antibodies, Monoclonal"
-    has_mab_cat = any(kw in categories_str for kw in [
-        'antibodies, monoclonal', 'monoclonal antibod', 'immunoglobulin'
-    ])
-
-    has_antibody_cat_general = 'antibod' in categories_str
-
-    if has_mab_cat or has_antibody_cat_general:
-        return {
-            'modality': 'Monoclonal Antibody',
-            'modality_category': 'antibody',
-            'chart_symbol': 'circle',
-            'route': 'Injectable'
-        }
-
-    # ========================================================================
-    # OLIGONUCLEOTIDE DETECTION
-    # ========================================================================
-    # DrugBank categories: "Oligonucleotides", "RNA", "Nucleic Acids"
-    has_oligo_cat = any(kw in categories_str for kw in [
-        'oligonucleotide', 'rna', 'sirna', 'antisense', 'nucleic acid'
-    ])
-
-    has_oligo_desc = any(kw in description for kw in [
-        'oligonucleotide', 'sirna', 'aso', 'antisense', 'interfering rna'
-    ])
-
-    if has_oligo_cat or has_oligo_desc:
-        oligo_type = 'siRNA' if 'sirna' in description or 'sirna' in categories_str else 'Oligonucleotide'
-        return {
-            'modality': oligo_type,
-            'modality_category': 'other_biologic',
-            'chart_symbol': 'square',
-            'route': 'Injectable'
-        }
-
-    # ========================================================================
-    # PEPTIDE DETECTION
-    # ========================================================================
-    # DrugBank categories: "Amino Acids, Peptides, and Proteins"
-    # But NOT if it's an antibody (antibodies are also proteins)
-    has_peptide_cat = any(kw in categories_str for kw in [
-        'peptide', 'amino acids, peptides'
-    ])
-
-    has_peptide_desc = any(kw in description for kw in [
-        'peptide', 'polypeptide', 'analog', 'glp-1', 'incretin', 'insulin'
-    ])
-
-    # Peptide if: has peptide category AND NOT an antibody
-    if (has_peptide_cat or has_peptide_desc) and not has_antibody_cat_general:
-        # Determine route
-        route = 'Unknown'
-        if 'oral' in description or 'tablet' in description:
-            route = 'Oral'
-        elif 'subcutaneous' in description or 'inject' in description:
-            route = 'Injectable'
-
-        return {
-            'modality': 'Peptide',
-            'modality_category': 'other_biologic',
-            'chart_symbol': 'square',
-            'route': route if route != 'Unknown' else 'Injectable'
-        }
-
-    # ========================================================================
-    # RECOMBINANT PROTEIN / ENZYME DETECTION
-    # ========================================================================
-    has_protein_cat = any(kw in categories_str for kw in [
-        'enzyme', 'recombinant', 'growth factor', 'cytokine', 'interferon'
-    ])
-
-    # Must have protein category but NOT be antibody or peptide
-    if has_protein_cat and not has_antibody_cat_general:
-        return {
-            'modality': 'Recombinant Protein',
-            'modality_category': 'other_biologic',
-            'chart_symbol': 'square',
-            'route': 'Injectable'
-        }
-
-    # ========================================================================
-    # GENE/CELL THERAPY DETECTION
-    # ========================================================================
-    has_gene_therapy = any(kw in description for kw in [
-        'gene therapy', 'cell therapy', 'car-t', 'car t',
-        'viral vector', 'aav', 'lentiviral'
-    ])
-
-    if has_gene_therapy:
-        return {
-            'modality': 'Gene/Cell Therapy',
-            'modality_category': 'other_biologic',
-            'chart_symbol': 'square',
-            'route': 'Infusion'
-        }
-
-    # ========================================================================
-    # SMALL MOLECULE DETECTION (DEFAULT)
-    # ========================================================================
-    # If no biologic markers, assume small molecule
-
-    # Determine route from description
-    route = 'Unknown'
-    if description:
-        if 'oral' in description or 'tablet' in description or 'capsule' in description:
-            route = 'Oral'
-        elif 'inject' in description or 'intravenous' in description or 'subcutaneous' in description:
-            route = 'Injectable'
-        elif 'topical' in description or 'cream' in description:
-            route = 'Topical'
-        elif 'inhal' in description:
-            route = 'Inhaled'
-        else:
-            route = 'Oral'  # Default assumption for small molecules
-
-    # Check if explicitly oral (notable for GLP-1 drugs)
-    if route == 'Oral':
-        modality_str = 'Small Molecule (Oral)'
-    else:
-        modality_str = 'Small Molecule'
-
-    return {
-        'modality': modality_str,
-        'modality_category': 'small_molecule',
-        'chart_symbol': 'triangle',
-        'route': route
-    }
+    text = str(drug_details.get('description', '')).lower()
+    categories = ' '.join(_category_names(drug_details.get('categories', []))).lower()
+    antibody = _contains(categories, 'antibod', 'monoclonal', 'immunoglobulin')
+    if antibody and (
+        _contains(name, 'bispecific', 'bsab', 'dual-targeting', 'bite')
+        or len(drug_details.get('targets', [])) >= 2
+    ):
+        return _modality('Bispecific Antibody', 'bispecific', 'double-circle')
+    conjugate = _contains(categories, 'antibody-drug conjugate', 'immunoconjugates')
+    if conjugate or (antibody and _contains(name, 'vedotin', 'deruxtecan', 'mafodotin', 'emtansine')):
+        return _modality('Antibody-Drug Conjugate (ADC)', 'antibody', 'circle')
+    if _contains(categories, 'antibod', 'immunoglobulin'):
+        return _modality('Monoclonal Antibody', 'antibody', 'circle')
+    if _contains(categories, 'oligonucleotide', 'rna', 'antisense', 'nucleic acid') or _contains(
+        text, 'oligonucleotide', 'sirna', 'aso', 'antisense', 'interfering rna'
+    ):
+        return _modality('siRNA' if 'sirna' in text or 'sirna' in categories else 'Oligonucleotide')
+    if 'peptide' in categories or _contains(text, 'peptide', 'analog', 'glp-1', 'incretin', 'insulin'):
+        return _modality('Peptide', route='Oral' if _contains(text, 'oral', 'tablet') else 'Injectable')
+    if _contains(categories, 'enzyme', 'recombinant', 'growth factor', 'cytokine', 'interferon'):
+        return _modality('Recombinant Protein')
+    if _contains(
+        text, 'gene therapy', 'cell therapy', 'car-t', 'car t', 'viral vector', 'aav', 'lentiviral'
+    ):
+        return _modality('Gene/Cell Therapy', route='Infusion')
+    route = _route(text)
+    label = 'Small Molecule (Oral)' if route == 'Oral' else 'Small Molecule'
+    return _modality(label, 'small_molecule', 'triangle', route)
 
 
-# Test function for development
 if __name__ == '__main__':
     # Test with actual DrugBank-like data structures
     test_drugs = [

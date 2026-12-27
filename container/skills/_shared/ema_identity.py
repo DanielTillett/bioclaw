@@ -1,13 +1,10 @@
-"""Match EMA product identities across BioClaw skills."""
+"""Match complete EMA names, including combination products."""
 
 
 def matches_ema_substance(medicine: dict, name: str) -> bool:
-    """Match a full INN or substance, never a single component of a combination."""
     query = name.strip().casefold()
-    if not query:
+    fields = ('international_non_proprietary_name_common_name', 'active_substance')
+    names = [(medicine.get(field) or '').strip().casefold() for field in fields]
+    if not query or query not in names:
         return False
-    inn = (medicine.get('international_non_proprietary_name_common_name') or '').strip().casefold()
-    substance = (medicine.get('active_substance') or '').strip().casefold()
-    if ';' in inn or ';' in substance:
-        return ';' in query and query in (inn, substance)
-    return query in (inn, substance)
+    return ';' in query or all(';' not in value for value in names)

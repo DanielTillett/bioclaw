@@ -1,104 +1,91 @@
 import fs from 'fs';
 import path from 'path';
-
 import { parse } from 'yaml';
 
 import { SKILLS_SCHEMA_VERSION } from './constants.js';
-import { getAppliedSkills, readState, compareSemver } from './state.js';
-import { SkillManifest } from './types.js';
+import { compareSemver, readState } from './state.js';
+import type { SkillManifest } from './types.js';
 
 export function readManifest(skillDir: string): SkillManifest {
-  const manifestPath = path.join(skillDir, 'manifest.yaml');
-  if (!fs.existsSync(manifestPath)) {
-    throw new Error(`Manifest not found: ${manifestPath}`);
-  }
-
-  const content = fs.readFileSync(manifestPath, 'utf-8');
-  const manifest = parse(content) as SkillManifest;
-
-  // Validate required fields
-  const required = [
+  const file = path.join(skillDir, 'manifest.yaml');
+  if (!fs.existsSync(file)) throw new Error(`Manifest not found: ${file}`);
+  const manifest: SkillManifest = parse(fs.readFileSync(file, 'utf8'));
+  for (const field of [
     'skill',
     'version',
     'core_version',
     'adds',
     'modifies',
-  ] as const;
-  for (const field of required) {
-    if (manifest[field] === undefined) {
+  ] as const) {
+    if (manifest?.[field] == null)
       throw new Error(`Manifest missing required field: ${field}`);
-    }
   }
-
-  // Defaults
-  manifest.conflicts = manifest.conflicts || [];
-  manifest.depends = manifest.depends || [];
-  manifest.file_ops = manifest.file_ops || [];
-
-  // Validate paths don't escape project root
-  const allPaths = [...manifest.adds, ...manifest.modifies];
-  for (const p of allPaths) {
-    if (p.includes('..') || path.isAbsolute(p)) {
+  for (const name of [...manifest.adds, ...manifest.modifies]) {
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.includes('..') ||
+      path.isAbsolute(name)
+    ) {
       throw new Error(
-        `Invalid path in manifest: ${p} (must be relative without "..")`,
+        `Invalid path in manifest: ${name} (must be relative without "..")`,
       );
     }
   }
-
-  return manifest;
-}
-
-export function checkCoreVersion(manifest: SkillManifest): {
-  ok: boolean;
-  warning?: string;
-} {
-  const state = readState();
-  const cmp = compareSemver(manifest.core_version, state.core_version);
-  if (cmp > 0) {
-    return {
-      ok: true,
-      warning: `Skill targets core ${manifest.core_version} but current core is ${state.core_version}. The merge might still work but there's a compatibility risk.`,
-    };
+  // Built-in skills retain the historical file list for older installers.
+  // Register and verify them without replacing the running implementation.
+  if (manifest.built_in === true) {
+    manifest.adds = [];
+    manifest.modifies = [];
+    manifest.structured = {};
+    manifest.file_ops = [];
   }
-  return { ok: true };
+  return {
+    ...manifest,
+    conflicts: manifest.conflicts ?? [],
+    depends: manifest.depends ?? [],
+    file_ops: manifest.file_ops ?? [],
+  };
 }
 
-export function checkDependencies(manifest: SkillManifest): {
-  ok: boolean;
-  missing: string[];
-} {
-  const applied = getAppliedSkills();
-  const appliedNames = new Set(applied.map((s) => s.name));
-  const missing = manifest.depends.filter((dep) => !appliedNames.has(dep));
-  return { ok: missing.length === 0, missing };
+export function checkCoreVersion(
+  { core_version }: SkillManifest,
+  state = readState(),
+): { ok: boolean; warning?: string } {
+  if (compareSemver(core_version, state.core_version) <= 0) return { ok: true };
+  return {
+    ok: true,
+    warning: `Skill targets core ${core_version} but current core is ${state.core_version}. The merge might still work but there's a compatibility risk.`,
+  };
 }
 
-export function checkSystemVersion(manifest: SkillManifest): {
-  ok: boolean;
-  error?: string;
-} {
-  if (!manifest.min_skills_system_version) {
+export function checkSystemVersion({
+  min_skills_system_version: required,
+}: SkillManifest): { ok: boolean; error?: string } {
+  if (!required || compareSemver(required, SKILLS_SCHEMA_VERSION) <= 0)
     return { ok: true };
-  }
-  const cmp = compareSemver(
-    manifest.min_skills_system_version,
-    SKILLS_SCHEMA_VERSION,
-  );
-  if (cmp > 0) {
-    return {
-      ok: false,
-      error: `Skill requires skills system version ${manifest.min_skills_system_version} but current is ${SKILLS_SCHEMA_VERSION}. Update your skills engine.`,
-    };
-  }
-  return { ok: true };
+  return {
+    ok: false,
+    error: `Skill requires skills system version ${required} but current is ${SKILLS_SCHEMA_VERSION}. Update your skills engine.`,
+  };
 }
 
-export function checkConflicts(manifest: SkillManifest): {
-  ok: boolean;
-  conflicting: string[];
-} {
-  const applied = getAppliedSkills();
-  const appliedNames = new Set(applied.map((s) => s.name));
-  const conflicting = manifest.conflicts.filter((c) => appliedNames.has(c));
-  return { ok: conflicting.length === 0, conflicting };
+function appliedNames() {
+  return new Set(readState().applied_skills.map((skill) => skill.name));
+}
+
+export function checkDependencies(
+  { depends }: SkillManifest,
+  applied = appliedNames(),
+) {
+  const missing = depends.filter((name) => !applied.has(name));
+  return { ok: !missing.length, missing };
+}
+
+export function checkConflicts(
+  { conflicts }: SkillManifest,
+  applied = appliedNames(),
+) {
+  const conflicting = conflicts.filter((name) => applied.has(name));
+  return { ok: !conflicting.length, conflicting };
 }

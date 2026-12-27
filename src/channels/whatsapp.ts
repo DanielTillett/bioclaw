@@ -6,11 +6,12 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   downloadMediaMessage,
-  normalizeMessageContent,
-  WASocket,
   fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
+  normalizeMessageContent,
   useMultiFileAuthState,
+  type WAMessage,
+  type WASocket,
 } from '@whiskeysockets/baileys';
 
 import {
@@ -20,401 +21,364 @@ import {
   STORE_DIR,
 } from '../config.js';
 import {
-  getRouterState,
-  setRouterState,
   getLastGroupSync,
+  getRouterState,
   setLastGroupSync,
+  setRouterState,
   updateChatName,
 } from '../db.js';
 import { isImageMessage, processImage } from '../image.js';
 import { logger } from '../logger.js';
 import { isVoiceMessage, transcribeAudioMessage } from '../transcription.js';
-import {
-  Channel,
-  OnInboundMessage,
-  OnChatMetadata,
-  RegisteredGroup,
-} from '../types.js';
-import { registerChannel, ChannelOpts } from './registry.js';
+import type { Channel } from '../types.js';
+import { registerChannel, type ChannelOpts } from './registry.js';
 
-const GROUP_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const authDir = path.join(STORE_DIR, 'auth');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const INITIAL_RETRY_MS = 5000;
 
-export interface WhatsAppChannelOpts {
-  onMessage: OnInboundMessage;
-  onChatMetadata: OnChatMetadata;
-  registeredGroups: () => Record<string, RegisteredGroup>;
+export interface WhatsAppChannelOpts extends ChannelOpts {}
+
+interface Session {
+  socket?: WASocket;
+  waiters: Array<{ resolve(): void; reject(error: Error): void }>;
+  reconnect?: NodeJS.Timeout;
+  sync?: NodeJS.Timeout;
+  exit?: NodeJS.Timeout;
 }
 
-interface ConnectionSession {
-  waiters: Array<{ resolve: () => void; reject: (err: Error) => void }>;
-  retry?: ReturnType<typeof setTimeout>;
-  groupSync?: ReturnType<typeof setInterval>;
+interface Outgoing {
+  jid: string;
+  text: string;
+}
+
+// Each account owns its queue and acknowledgement state, even during a send.
+class Outbox {
+  pending: Outgoing[];
+  delivered = false;
+  delay = INITIAL_RETRY_MS;
+
+  constructor(
+    readonly key?: string,
+    offline: Outgoing[] = [],
+  ) {
+    this.pending = key ? JSON.parse(getRouterState(key) ?? '[]') : [];
+    if (offline.length) this.save([...this.pending, ...offline]);
+  }
+
+  save(queue: Outgoing[]): void {
+    if (this.key) setRouterState(this.key, JSON.stringify(queue));
+    this.pending = queue;
+  }
+}
+
+function userId(jid: string): string {
+  return jid.split(/[:@]/, 1)[0];
+}
+
+async function voiceContent(msg: WAMessage, socket: WASocket): Promise<string> {
+  try {
+    const text = await transcribeAudioMessage(msg, socket);
+    return text
+      ? `[Voice: ${text}]`
+      : '[Voice Message - transcription unavailable]';
+  } catch {
+    logger.error('Voice transcription error');
+    return '[Voice Message - transcription failed]';
+  }
+}
+
+async function messageContent(
+  msg: WAMessage,
+  body: NonNullable<WAMessage['message']>,
+  folder: string,
+): Promise<string> {
+  const imageCaption = body.imageMessage?.caption ?? '';
+  const fallback =
+    body.conversation ||
+    body.extendedTextMessage?.text ||
+    imageCaption ||
+    body.videoMessage?.caption ||
+    '';
+  const doc = body.documentMessage;
+  const pdf = doc?.mimetype === 'application/pdf';
+  if (!pdf && !isImageMessage(msg)) return fallback;
+
+  try {
+    const buffer = await downloadMediaMessage(msg, 'buffer', {});
+    const groupDir = path.join(GROUPS_DIR, folder);
+    if (!pdf) {
+      const image = await processImage(buffer, groupDir, imageCaption);
+      return image?.content ?? fallback;
+    }
+
+    const name = path.basename(doc.fileName || `doc-${Date.now()}.pdf`);
+    const relativePath = `attachments/${name}`;
+    fs.mkdirSync(path.join(groupDir, 'attachments'), { recursive: true });
+    fs.writeFileSync(path.join(groupDir, relativePath), buffer);
+    const size = Math.round(buffer.length / 1024);
+    const ref = `[PDF: ${relativePath} (${size}KB)]\nUse: pdf-reader extract ${relativePath}`;
+    return doc.caption ? `${doc.caption}\n\n${ref}` : ref;
+  } catch (err) {
+    logger.warn(
+      { err },
+      pdf ? 'Failed to download PDF attachment' : 'Image - download failed',
+    );
+    return fallback;
+  }
 }
 
 export class WhatsAppChannel implements Channel {
   name = 'whatsapp';
-
-  private sock!: WASocket;
   private connected = false;
-  private lidToPhoneMap: Record<string, string> = {};
-  private outgoingQueue: Array<{ jid: string; text: string }> = [];
-  private flushing = false;
-  private sentHead?: (typeof this.outgoingQueue)[number];
-  private outboxKey?: string;
-  private sendRetry?: ReturnType<typeof setTimeout>;
-  private retryDelayMs = 5000;
-  private session?: ConnectionSession;
+  private session?: Session;
+  private readonly phones = new Map<string, string>();
+  private outbox = new Outbox();
+  private readonly inFlight = new Map<string | undefined, Outbox>();
+  private sendRetry?: NodeJS.Timeout;
 
-  private opts: WhatsAppChannelOpts;
+  constructor(private readonly opts: WhatsAppChannelOpts) {}
 
-  constructor(opts: WhatsAppChannelOpts) {
-    this.opts = opts;
-  }
-
-  async connect(): Promise<void> {
-    if (this.connected) return;
-    return new Promise<void>((resolve, reject) => {
-      // The session outlives individual sockets, including a failed first handshake.
-      if (this.session) {
-        this.session.waiters.push({ resolve, reject });
-        return;
-      }
-      const session: ConnectionSession = { waiters: [{ resolve, reject }] };
-      this.session = session;
-      this.connectInternal(session).catch((err) => {
-        if (this.session !== session) return;
-        this.session = undefined;
-        for (const waiter of session.waiters.splice(0)) waiter.reject(err);
-      });
-    });
-  }
-
-  private async connectInternal(session: ConnectionSession): Promise<void> {
-    const authDir = path.join(STORE_DIR, 'auth');
-    fs.mkdirSync(authDir, { recursive: true });
-
-    const { state, saveCreds } = await useMultiFileAuthState(authDir);
-
-    const { version } = await fetchLatestWaWebVersion({}).catch((err) => {
-      logger.warn(
-        { err },
-        'Failed to fetch latest WA Web version, using default',
-      );
-      return { version: undefined };
-    });
-    if (this.session !== session) return;
-    const sock = makeWASocket({
-      version,
-      auth: {
-        creds: state.creds,
-        keys: makeCacheableSignalKeyStore(state.keys, logger),
-      },
-      printQRInTerminal: false,
-      logger,
-      browser: Browsers.macOS('Chrome'),
-    });
-
-    this.sock = sock;
-    let closed = false;
-    sock.ev.on('connection.update', (update) => {
-      if (closed || this.session !== session || this.sock !== sock) return;
-      const { connection, lastDisconnect, qr } = update;
-
-      if (qr) {
-        const msg =
-          'WhatsApp authentication required. Run /setup in Claude Code.';
-        logger.error(msg);
-        exec(
-          `osascript -e 'display notification "${msg}" with title "NanoClaw" sound name "Basso"'`,
-        );
-        setTimeout(() => process.exit(1), 1000);
-      }
-
-      if (connection === 'close') {
-        closed = true;
-        this.clearSendRetry();
-        this.connected = false;
-        const reason = (
-          lastDisconnect?.error as { output?: { statusCode?: number } }
-        )?.output?.statusCode;
-        const shouldReconnect = reason !== DisconnectReason.loggedOut;
-        logger.info(
-          {
-            reason,
-            shouldReconnect,
-            queuedMessages: this.outgoingQueue.length,
-          },
-          'Connection closed',
-        );
-
-        if (shouldReconnect) {
-          this.scheduleReconnect(session, 1);
-        } else {
-          logger.info('Logged out. Run /setup to re-authenticate.');
-          process.exit(0);
-        }
-      } else if (connection === 'open') {
-        this.restoreOutgoingQueue();
-        this.connected = true;
-        logger.info('Connected to WhatsApp');
-
-        // Announce availability so WhatsApp relays subsequent presence updates (typing indicators)
-        this.sock.sendPresenceUpdate('available').catch((err) => {
-          logger.warn({ err }, 'Failed to send presence update');
-        });
-
-        // Build LID to phone mapping from auth state for self-chat translation
-        if (this.sock.user) {
-          const phoneUser = this.sock.user.id.split(':')[0];
-          const lidUser = this.sock.user.lid?.split(':')[0];
-          if (lidUser && phoneUser) {
-            this.lidToPhoneMap[lidUser] = `${phoneUser}@s.whatsapp.net`;
-            logger.debug({ lidUser, phoneUser }, 'LID to phone mapping set');
-          }
-        }
-
-        // Flush any messages queued while disconnected
-        this.flushOutgoingQueue().catch((err) =>
-          logger.error({ err }, 'Failed to flush outgoing queue'),
-        );
-
-        // Sync group metadata on startup (respects 24h cache)
-        this.syncGroupMetadata().catch((err) =>
-          logger.error({ err }, 'Initial group sync failed'),
-        );
-        // Set up daily sync timer (only once)
-        if (!session.groupSync) {
-          session.groupSync = setInterval(() => {
-            this.syncGroupMetadata().catch((err) =>
-              logger.error({ err }, 'Periodic group sync failed'),
-            );
-          }, GROUP_SYNC_INTERVAL_MS);
-        }
-
-        for (const waiter of session.waiters.splice(0)) waiter.resolve();
-      }
-    });
-
-    sock.ev.on('creds.update', saveCreds);
-
-    sock.ev.on('messages.upsert', async ({ messages }) => {
-      if (closed || this.session !== session || this.sock !== sock) return;
-      for (const msg of messages) {
-        try {
-          if (!msg.message) continue;
-          // Unwrap container types (viewOnceMessageV2, ephemeralMessage,
-          // editedMessage, etc.) so that conversation, extendedTextMessage,
-          // imageMessage, etc. are accessible at the top level.
-          const normalized = normalizeMessageContent(msg.message);
-          if (!normalized) continue;
-          const rawJid = msg.key.remoteJid;
-          if (!rawJid || rawJid === 'status@broadcast') continue;
-
-          // Translate LID JID to phone JID if applicable
-          const chatJid = await this.translateJid(rawJid);
-
-          const timestamp = new Date(
-            Number(msg.messageTimestamp) * 1000,
-          ).toISOString();
-
-          // Always notify about chat metadata for group discovery
-          const isGroup = chatJid.endsWith('@g.us');
-          this.opts.onChatMetadata(
-            chatJid,
-            timestamp,
-            undefined,
-            'whatsapp',
-            isGroup,
-          );
-
-          // Only deliver full message for registered groups
-          const groups = this.opts.registeredGroups();
-          if (groups[chatJid]) {
-            let content =
-              normalized.conversation ||
-              normalized.extendedTextMessage?.text ||
-              normalized.imageMessage?.caption ||
-              normalized.videoMessage?.caption ||
-              '';
-
-            // Image attachment handling
-            if (isImageMessage(msg)) {
-              try {
-                const buffer = await downloadMediaMessage(msg, 'buffer', {});
-                const groupDir = path.join(GROUPS_DIR, groups[chatJid].folder);
-                const caption = normalized?.imageMessage?.caption ?? '';
-                const result = await processImage(
-                  buffer as Buffer,
-                  groupDir,
-                  caption,
-                );
-                if (result) {
-                  content = result.content;
-                }
-              } catch (err) {
-                logger.warn({ err, jid: chatJid }, 'Image - download failed');
-              }
-            }
-
-            // PDF attachment handling
-            if (normalized?.documentMessage?.mimetype === 'application/pdf') {
-              try {
-                const buffer = await downloadMediaMessage(msg, 'buffer', {});
-                const groupDir = path.join(GROUPS_DIR, groups[chatJid].folder);
-                const attachDir = path.join(groupDir, 'attachments');
-                fs.mkdirSync(attachDir, { recursive: true });
-                const filename = path.basename(
-                  normalized.documentMessage.fileName ||
-                    `doc-${Date.now()}.pdf`,
-                );
-                const filePath = path.join(attachDir, filename);
-                fs.writeFileSync(filePath, buffer as Buffer);
-                const sizeKB = Math.round((buffer as Buffer).length / 1024);
-                const pdfRef = `[PDF: attachments/${filename} (${sizeKB}KB)]\nUse: pdf-reader extract attachments/${filename}`;
-                const caption = normalized.documentMessage.caption || '';
-                content = caption ? `${caption}\n\n${pdfRef}` : pdfRef;
-                logger.info(
-                  { jid: chatJid, filename },
-                  'Downloaded PDF attachment',
-                );
-              } catch (err) {
-                logger.warn(
-                  { err, jid: chatJid },
-                  'Failed to download PDF attachment',
-                );
-              }
-            }
-
-            // Skip protocol messages with no text content (encryption keys, read receipts, etc.)
-            // but allow voice messages through for transcription
-            if (!content && !isVoiceMessage(msg)) continue;
-
-            const sender = msg.key.participant || msg.key.remoteJid || '';
-            const senderName = msg.pushName || sender.split('@')[0];
-
-            const fromMe = msg.key.fromMe || false;
-            // Detect bot messages: with own number, fromMe is reliable
-            // since only the bot sends from that number.
-            // With shared number, bot messages carry the assistant name prefix
-            // (even in DMs/self-chat) so we check for that.
-            const isBotMessage = ASSISTANT_HAS_OWN_NUMBER
-              ? fromMe
-              : content.startsWith(`${ASSISTANT_NAME}:`);
-
-            // Transcribe voice messages before storing
-            let finalContent = content;
-            if (isVoiceMessage(msg)) {
-              try {
-                const transcript = await transcribeAudioMessage(msg, this.sock);
-                if (transcript) {
-                  finalContent = `[Voice: ${transcript}]`;
-                  logger.info(
-                    { chatJid, length: transcript.length },
-                    'Transcribed voice message',
-                  );
-                } else {
-                  finalContent = '[Voice Message - transcription unavailable]';
-                }
-              } catch (err) {
-                logger.error({ err }, 'Voice transcription error');
-                finalContent = '[Voice Message - transcription failed]';
-              }
-            }
-
-            this.opts.onMessage(chatJid, {
-              id: msg.key.id || '',
-              chat_jid: chatJid,
-              sender,
-              sender_name: senderName,
-              content: finalContent,
-              timestamp,
-              is_from_me: fromMe,
-              is_bot_message: isBotMessage,
-            });
-          }
-        } catch (err) {
-          logger.error({ err, msgId: msg.key?.id }, 'Error processing message');
-        }
-      }
-    });
-  }
-
-  async sendMessage(jid: string, text: string): Promise<void> {
-    // Prefix bot messages with assistant name so users know who's speaking.
-    // On a shared number, prefix is also needed in DMs (including self-chat)
-    // to distinguish bot output from user messages.
-    // Skip only when the assistant has its own dedicated phone number.
-    const prefixed = ASSISTANT_HAS_OWN_NUMBER
-      ? text
-      : `${ASSISTANT_NAME}: ${text}`;
-
-    // A resolved call means the channel accepted the message, including offline.
-    this.replaceOutgoingQueue([...this.outgoingQueue, { jid, text: prefixed }]);
-    if (!this.sendRetry) await this.flushOutgoingQueue();
+  ownsJid(jid: string): boolean {
+    return jid.endsWith('@g.us') || jid.endsWith('@s.whatsapp.net');
   }
 
   isConnected(): boolean {
     return this.connected;
   }
 
-  ownsJid(jid: string): boolean {
-    return jid.endsWith('@g.us') || jid.endsWith('@s.whatsapp.net');
+  async connect(): Promise<void> {
+    if (this.connected) return;
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject };
+      if (this.session) {
+        this.session.waiters.push(waiter);
+        return;
+      }
+
+      // Wait for an open event, even if the first socket needs replacing.
+      const session: Session = { waiters: [waiter] };
+      this.session = session;
+      this.startSocket(session).catch((err) => {
+        if (this.session !== session) return;
+        this.session = undefined;
+        for (const pending of session.waiters) pending.reject(err);
+      });
+    });
   }
 
   async disconnect(): Promise<void> {
-    this.clearSendRetry();
     const session = this.session;
     if (!session) return;
-    // Invalidate callbacks before end() emits its own close event.
     this.session = undefined;
     this.connected = false;
-    clearTimeout(session.retry);
-    clearInterval(session.groupSync);
-    for (const waiter of session.waiters.splice(0)) {
-      waiter.reject(new Error('WhatsApp connection cancelled'));
+    this.cancelSendRetry();
+    clearTimeout(session.reconnect);
+    clearTimeout(session.exit);
+    clearInterval(session.sync);
+    for (const pending of session.waiters) {
+      pending.reject(new Error('WhatsApp connection cancelled'));
     }
-    this.sock?.end(undefined);
+    session.socket?.end(undefined);
+  }
+
+  private async startSocket(session: Session): Promise<void> {
+    fs.mkdirSync(authDir, { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    if (this.session !== session) return;
+    const latest = await fetchLatestWaWebVersion({}).catch((err) => {
+      logger.warn(
+        { err },
+        'Failed to fetch latest WA Web version, using default',
+      );
+    });
+    if (this.session !== session) return;
+
+    const socket = makeWASocket({
+      version: latest?.version,
+      browser: Browsers.macOS('Chrome'),
+      printQRInTerminal: false,
+      logger,
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, logger),
+      },
+    });
+    session.socket = socket;
+    const current = () => this.session === session && session.socket === socket;
+
+    socket.ev.on('creds.update', () => {
+      if (current()) return saveCreds();
+    });
+    socket.ev.on('messages.upsert', async ({ messages }) => {
+      for (const msg of messages) {
+        if (!current()) return;
+        try {
+          await this.receive(socket, msg);
+        } catch (err) {
+          logger.error({ err, msgId: msg.key?.id }, 'Error processing message');
+        }
+      }
+    });
+    socket.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+      if (!current()) return;
+      if (qr && !session.exit) {
+        const message =
+          'WhatsApp authentication required. Run /setup in Claude Code.';
+        logger.error(message);
+        exec(
+          `osascript -e 'display notification "${message}" with title "NanoClaw" sound name "Basso"'`,
+        );
+        session.exit = setTimeout(() => process.exit(1), 1000);
+      }
+      if (connection === 'open') this.opened(session, socket);
+      if (connection !== 'close') return;
+
+      session.socket = undefined;
+      this.connected = false;
+      this.cancelSendRetry();
+      const error = lastDisconnect?.error as
+        { output?: { statusCode?: number } } | undefined;
+      const reason = error?.output?.statusCode;
+      logger.info(
+        { reason, queuedMessages: this.outbox.pending.length },
+        'Connection closed',
+      );
+      if (reason === DisconnectReason.loggedOut) {
+        logger.info('Logged out. Run /setup to re-authenticate.');
+        process.exit(0);
+      } else {
+        this.reconnect(session, INITIAL_RETRY_MS);
+      }
+    });
+  }
+
+  private reconnect(session: Session, delayMs: number): void {
+    logger.info({ delayMs }, 'Reconnecting...');
+    session.reconnect = setTimeout(() => {
+      if (this.session !== session) return;
+      this.startSocket(session).catch((err) => {
+        if (this.session !== session) return;
+        logger.error({ err }, 'Reconnection attempt failed');
+        this.reconnect(session, Math.min(300_000, delayMs * 2));
+      });
+    }, delayMs);
+  }
+
+  private opened(session: Session, socket: WASocket): void {
+    const account = socket.user && userId(socket.user.id);
+    if (account) {
+      const key = `whatsapp_outbox:${account}`;
+      if (this.outbox.key !== key) {
+        const offline = this.outbox.key ? [] : this.outbox.pending;
+        // A previous send on this account may still be awaiting its receipt.
+        this.outbox = this.inFlight.get(key) ?? new Outbox(key, offline);
+        this.phones.clear();
+      }
+      if (socket.user?.lid) {
+        this.phones.set(userId(socket.user.lid), `${account}@s.whatsapp.net`);
+      }
+    }
+
+    this.connected = true;
+    logger.info('Connected to WhatsApp');
+    socket.sendPresenceUpdate('available').catch((err) => {
+      logger.warn({ err }, 'Failed to send presence update');
+    });
+    this.cancelSendRetry();
+    void this.flushOutgoingQueue();
+    void this.syncGroupMetadata();
+    session.sync ??= setInterval(() => void this.syncGroupMetadata(), DAY_MS);
+    for (const waiter of session.waiters.splice(0)) waiter.resolve();
+  }
+
+  private async translateJid(socket: WASocket, jid: string): Promise<string> {
+    if (!jid.endsWith('@lid')) return jid;
+    const id = userId(jid);
+    const known = this.phones.get(id);
+    if (known) return known;
+    try {
+      const phone = await socket.signalRepository?.lidMapping?.getPNForLID(jid);
+      if (phone && this.session?.socket === socket) {
+        const resolved = `${userId(phone)}@s.whatsapp.net`;
+        this.phones.set(id, resolved);
+        return resolved;
+      }
+    } catch (err) {
+      logger.debug({ err, jid }, 'Failed to resolve LID via signalRepository');
+    }
+    return jid;
+  }
+
+  private async receive(socket: WASocket, msg: WAMessage): Promise<void> {
+    const { key, message } = msg;
+    const remote = key.remoteJid;
+    if (!message || !remote || remote === 'status@broadcast') return;
+    const body = normalizeMessageContent(message);
+    if (!body) return;
+
+    const jid = await this.translateJid(socket, remote);
+    if (this.session?.socket !== socket) return;
+    const timestamp = new Date(
+      Number(msg.messageTimestamp) * 1000,
+    ).toISOString();
+    this.opts.onChatMetadata(
+      jid,
+      timestamp,
+      undefined,
+      this.name,
+      jid.endsWith('@g.us'),
+    );
+
+    // Only registered chats can store content or request media processing.
+    const groups = this.opts.registeredGroups();
+    if (!Object.hasOwn(groups, jid) || !groups[jid]) return;
+    const text = await messageContent(msg, body, groups[jid].folder);
+    const voice = isVoiceMessage(msg);
+    if (!text && !voice) return;
+    const sender = key.participant || remote;
+    const fromMe = key.fromMe || false;
+    const content = voice ? await voiceContent(msg, socket) : text;
+    this.opts.onMessage(jid, {
+      id: key.id || '',
+      chat_jid: jid,
+      sender,
+      sender_name: msg.pushName || sender.split('@')[0],
+      content,
+      timestamp,
+      is_from_me: fromMe,
+      is_bot_message: ASSISTANT_HAS_OWN_NUMBER
+        ? fromMe
+        : text.startsWith(`${ASSISTANT_NAME}:`),
+    });
   }
 
   async setTyping(jid: string, isTyping: boolean): Promise<void> {
     try {
-      const status = isTyping ? 'composing' : 'paused';
-      logger.debug({ jid, status }, 'Sending presence update');
-      await this.sock.sendPresenceUpdate(status, jid);
+      await this.session?.socket?.sendPresenceUpdate(
+        isTyping ? 'composing' : 'paused',
+        jid,
+      );
     } catch (err) {
       logger.debug({ jid, err }, 'Failed to update typing status');
     }
   }
 
-  /**
-   * Sync group metadata from WhatsApp.
-   * Fetches all participating groups and stores their names in the database.
-   * Called on startup, daily, and on-demand via IPC.
-   */
   async syncGroupMetadata(force = false): Promise<void> {
-    if (!force) {
-      const lastSync = getLastGroupSync();
-      if (lastSync) {
-        const lastSyncTime = new Date(lastSync).getTime();
-        if (Date.now() - lastSyncTime < GROUP_SYNC_INTERVAL_MS) {
-          logger.debug({ lastSync }, 'Skipping group sync - synced recently');
-          return;
-        }
-      }
-    }
-
+    const socket = this.session?.socket;
+    if (!socket) return;
     try {
-      logger.info('Syncing group metadata from WhatsApp...');
-      const groups = await this.sock.groupFetchAllParticipating();
+      const last = !force && getLastGroupSync();
+      if (last && Date.now() - Date.parse(last) < DAY_MS) return;
 
+      const groups = await socket.groupFetchAllParticipating();
+      if (this.session?.socket !== socket) return;
       let count = 0;
-      for (const [jid, metadata] of Object.entries(groups)) {
-        if (metadata.subject) {
-          updateChatName(jid, metadata.subject);
-          count++;
-        }
+      for (const [jid, { subject }] of Object.entries(groups)) {
+        if (!subject) continue;
+        updateChatName(jid, subject);
+        count++;
       }
-
       setLastGroupSync();
       logger.info({ count }, 'Group metadata synced');
     } catch (err) {
@@ -422,128 +386,63 @@ export class WhatsAppChannel implements Channel {
     }
   }
 
-  private scheduleReconnect(session: ConnectionSession, attempt: number): void {
-    const delayMs = Math.min(5000 * Math.pow(2, attempt - 1), 300000);
-    logger.info({ attempt, delayMs }, 'Reconnecting...');
-    session.retry = setTimeout(() => {
-      if (this.session !== session) return;
-      this.connectInternal(session).catch((err) => {
-        if (this.session !== session) return;
-        logger.error({ err, attempt }, 'Reconnection attempt failed');
-        this.scheduleReconnect(session, attempt + 1);
-      });
-    }, delayMs);
+  async sendMessage(jid: string, text: string): Promise<void> {
+    const message = ASSISTANT_HAS_OWN_NUMBER
+      ? text
+      : `${ASSISTANT_NAME}: ${text}`;
+    this.outbox.save([...this.outbox.pending, { jid, text: message }]);
+    if (!this.sendRetry) await this.flushOutgoingQueue();
   }
 
-  private async translateJid(jid: string): Promise<string> {
-    if (!jid.endsWith('@lid')) return jid;
-    const lidUser = jid.split('@')[0].split(':')[0];
-
-    // Check local cache first
-    const cached = this.lidToPhoneMap[lidUser];
-    if (cached) {
-      logger.debug(
-        { lidJid: jid, phoneJid: cached },
-        'Translated LID to phone JID (cached)',
-      );
-      return cached;
-    }
-
-    // Query Baileys' signal repository for the mapping
-    try {
-      const pn = await this.sock.signalRepository?.lidMapping?.getPNForLID(jid);
-      if (pn) {
-        const phoneJid = `${pn.split('@')[0].split(':')[0]}@s.whatsapp.net`;
-        this.lidToPhoneMap[lidUser] = phoneJid;
-        logger.info(
-          { lidJid: jid, phoneJid },
-          'Translated LID to phone JID (signalRepository)',
-        );
-        return phoneJid;
-      }
-    } catch (err) {
-      logger.debug({ err, jid }, 'Failed to resolve LID via signalRepository');
-    }
-
-    return jid;
-  }
-
-  private clearSendRetry(): void {
+  private cancelSendRetry(): void {
     clearTimeout(this.sendRetry);
     this.sendRetry = undefined;
   }
 
-  private restoreOutgoingQueue(): void {
-    const account = this.sock.user?.id.split(/[:@]/)[0];
-    if (!account) return;
-    const key = `whatsapp_outbox:${account}`;
-    if (this.outboxKey === key) return;
-
-    // Before the first connection, messages have no account key yet.
-    const pending = this.outboxKey ? [] : this.outgoingQueue;
-    const stored = JSON.parse(getRouterState(key) ?? '[]');
-    const queue = [...stored, ...pending];
-    if (pending.length) setRouterState(key, JSON.stringify(queue));
-    this.clearSendRetry();
-    this.sentHead = undefined;
-    this.retryDelayMs = 5000;
-    this.outboxKey = key;
-    this.outgoingQueue = queue;
-  }
-
-  private replaceOutgoingQueue(queue: typeof this.outgoingQueue): void {
-    if (this.outboxKey) setRouterState(this.outboxKey, JSON.stringify(queue));
-    this.outgoingQueue = queue;
-  }
-
   private async flushOutgoingQueue(): Promise<void> {
-    if (!this.connected || this.flushing || !this.outgoingQueue.length) return;
-    this.clearSendRetry();
-    this.flushing = true;
+    const box = this.outbox;
+    if (!this.connected || !box.pending.length || this.inFlight.has(box.key))
+      return;
+    this.inFlight.set(box.key, box);
     try {
-      while (this.connected && this.outgoingQueue.length) {
-        const item = this.outgoingQueue[0];
-        // If the database write fails after delivery, retry just the write.
-        if (this.sentHead !== item) {
-          await this.sock.sendMessage(item.jid, { text: item.text });
-          this.sentHead = item;
+      while (this.connected && this.outbox === box && box.pending.length) {
+        const socket = this.session?.socket;
+        if (!socket) break;
+        const { jid, text } = box.pending[0];
+        // A failed acknowledgement must only retry the database write.
+        if (!box.delivered) {
+          await socket.sendMessage(jid, { text });
+          box.delivered = true;
         }
-        // Another account may have connected while the send was in flight.
-        if (this.outgoingQueue[0] === item) {
-          this.replaceOutgoingQueue(this.outgoingQueue.slice(1));
-        }
-        this.sentHead = undefined;
-        this.retryDelayMs = 5000;
-        logger.info(
-          { jid: item.jid, length: item.text.length },
-          'Message sent',
-        );
+        box.save(box.pending.slice(1));
+        box.delivered = false;
+        box.delay = INITIAL_RETRY_MS;
+        logger.info({ jid, length: text.length }, 'Message sent');
       }
     } catch (err) {
       logger.warn(
-        { err, queueSize: this.outgoingQueue.length },
+        { err, queueSize: box.pending.length },
         'WhatsApp outbox flush failed, keeping pending messages',
       );
-      if (this.connected) {
-        this.sendRetry = setTimeout(() => {
-          void this.flushOutgoingQueue();
-        }, this.retryDelayMs);
-        this.sendRetry.unref();
-        this.retryDelayMs = Math.min(60000, this.retryDelayMs * 2);
-      }
+      if (!this.connected || this.outbox !== box) return;
+      this.sendRetry = setTimeout(() => {
+        this.sendRetry = undefined;
+        void this.flushOutgoingQueue();
+      }, box.delay);
+      this.sendRetry.unref();
+      box.delay = Math.min(60_000, box.delay * 2);
     } finally {
-      this.flushing = false;
+      this.inFlight.delete(box.key);
     }
   }
 }
 
-registerChannel('whatsapp', (opts: ChannelOpts) => {
-  const authDir = path.join(STORE_DIR, 'auth');
-  if (!fs.existsSync(path.join(authDir, 'creds.json'))) {
-    logger.warn(
-      'WhatsApp: credentials not found. Run /add-whatsapp to authenticate.',
-    );
-    return null;
+registerChannel('whatsapp', (opts) => {
+  if (fs.existsSync(path.join(authDir, 'creds.json'))) {
+    return new WhatsAppChannel(opts);
   }
-  return new WhatsAppChannel(opts);
+  logger.warn(
+    'WhatsApp: credentials not found. Run /add-whatsapp to authenticate.',
+  );
+  return null;
 });

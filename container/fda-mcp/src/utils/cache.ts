@@ -1,7 +1,3 @@
-/**
- * Byte-bounded O(1) LRU in-memory cache service for FDA MCP Server
- */
-
 import { logger } from '../logging/index.js';
 
 export interface CacheEntry<T = unknown> {
@@ -36,354 +32,138 @@ export interface CacheOptions {
   cleanupInterval?: number;
 }
 
-const DEFAULT_MAX_BYTES = 32 * 1024 * 1024; // 32 MB
-const DEFAULT_MAX_ENTRY_BYTES = 4 * 1024 * 1024; // 4 MB
+const counters = () => ({ hits: 0, misses: 0, evictions: 0, oversizedSkips: 0 });
 
-function estimateByteSize(value: unknown): number {
-  if (typeof value === 'string') {
-    return Buffer.byteLength(value, 'utf8');
-  }
+function sizeOf(value: unknown) {
   try {
-    const serialized = JSON.stringify(value);
-    return serialized ? Buffer.byteLength(serialized, 'utf8') : 0;
+    return Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value) ?? '');
   } catch {
     return 1024;
   }
 }
 
 export class CacheService {
-  private static instance: CacheService;
-  private cache: Map<string, CacheEntry>;
-  private currentBytes: number;
+  private static instance?: CacheService;
+  private readonly entries = new Map<string, CacheEntry>();
+  private readonly timer: NodeJS.Timeout;
+  private readonly defaultTtl: number;
+  private bytes = 0;
+  private stats = counters();
   private maxSize: number;
   private maxBytes: number;
   private maxEntryBytes: number;
-  private defaultTtl: number;
-  private cleanupInterval: number;
-  private cleanupTimer?: NodeJS.Timeout;
-  private stats: {
-    hits: number;
-    misses: number;
-    evictions: number;
-    oversizedSkips: number;
-  };
+
+  static getInstance(options?: CacheOptions) { return this.instance ??= new CacheService(options); }
 
   private constructor(options: CacheOptions = {}) {
-    this.cache = new Map();
-    this.currentBytes = 0;
     this.maxSize = options.maxSize ?? 1000;
-    this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-    this.maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
-    this.defaultTtl = options.defaultTtl ?? 300000; // 5 minutes
-    this.cleanupInterval = options.cleanupInterval ?? 60000; // 1 minute
-    this.stats = {
-      hits: 0,
-      misses: 0,
-      evictions: 0,
-      oversizedSkips: 0
-    };
-
-    this.startCleanupTimer();
+    this.maxBytes = options.maxBytes ?? 32 * 1024 * 1024;
+    this.maxEntryBytes = options.maxEntryBytes ?? 4 * 1024 * 1024;
+    this.defaultTtl = options.defaultTtl ?? 300_000;
+    this.timer = setInterval(() => {
+      const now = Date.now();
+      for (const key of this.entries.keys()) this.lookup(key, now);
+    }, options.cleanupInterval ?? 60_000).unref();
   }
 
-  public static getInstance(options?: CacheOptions): CacheService {
-    if (!CacheService.instance) {
-      CacheService.instance = new CacheService(options);
-    }
-    return CacheService.instance;
+  private lookup(key: string, now = Date.now()) {
+    const entry = this.entries.get(key);
+    if (!entry || now < entry.timestamp + entry.ttl) return entry;
+    this.delete(key);
+    return undefined;
   }
 
-  private startCleanupTimer(): void {
-    if (this.cleanupTimer) {
-      clearInterval(this.cleanupTimer);
-    }
-
-    this.cleanupTimer = setInterval(() => {
-      this.cleanup();
-    }, this.cleanupInterval);
-    this.cleanupTimer.unref();
-  }
-
-  private removeEntry(key: string): CacheEntry | undefined {
-    const entry = this.cache.get(key);
-    if (entry) {
-      this.cache.delete(key);
-      this.currentBytes = Math.max(0, this.currentBytes - entry.byteSize);
-    }
-    return entry;
-  }
-
-  private cleanup(): void {
-    const now = Date.now();
-    const initialSize = this.cache.size;
-    let expired = 0;
-
-    for (const [key, entry] of this.cache.entries()) {
-      if (now - entry.timestamp >= entry.ttl) {
-        this.removeEntry(key);
-        expired++;
-      }
-    }
-
-    if (expired > 0) {
-      logger.debug(`Cache cleanup: removed ${expired} expired entries`, {
-        expired,
-        remaining: this.cache.size,
-        currentBytes: this.currentBytes,
-        initialSize
-      }, {
-        component: 'CACHE'
-      });
+  private trim() {
+    while (this.entries.size > this.maxSize || this.bytes > this.maxBytes) {
+      const oldest = this.entries.keys().next();
+      if (oldest.done) break;
+      this.delete(oldest.value);
+      this.stats.evictions++;
     }
   }
 
-  /**
-   * O(1) LRU eviction using Map insertion order (oldest entry is always first)
-   */
-  private evictLeastRecentlyUsed(): boolean {
-    const oldestKey = this.cache.keys().next().value as string | undefined;
-    if (oldestKey === undefined) {
-      return false;
-    }
-
-    const entry = this.removeEntry(oldestKey);
-    this.stats.evictions++;
-
-    logger.debug('Cache eviction: removed LRU entry', {
-      key: oldestKey,
-      byteSize: entry?.byteSize || 0,
-      hits: entry?.hits || 0
-    }, {
-      component: 'CACHE'
-    });
-    return true;
-  }
-
-  public set<T>(key: string, value: T, ttl?: number, requestId?: string): void {
-    // Handle disabled cache capacity explicitly
-    if (this.maxSize <= 0 || this.maxBytes <= 0 || this.maxEntryBytes <= 0) {
+  set<T>(key: string, value: T, ttl = this.defaultTtl, _requestId?: string) {
+    if (Math.min(this.maxSize, this.maxBytes, this.maxEntryBytes) <= 0) return;
+    if (ttl <= 0) {
+      this.delete(key);
       return;
     }
-
-    const effectiveTtl = ttl ?? this.defaultTtl;
-    if (effectiveTtl <= 0) {
-      this.removeEntry(key);
-      return;
-    }
-
-    const byteSize = estimateByteSize(value);
-
-    // Skip caching single entries that exceed maxEntryBytes or maxBytes
-    if (byteSize > this.maxEntryBytes || byteSize > this.maxBytes) {
+    const byteSize = sizeOf(value);
+    if (byteSize > Math.min(this.maxEntryBytes, this.maxBytes)) {
       this.stats.oversizedSkips++;
-      logger.debug('Cache skip: entry exceeds byte limit', {
-        key,
-        byteSize,
-        maxEntryBytes: this.maxEntryBytes,
-        maxBytes: this.maxBytes
-      }, {
-        component: 'CACHE',
-        requestId
-      });
       return;
     }
-
-    // Remove existing key first so byte accounting and LRU position are accurate
-    if (this.cache.has(key)) {
-      this.removeEntry(key);
-    }
-
-    // Evict LRU entries until both entry-count and byte-size budgets fit
-    while (
-      this.cache.size > 0 &&
-      (this.cache.size >= this.maxSize || this.currentBytes + byteSize > this.maxBytes)
-    ) {
-      if (!this.evictLeastRecentlyUsed()) {
-        break;
-      }
-    }
-
-    const entry: CacheEntry<T> = {
-      value,
-      timestamp: Date.now(),
-      ttl: effectiveTtl,
-      hits: 0,
-      byteSize
-    };
-
-    this.cache.set(key, entry);
-    this.currentBytes += byteSize;
-
-    logger.debug('Cache set', {
-      key,
-      ttl: entry.ttl,
-      byteSize,
-      size: this.cache.size,
-      currentBytes: this.currentBytes,
-      maxBytes: this.maxBytes
-    }, {
-      component: 'CACHE',
-      requestId
-    });
+    this.delete(key);
+    this.entries.set(key, { value, timestamp: Date.now(), ttl, hits: 0, byteSize });
+    this.bytes += byteSize;
+    this.trim();
   }
 
-  public get<T>(key: string, requestId?: string): T | undefined {
-    const entry = this.cache.get(key);
-
+  get<T>(key: string, requestId?: string): T | undefined {
+    const entry = this.lookup(key);
     if (!entry) {
       this.stats.misses++;
       logger.cacheMiss(key, requestId);
       return undefined;
     }
-
-    // Check absolute TTL expiration (hits do not extend TTL)
-    const now = Date.now();
-    if (now - entry.timestamp >= entry.ttl) {
-      this.removeEntry(key);
-      this.stats.misses++;
-      logger.cacheMiss(key, requestId);
-      return undefined;
-    }
-
-    // Promote to most-recently-used in O(1) via Map re-insertion
+    // Map order tracks recency independently of absolute expiry.
+    this.entries.delete(key);
+    this.entries.set(key, entry);
     entry.hits++;
-    this.cache.delete(key);
-    this.cache.set(key, entry);
     this.stats.hits++;
-
     logger.cacheHit(key, requestId);
     return entry.value as T;
   }
 
-  public has(key: string): boolean {
-    const entry = this.cache.get(key);
-    if (!entry) {
-      return false;
-    }
+  has(key: string) { return this.lookup(key) !== undefined; }
+  getKeys() { return [...this.entries.keys()]; }
+  getEntries() { return [...this.entries]; }
 
-    const now = Date.now();
-    if (now - entry.timestamp >= entry.ttl) {
-      this.removeEntry(key);
-      return false;
-    }
-
-    return true;
+  delete(key: string, _requestId?: string) {
+    const entry = this.entries.get(key);
+    if (!entry) return false;
+    this.bytes -= entry.byteSize;
+    return this.entries.delete(key);
   }
 
-  public delete(key: string, requestId?: string): boolean {
-    const existed = this.removeEntry(key) !== undefined;
-
-    if (existed) {
-      logger.debug('Cache delete', { key }, {
-        component: 'CACHE',
-        requestId
-      });
-    }
-
-    return existed;
+  clear(_requestId?: string) {
+    this.entries.clear();
+    this.bytes = 0;
+    this.stats = counters();
   }
 
-  public clear(requestId?: string): void {
-    const size = this.cache.size;
-    this.cache.clear();
-    this.currentBytes = 0;
-    this.stats = {
-      hits: 0,
-      misses: 0,
-      evictions: 0,
-      oversizedSkips: 0
-    };
-
-    logger.info('Cache cleared', { previousSize: size }, {
-      component: 'CACHE',
-      requestId
-    });
+  setMaxSize(size: number) {
+    this.maxSize = Math.max(0, Math.floor(size));
+    this.trim();
   }
 
-  public getStats(): CacheStats {
-    const totalRequests = this.stats.hits + this.stats.misses;
-    const utilization = this.getCacheUtilization();
+  setMaxBytes(size: number) {
+    this.maxBytes = Math.max(0, Math.floor(size));
+    this.trim();
+  }
 
+  setMaxEntryBytes(size: number) { this.maxEntryBytes = Math.max(0, Math.floor(size)); }
+
+  getCacheUtilization() {
+    const currentSize = this.entries.size;
+    const byCount = this.maxSize > 0 ? currentSize * 100 / this.maxSize : 0;
+    const byBytes = this.maxBytes > 0 ? this.bytes * 100 / this.maxBytes : 0;
+    const peak = Math.max(byCount, byBytes);
+    const memoryPressure: 'high' | 'medium' | 'low' = peak >= 90 ? 'high' : peak >= 70 ? 'medium' : 'low';
     return {
-      size: this.cache.size,
-      maxSize: this.maxSize,
-      currentBytes: this.currentBytes,
-      maxBytes: this.maxBytes,
-      maxEntryBytes: this.maxEntryBytes,
-      hits: this.stats.hits,
-      misses: this.stats.misses,
-      hitRate: totalRequests > 0 ? this.stats.hits / totalRequests : 0,
-      evictions: this.stats.evictions,
-      oversizedSkips: this.stats.oversizedSkips,
-      utilizationPercent: utilization.utilizationPercent,
-      byteUtilizationPercent: utilization.byteUtilizationPercent,
-      memoryPressure: utilization.memoryPressure
+      currentSize, maxSize: this.maxSize, currentBytes: this.bytes, maxBytes: this.maxBytes,
+      utilizationPercent: Math.round(byCount), byteUtilizationPercent: Math.round(byBytes), memoryPressure
     };
   }
 
-  public getKeys(): string[] {
-    return Array.from(this.cache.keys());
+  getStats(): CacheStats {
+    const { currentSize, ...usage } = this.getCacheUtilization();
+    const { hits, misses } = this.stats;
+    return { ...usage, size: currentSize, maxEntryBytes: this.maxEntryBytes, ...this.stats, hitRate: hits / (hits + misses || 1) };
   }
 
-  public getEntries(): Array<[string, CacheEntry]> {
-    return Array.from(this.cache.entries());
-  }
-
-  public setMaxSize(maxSize: number): void {
-    this.maxSize = Math.max(0, Math.floor(maxSize));
-    while (this.cache.size > this.maxSize) {
-      if (!this.evictLeastRecentlyUsed()) break;
-    }
-  }
-
-  public setMaxBytes(maxBytes: number): void {
-    this.maxBytes = Math.max(0, Math.floor(maxBytes));
-    while (this.currentBytes > this.maxBytes && this.cache.size > 0) {
-      if (!this.evictLeastRecentlyUsed()) break;
-    }
-  }
-
-  public setMaxEntryBytes(maxEntryBytes: number): void {
-    this.maxEntryBytes = Math.max(0, Math.floor(maxEntryBytes));
-  }
-
-  public getCacheUtilization(): {
-    currentSize: number;
-    maxSize: number;
-    currentBytes: number;
-    maxBytes: number;
-    utilizationPercent: number;
-    byteUtilizationPercent: number;
-    memoryPressure: 'low' | 'medium' | 'high';
-  } {
-    const currentSize = this.cache.size;
-    const utilizationPercent = this.maxSize > 0 ? (currentSize / this.maxSize) * 100 : 0;
-    const byteUtilizationPercent = this.maxBytes > 0 ? (this.currentBytes / this.maxBytes) * 100 : 0;
-    const peakPercent = Math.max(utilizationPercent, byteUtilizationPercent);
-
-    let memoryPressure: 'low' | 'medium' | 'high' = 'low';
-    if (peakPercent >= 90) {
-      memoryPressure = 'high';
-    } else if (peakPercent >= 70) {
-      memoryPressure = 'medium';
-    }
-
-    return {
-      currentSize,
-      maxSize: this.maxSize,
-      currentBytes: this.currentBytes,
-      maxBytes: this.maxBytes,
-      utilizationPercent: Math.round(utilizationPercent),
-      byteUtilizationPercent: Math.round(byteUtilizationPercent),
-      memoryPressure
-    };
-  }
-
-  public dispose(): void {
-    if (this.cleanupTimer) {
-      clearInterval(this.cleanupTimer);
-      this.cleanupTimer = undefined;
-    }
+  dispose() {
+    clearInterval(this.timer);
     this.clear();
   }
 }

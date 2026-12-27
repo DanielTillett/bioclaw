@@ -1,28 +1,7 @@
-"""Smart progress tracking for company US earnings extraction.
-
-Based on actual timing distribution (measured from production runs):
-- CIK lookup: ~2% of total time
-- Stock valuation fetch: ~4% (Yahoo Finance API)
-- Analyst estimates fetch: ~2% (Yahoo Finance API)
-- Peer comparison fetch: ~31% (Yahoo Finance API - SLOW!)
-- Filing retrieval: ~3%
-- XBRL parsing: ~52% (downloads and parsing - THE BOTTLENECK)
-- Reconciliation: ~3%
-- Formatting: ~3%
-
-Note: Peer comparison is surprisingly slow, taking nearly 1/3 of execution time.
-"""
+"""Report weighted progress and reserve 100% for completion by the caller."""
 
 
 class ProgressTracker:
-    """Smart progress tracker with realistic time-based weights.
-
-    Instead of arbitrary percentages, this uses measured time weights
-    to report progress that matches the user's actual wait experience.
-    """
-
-    # Weight distribution based on typical execution times
-    # These weights represent approximate % of total job time
     STEP_WEIGHTS = {
         'init': 2,              # 2%: CIK lookup
         'valuation': 4,         # 4%: Stock valuation from Yahoo Finance
@@ -47,11 +26,6 @@ class ProgressTracker:
     }
 
     def __init__(self, callback=None):
-        """Initialize progress tracker.
-
-        Args:
-            callback: Optional callback(percent, message) for progress updates
-        """
         self.callback = callback
         self.current_step = 'init'
         self.step_progress = 0.0
@@ -65,40 +39,20 @@ class ProgressTracker:
         return min(99, int(start + (weight * self.step_progress)))
 
     def report(self, message: str):
-        """Report current progress with a message."""
         if self.callback:
-            pct = self._calculate_percent()
-            self.callback(pct, message)
+            self.callback(self._calculate_percent(), message)
 
     def start_step(self, step: str, message: str = None):
-        """Start a new step in the pipeline.
-
-        Args:
-            step: Step name (init, valuation, estimates, peers, filings,
-                  xbrl_parsing, reconciliation, formatting)
-            message: Optional message to report
-        """
         self.current_step = step
-        self.step_progress = 0.0
-        if message:
-            self.report(message)
+        self.update_step(0.0, message)
 
     def update_step(self, progress: float, message: str = None):
-        """Update progress within the current step.
-
-        Args:
-            progress: Progress within this step (0.0 to 1.0)
-            message: Optional message to report
-        """
         self.step_progress = min(1.0, max(0.0, progress))
         if message:
             self.report(message)
 
     def complete_step(self, message: str = None):
-        """Mark current step as complete."""
-        self.step_progress = 1.0
-        if message:
-            self.report(message)
+        self.update_step(1.0, message)
 
     # Convenience methods for common progress patterns
 
@@ -115,12 +69,4 @@ class ProgressTracker:
 
 
 def create_progress_tracker(callback=None) -> ProgressTracker:
-    """Factory function to create a progress tracker.
-
-    Args:
-        callback: Optional callback(percent, message) for progress updates
-
-    Returns:
-        Configured ProgressTracker instance
-    """
-    return ProgressTracker(callback=callback)
+    return ProgressTracker(callback)
